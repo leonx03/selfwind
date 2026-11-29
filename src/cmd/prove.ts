@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { cleanEnv } from '../env.ts';
 import { loadPlan, writePlan } from '../plan.ts';
 import { prove } from '../proof.ts';
 
@@ -45,7 +46,7 @@ export async function main(args: string[]): Promise<number> {
     if (c.mutation.find === '' || c.mutation.replace === '') {
       console.log(`FAIL ${c.id} mutation: not pinned`);
     } else {
-      const r = await prove(c, { cwd: process.cwd() });
+      const r = await prove(c, { cwd: process.cwd(), env: cleanEnv(process.env) });
       if (r.ok) {
         status = 'passed';
         evidence = `${new Date().toISOString()} test ${r.testMs} ms, changed run exit ${r.mutantCode ?? 'timeout'}`;
@@ -54,8 +55,10 @@ export async function main(args: string[]): Promise<number> {
         console.log(`FAIL ${c.id} ${r.step}: ${r.detail}`);
       }
     }
+    const wasPassed = c.status === 'passed';
+    const priorEvidence = c.evidence;
     c.status = status;
-    c.evidence = evidence;
+    c.evidence = wasPassed && status === 'passed' && priorEvidence !== null ? priorEvidence : evidence;
     const task = plan.tasks.find((t) => t.id === c.task);
     const checkpoint = plan.checkpoints.find((k) => k.id === task?.checkpoint);
     if (checkpoint && checkpoint.status === 'done' && status === 'failed') checkpoint.status = 'open';
