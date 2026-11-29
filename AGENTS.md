@@ -61,6 +61,7 @@ Noted, not planned. Each becomes a board item once the board exists.
 - **A local visual app.** One place to see the whole board and answer the agents' questions fast. It waits for a good design.
 - **A design agent or a design lead.** Where it sits in the setup is undecided.
 - **A design pack.** One pack the whole brand is made from: cards, logos, sites, apps, socials, mail.
+- **Clear agent reports.** What an agent did comes back as a report the human takes in at a glance: detailed and well structured, with a diagram where one is needed, and no long blocks of text, because those blur. Where the reports are shown is undecided: GitHub issues, the local app, or something else.
 
 ## Status
 
