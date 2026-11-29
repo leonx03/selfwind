@@ -1,0 +1,16 @@
+{
+  "name": "selfwind",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "selfwind": "bin/selfwind.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\""
+  }
+}
