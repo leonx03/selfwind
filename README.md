@@ -4,13 +4,15 @@ An open-source software factory you attach to an existing repo. It keeps a board
 
 It is measured on three things: usage, time and autonomy.
 
-**Status: checkpoint 3 of 7.** The loop is not built yet. What works today:
+**Status: checkpoint 4 of 7.** The loop is not built yet. What works today:
 
 - `selfwind check <plan>` validates a plan file.
 - `selfwind prove <plan> [checkpoint]` decides a plan's criteria. For each one it runs the test, applies a pinned one-line change that must make the test fail, and puts the file back.
 - `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind` with no arguments prints each command's summary.
 - `selfwind seats` lists the seats and their use in the last five hours. `selfwind seats add <name>` adds one.
 - `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the seat with the least use, and logs it to `.selfwind/ledger.jsonl`.
+- `selfwind brief <plan> <task>` prints the builder brief of a task.
+- The three role skills in `skills/` (`lead`, `builder`, `reviewer`) are the instructions each role starts from.
 
 ## Seats
 
