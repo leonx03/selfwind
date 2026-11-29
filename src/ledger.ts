@@ -1,0 +1,139 @@
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+export interface Session {
+  kind: 'session';
+  at: number;
+  plan: string;
+  checkpoint: string;
+  task: string;
+  role: string;
+  seat: string;
+  model: string;
+  effort: string;
+  in: number;
+  out: number;
+  cache_read: number;
+  cache_write: number;
+  wall_ms: number;
+  outcome: 'ok' | 'error' | 'timeout' | 'limited';
+}
+
+export interface Limit {
+  kind: 'limit';
+  at: number;
+  seat: string;
+  until: number;
+}
+
+export interface Touch {
+  kind: 'touch';
+  at: number;
+  plan: string;
+  what: string;
+}
+
+export interface Shipped {
+  kind: 'shipped';
+  at: number;
+  plan: string;
+  started_at: number;
+}
+
+export type Entry = Session | Limit | Touch | Shipped;
+
+type Field = 'str' | 'num' | 'outcome';
+
+const OUTCOMES: readonly string[] = ['ok', 'error', 'timeout', 'limited'];
+
+const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
+  session: {
+    at: 'num', plan: 'str', checkpoint: 'str', task: 'str', role: 'str', seat: 'str',
+    model: 'str', effort: 'str', in: 'num', out: 'num', cache_read: 'num',
+    cache_write: 'num', wall_ms: 'num', outcome: 'outcome',
+  },
+  limit: { at: 'num', seat: 'str', until: 'num' },
+  touch: { at: 'num', plan: 'str', what: 'str' },
+  shipped: { at: 'num', plan: 'str', started_at: 'num' },
+};
+
+export function ledgerFile(root: string): string {
+  return join(root, '.selfwind', 'ledger.jsonl');
+}
+
+export function valid(value: unknown): value is Entry {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  const kind = rec.kind;
+  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped') return false;
+  const fields = SCHEMA[kind];
+  for (const name of Object.keys(fields)) {
+    const want = fields[name];
+    const got = rec[name];
+    if (want === 'num') {
+      if (typeof got !== 'number' || !Number.isFinite(got) || got < 0) return false;
+    } else if (want === 'outcome') {
+      if (typeof got !== 'string' || !OUTCOMES.includes(got)) return false;
+    } else if (typeof got !== 'string') {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A killed run can leave a last line without its newline. Such a file needs
+// a leading newline before the next entry, so the new line never joins it.
+function endsWithoutNewline(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const size = statSync(file).size;
+  if (size === 0) return false;
+  const fd = openSync(file, 'r');
+  try {
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function append(file: string, entry: Entry): void {
+  if (!valid(entry)) throw new Error('ledger: entry is not valid');
+  mkdirSync(dirname(file), { recursive: true });
+  const lead = endsWithoutNewline(file) ? '\n' : '';
+  appendFileSync(file, lead + JSON.stringify(entry) + '\n');
+}
+
+export function read(file: string): Entry[] {
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, 'utf8');
+  const entries: Entry[] = [];
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(line); } catch { continue; }
+    if (valid(parsed)) entries.push(parsed);
+  }
+  return entries;
+}
+
+export function summary(entries: Entry[], plan: string): {
+  tokens: number; in: number; out: number; cache_read: number; cache_write: number;
+  wall_ms: number; touches: number; sessions: number;
+} {
+  const s = { tokens: 0, in: 0, out: 0, cache_read: 0, cache_write: 0, wall_ms: 0, touches: 0, sessions: 0 };
+  for (const e of entries) {
+    if (e.kind === 'session' && e.plan === plan) {
+      s.in += e.in;
+      s.out += e.out;
+      s.cache_read += e.cache_read;
+      s.cache_write += e.cache_write;
+      s.wall_ms += e.wall_ms;
+      s.sessions += 1;
+    } else if (e.kind === 'touch' && e.plan === plan) {
+      s.touches += 1;
+    }
+  }
+  s.tokens = s.in + s.out + s.cache_read + s.cache_write;
+  return s;
+}

@@ -4,10 +4,21 @@ An open-source software factory you attach to an existing repo. It keeps a board
 
 It is measured on three things: usage, time and autonomy.
 
-**Status: checkpoint 1 of 7.** The loop is not built yet. What works today:
+**Status: checkpoint 3 of 7.** The loop is not built yet. What works today:
 
 - `selfwind check <plan>` validates a plan file.
 - `selfwind prove <plan> [checkpoint]` decides a plan's criteria. For each one it runs the test, applies a pinned one-line change that must make the test fail, and puts the file back.
+- `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind` with no arguments prints each command's summary.
+- `selfwind seats` lists the seats and their use in the last five hours. `selfwind seats add <name>` adds one.
+- `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the seat with the least use, and logs it to `.selfwind/ledger.jsonl`.
+
+## Seats
+
+A seat is a name, a harness and a config directory that you logged into once. Selfwind spreads sessions over the seats, so one seat at its limit does not stop the line.
+
+To add a seat, run `selfwind seats add <name>` and then the login command it prints, for example `CLAUDE_CONFIG_DIR='<dir>' claude auth login` (on Windows, `$env:CLAUDE_CONFIG_DIR = '<dir>'; claude auth login`). Selfwind never reads or stores a login: it only points the harness at the directory.
+
+Check your own plan's terms first, before you run several seats, and keep what Anthropic told you.
 
 The charter in [`AGENTS.md`](AGENTS.md) says what Selfwind is and the rules it is built by. The plan in [`plans/0001-the-loop.md`](plans/0001-the-loop.md) says what is built next.
 

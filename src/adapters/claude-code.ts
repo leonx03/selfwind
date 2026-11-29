@@ -1,0 +1,181 @@
+// The one thin adapter between the driver and the Claude Code harness.
+// It starts one session, holds its deadline and reads its reply. No model is in here.
+import { spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { cleanEnv } from '../env.ts';
+
+export type Role = 'lead' | 'builder' | 'reviewer';
+export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; wallMs: number }
+
+type Outcome = Omit<SessionResult, 'wallMs'>;
+
+const WIN = process.platform === 'win32';
+const LIMIT = /hit your .*limit/i;
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_TIMER_MS = 2147483647;
+const TAIL = 2000;
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const NO_USAGE = { in: 0, out: 0, cache_read: 0, cache_write: 0 };
+
+// "resets 3:45pm", "resets 3pm", "resets Mon 12:00am": the first such local moment after now.
+export function parseReset(text: string, now: number): number | null {
+  const m = /resets\s+(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(text);
+  if (!m) return null;
+  const hour12 = Number(m[2]);
+  const minute = m[3] === undefined ? 0 : Number(m[3]);
+  if (hour12 < 1 || hour12 > 12 || minute > 59) return null;
+  const hour = (hour12 % 12) + (m[4].toLowerCase() === 'pm' ? 12 : 0);
+  const wanted = m[1] === undefined ? -1 : DAYS.indexOf(m[1].toLowerCase());
+  for (let add = 0; add <= 8; add++) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + add);
+    d.setHours(hour, minute, 0, 0);
+    if (d.getTime() <= now) continue;
+    if (wanted !== -1 && d.getDay() !== wanted) continue;
+    return d.getTime();
+  }
+  return null;
+}
+
+function resetFrom(text: string, now: number): number {
+  return parseReset(text, now) ?? now + HOUR_MS;
+}
+
+// The harness reads an absolute path in rules as //<path>, a Windows drive as //c/...
+function toRulePath(dir: string): string {
+  const slashed = dir.replace(/\\/g, '/').replace(/\/+$/, '');
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(slashed);
+  if (drive) return `//${drive[1].toLowerCase()}/${drive[2]}`;
+  return `//${slashed.replace(/^\/+/, '')}`;
+}
+
+function denyRules(seatDir: string | null): string[] {
+  const dirs = ['~/.claude', '~/.selfwind'];
+  if (seatDir) dirs.unshift(toRulePath(seatDir));
+  return dirs.flatMap((d) => [`Read(${d}/**)`, `Edit(${d}/**)`]);
+}
+
+function settingsFor(role: Role, seatDir: string | null): string {
+  const deny = denyRules(seatDir);
+  const settings = role === 'builder' ? { permissions: { allow: ['Bash'], deny } } : { permissions: { deny } };
+  return JSON.stringify(settings);
+}
+
+function toolArgs(role: Role): string[] {
+  return role === 'builder'
+    ? ['--tools', 'Read,Grep,Glob,Edit,Write,Bash', '--permission-mode', 'acceptEdits']
+    : ['--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk'];
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+function usageOf(o: Record<string, unknown>): SessionResult['usage'] {
+  const u = (typeof o.usage === 'object' && o.usage !== null ? o.usage : {}) as Record<string, unknown>;
+  return {
+    in: count(u.input_tokens),
+    out: count(u.output_tokens),
+    cache_read: count(u.cache_read_input_tokens),
+    cache_write: count(u.cache_creation_input_tokens),
+  };
+}
+
+function interpret(code: number | null, stdout: string, stderr: string, now: number): Outcome {
+  const full = stdout + stderr;
+  const tail = full.slice(-TAIL);
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(stdout.trim());
+  } catch {
+    parsed = null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    const limited = LIMIT.test(full);
+    return { ok: false, text: tail, timedOut: false, limited, resetAt: limited ? resetFrom(full, now) : null, usage: { ...NO_USAGE } };
+  }
+  const o = parsed as Record<string, unknown>;
+  const result = typeof o.result === 'string' ? o.result : null;
+  const limited = o.is_error === true && (o.api_error_status === 429 || (result !== null && LIMIT.test(result)));
+  const ok = code === 0 && o.is_error === false && result !== null;
+  return {
+    ok,
+    text: result ?? tail,
+    timedOut: false,
+    limited,
+    resetAt: limited ? resetFrom(result ?? tail, now) : null,
+    usage: usageOf(o),
+  };
+}
+
+function kill(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  if (WIN) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    return;
+  }
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    child.kill('SIGKILL');
+  }
+}
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; parentEnv?: Record<string, string | undefined> }): Promise<SessionResult> {
+  const start = Date.now();
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let out = '';
+    let err = '';
+    const finish = (o: Outcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ ...o, wallMs: Date.now() - start });
+    };
+    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, resetAt: null, usage: { ...NO_USAGE } });
+
+    const [cmd, ...pre] = opts.bin ?? ['claude'];
+    if (!cmd) {
+      finish(failed('no command to run'));
+      return;
+    }
+    const args = [
+      ...pre,
+      '-p', '--output-format', 'json', '--model', opts.model, '--effort', opts.effort,
+      '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '',
+      ...toolArgs(opts.role),
+      '--settings', settingsFor(opts.role, opts.seat.dir),
+    ];
+
+    let child: ChildProcess;
+    try {
+      const env = cleanEnv(opts.parentEnv ?? process.env, opts.seat.dir ? { CLAUDE_CONFIG_DIR: opts.seat.dir } : {});
+      child = spawn(cmd, args, {
+        cwd: opts.cwd,
+        env,
+        shell: false,
+        windowsHide: true,
+        detached: !WIN,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (e) {
+      finish(failed(message(e)));
+      return;
+    }
+
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => { out += d; });
+    child.stderr?.on('data', (d: string) => { err += d; });
+    child.stdin?.on('error', () => { /* a child that left before it read the prompt */ });
+    child.stdin?.end(opts.prompt);
+    child.on('error', (e) => finish(failed(message(e))));
+    child.on('close', (code) => finish(interpret(code, out, err, Date.now())));
+    timer = setTimeout(() => {
+      kill(child);
+      finish({ ...failed((out + err).slice(-TAIL) || 'timed out'), timedOut: true });
+    }, Math.min(opts.deadlineMs, MAX_TIMER_MS));
+  });
+}

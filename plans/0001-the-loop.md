@@ -40,6 +40,13 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `os.devNull` is `\\.\nul` on Windows and git cannot open it. `NUL` works there, `/dev/null` elsewhere.
   - This machine cannot make a file symlink (`EPERM`). A directory junction works, and `lstat` reports it as a symbolic link.
   - `run` in `src/proof.ts` keeps the last 2000 characters of output. Long output is read with `spawnSync` and a large `maxBuffer`.
+  - Checked with real sessions for checkpoint 3. `--tools` takes one comma-separated value. `--setting-sources ""` loads no user, project or local settings, and `--settings <json>` still applies. A session with `--tools Read,Grep,Glob` and no setting sources costs about 6,800 input tokens before it reads anything, against 9,700 with the user's settings and 29,000 with every default tool.
+  - Permission rules in `--settings`: `Read(<pattern>)` covers Read, Grep and Glob, `Edit(<pattern>)` covers Edit and Write. A pattern that starts with `//` is an absolute path, with a Windows drive as `//c/...`; one that starts with `~/` is under the home directory. A deny rule wins in every permission mode. A denied call shows in the reply's `permission_denials`.
+  - `--permission-mode dontAsk` refuses every call that would ask; a read inside the working directory does not ask. `acceptEdits` with the allow rule `Bash` lets a session write inside its working directory and run commands, and a write outside it is refused under `-p`.
+  - The reply of `claude -p --output-format json` also has `subtype`, `num_turns` and `permission_denials`. Its `usage` counts are `input_tokens`, `output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`.
+  - The usage-limit messages in the harness docs: `You've hit your session limit · resets 3:45pm`, `You've hit your weekly limit · resets Mon 12:00am`, `You've hit your Opus limit · resets 3:45pm`. No documented field holds the reset time.
+  - `claude auth login` signs in. With `CLAUDE_CONFIG_DIR` set, the login lands in that directory. `claude` is a native `claude.exe` on this machine and starts without a shell.
+  - `os.homedir()` follows `USERPROFILE` on Windows and `HOME` elsewhere, so a test moves the home directory by setting both for a child process.
 - Why Node and not Rust or C. Medians on this machine:
 
   | What | Time |
@@ -68,7 +75,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   {"id":"t8","checkpoint":"c3","title":"Seats","owns":["src/seats.ts","test/seats.test.ts"],"waits":[],"why":""},
   {"id":"t9","checkpoint":"c3","title":"Ledger","owns":["src/ledger.ts","test/ledger.test.ts"],"waits":[],"why":""},
   {"id":"t10","checkpoint":"c3","title":"Claude Code adapter","owns":["src/adapters/claude-code.ts","test/adapter.test.ts","test/fixtures/fake-harness.ts"],"waits":[],"why":""},
-  {"id":"t11","checkpoint":"c3","title":"Commands seats and session","owns":["src/cmd/seats.ts","src/cmd/session.ts","test/session.test.ts"],"waits":["t8","t9","t10"],"why":"It runs a session on a picked seat and logs it."},
+  {"id":"t11","checkpoint":"c3","title":"Commands seats and session","owns":["src/cmd/seats.ts","src/cmd/session.ts","test/session.test.ts","README.md"],"waits":["t8","t9","t10"],"why":"It runs a session on a picked seat and logs it."},
   {"id":"t12","checkpoint":"c4","title":"Skills for lead, builder and reviewer","owns":["skills/lead/SKILL.md","skills/builder/SKILL.md","skills/reviewer/SKILL.md","test/skills.test.ts"],"waits":[],"why":""},
   {"id":"t13","checkpoint":"c4","title":"Briefs","owns":["src/brief.ts","test/brief.test.ts"],"waits":[],"why":""},
   {"id":"t14","checkpoint":"c4","title":"Verdicts and pins","owns":["src/verdict.ts","test/verdict.test.ts"],"waits":[],"why":""},
@@ -200,8 +207,23 @@ Changed files are those that differ from commit `base` in `from`, untracked file
 
 `src/seats.ts`. A seat is a name and a harness config directory that a human logged into once. The seat file is `~/.selfwind/seats.json`, outside every repo: `[{"name": "a", "harness": "claude-code", "dir": "<path>"}]`. No field for a token exists.
 
-- `loadSeats(text): { seats: Seat[]; errors: string[] }`. A field besides `name`, `harness` and `dir` is an error. With no seat file there is one seat, `default`, with `dir: null`: the harness's own login.
-- `pickSeat(seats, events, now, windowMs): { seat: Seat } | { waitUntil: number }`. `events` come from the ledger. The seat with the fewest tokens inside the window wins, ties go by name. A seat with a limit that ends after `now` is skipped. With every seat limited it returns the earliest end.
+```ts
+export interface Seat { name: string; harness: string; dir: string | null }
+export interface SeatEvent { kind: string; at: number; seat?: string; until?: number; in?: number; out?: number; cache_read?: number; cache_write?: number }
+export interface SeatUse { seat: Seat; tokens: number; limitedUntil: number | null }
+export const WINDOW_MS: number; // 18000000, five hours
+export function seatFile(home?: string): string;
+export function loadSeats(text: string | null): { seats: Seat[]; errors: string[] };
+export function seatUse(seats: Seat[], events: SeatEvent[], now: number, windowMs: number): SeatUse[];
+export function pickSeat(seats: Seat[], events: SeatEvent[], now: number, windowMs: number): { seat: Seat } | { waitUntil: number };
+```
+
+Every time is epoch milliseconds. `events` are ledger lines; this file does not import the ledger.
+
+- `seatFile` is `<home>/.selfwind/seats.json`. `home` defaults to `os.homedir()`.
+- `loadSeats(null)` is the case of no seat file: one seat, `default`, with `harness: "claude-code"` and `dir: null`: the harness's own login. Otherwise the text is a JSON array of at least one object. A seat has exactly the fields `name`, `harness` and `dir`: a missing field or a field besides these is an error. `name` matches `^[a-z0-9][a-z0-9-]*$` and is unique. `harness` is `claude-code`. `dir` is null or an absolute path. Each error is one line and names the seat and the field. With any error `seats` is empty, so nothing runs on a broken seat file.
+- `seatUse` answers per seat, in the order given. `tokens` is the sum of `in`, `out`, `cache_read` and `cache_write` over the `session` events of that seat with `at` after `now - windowMs`; a count that is not a finite number is 0. `limitedUntil` is the latest `until` over the `limit` events of that seat that lies after `now`, else null.
+- `pickSeat` decides on `seatUse`. Among the seats with no limit the one with the fewest tokens wins, ties go by name. A seat with a limit that ends after `now` is skipped. With every seat limited it returns the earliest end as `waitUntil`. An empty list of seats throws.
 
 Seats and Anthropic's terms, looked up on 2026-11-29. These shape the design; they are not legal advice.
 
@@ -220,33 +242,95 @@ What follows for the build:
 
 ### t9
 
-`src/ledger.ts`: `.selfwind/ledger.jsonl` in the repo root, one JSON object per line, append only.
+`src/ledger.ts`: `.selfwind/ledger.jsonl` in the repo root, one JSON object per line, append only. Every line has a `kind` and that kind's fields. Every time is epoch milliseconds.
 
 - `session`: `at, plan, checkpoint, task, role, seat, model, effort, in, out, cache_read, cache_write, wall_ms, outcome`
 - `limit`: `at, seat, until`
 - `touch`: `at, plan, what`
 - `shipped`: `at, plan, started_at`
 
-`append(file, entry)`, `read(file): Entry[]` (a line that does not parse is skipped) and `summary(entries, plan): { tokens, in, out, cache_read, cache_write, wall_ms, touches, sessions }` where `tokens` is the sum of the four token counts.
+```ts
+export interface Session { kind: 'session'; at: number; plan: string; checkpoint: string; task: string; role: string; seat: string; model: string; effort: string; in: number; out: number; cache_read: number; cache_write: number; wall_ms: number; outcome: 'ok' | 'error' | 'timeout' | 'limited' }
+export interface Limit { kind: 'limit'; at: number; seat: string; until: number }
+export interface Touch { kind: 'touch'; at: number; plan: string; what: string }
+export interface Shipped { kind: 'shipped'; at: number; plan: string; started_at: number }
+export type Entry = Session | Limit | Touch | Shipped;
+export function ledgerFile(root: string): string;
+export function valid(value: unknown): value is Entry;
+export function append(file: string, entry: Entry): void;
+export function read(file: string): Entry[];
+export function summary(entries: Entry[], plan: string): { tokens: number; in: number; out: number; cache_read: number; cache_write: number; wall_ms: number; touches: number; sessions: number };
+```
+
+- `ledgerFile` is `<root>/.selfwind/ledger.jsonl`.
+- `valid`: an object with a known `kind` and every field of that kind. A string field is a string; `plan`, `checkpoint` and `task` may be empty, for a session outside a plan. A number field is a finite number of 0 or more. `outcome` is one of its four values. Other fields are allowed and ignored.
+- `append` throws on an entry that is not valid. It creates the directory and writes the line and its `\n` in one `appendFileSync` call. When the file does not end in `\n`, a killed run left a torn line: the write then starts with `\n`, so the new line never joins the torn one.
+- `read` returns the valid entries in file order. A missing file gives `[]`. A line that is empty, does not parse or is not valid is skipped.
+- `summary` covers the `session` lines of that plan: `in`, `out`, `cache_read`, `cache_write` and `wall_ms` are their sums, `sessions` is their count, and `tokens` is the sum of the four token counts. `touches` counts the plan's `touch` lines.
 
 ### t10
 
 `src/adapters/claude-code.ts`, the one thin adapter.
 
-`startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: 'lead' | 'builder' | 'reviewer'; seat: { name: string; dir: string | null }; deadlineMs: number; parentEnv?: Record<string, string | undefined> }): Promise<{ ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; wallMs: number }>`
+```ts
+export type Role = 'lead' | 'builder' | 'reviewer';
+export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; wallMs: number }
+export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; parentEnv?: Record<string, string | undefined> }): Promise<SessionResult>;
+export function parseReset(text: string, now: number): number | null;
+```
 
-- Command: `bin` (default `["claude"]`), then `-p --output-format json --model <model> --effort <effort> --no-session-persistence --strict-mcp-config`, the role's tools and permission mode. The prompt goes in on stdin, never in argv.
-- Tools: lead and reviewer get `Read`, `Grep`, `Glob` and nothing that writes or runs. The lead returns its plan as text and the driver writes the file. A builder also gets `Edit`, `Write` and `Bash`. Check the exact flag values against `claude --help` and the harness docs before writing them down.
-- Environment: `cleanEnv(parentEnv, seat.dir ? { CLAUDE_CONFIG_DIR: seat.dir } : {})`.
-- A seat's login sits in its directory (on Windows and Linux in a file named `.credentials.json`). Every session starts with a rule that denies its tools that directory. Check the exact flag or setting against the harness docs. A shell command can still get around a tool rule, so this narrows the gap and the OS sandbox closes it later.
-- At the deadline the process tree is killed, as in `run`.
-- `limited` is true for `is_error` with `api_error_status` 429 or the harness's usage-limit message. `resetAt` is the time the reply names, else one hour from now.
+The flags and rules below were checked against `claude --help`, the harness docs and real sessions on 2026-11-29. Read first has the facts.
 
-Tests never start a real session. `test/fixtures/fake-harness.ts` plays the harness: it reads stdin, writes its argv and its environment to the file named after `--out`, and replies, hangs or reports a limit as `--mode` says. A test passes it as `bin`.
+- Command: `bin` (default `["claude"]`), then `-p --output-format json --model <model> --effort <effort> --no-session-persistence --strict-mcp-config --setting-sources ""`, then the role's `--tools`, `--permission-mode` and `--settings`. The prompt goes in on stdin, never in argv, and stdin is closed after it. The child starts with `spawn`, `shell: false` and `windowsHide: true`.
+- `--setting-sources ""` loads no user, project or local settings. A session's rules come from the driver alone, and a settings file cannot put a variable into a session.
+- Tools: lead and reviewer get `--tools Read,Grep,Glob --permission-mode dontAsk` and nothing that writes or runs. The lead returns its plan as text and the driver writes the file. A builder gets `--tools Read,Grep,Glob,Edit,Write,Bash --permission-mode acceptEdits` and the allow rule `Bash`: it writes inside its working directory and runs commands.
+- Rules: `--settings` carries one JSON object, `{"permissions":{"deny":[...]}}`, and for a builder `{"permissions":{"allow":["Bash"],"deny":[...]}}`.
+- Environment: `cleanEnv(parentEnv ?? process.env, seat.dir ? { CLAUDE_CONFIG_DIR: seat.dir } : {})` from `src/env.ts`, and nothing else.
+- A seat's login sits in its directory (on Windows and Linux in a file named `.credentials.json`). Every session starts with deny rules for three directories: the seat's own when it has one, `~/.claude` (the harness's own login) and `~/.selfwind` (the seat file and the other seats). A directory gives two rules, `Read(<path>/**)` and `Edit(<path>/**)`. The two home directories are written just so, with `~`. The seat's directory is written the way the harness reads an absolute path: forward slashes, `//` in front, and a Windows drive as one lower-case letter. `C:\Users\a\seat` becomes `//c/Users/a/seat` and `/home/a/seat` becomes `//home/a/seat`. A shell command can still get around a tool rule, so this narrows the gap and the OS sandbox closes it later.
+- At the deadline the process tree is killed, as in `run` of `src/proof.ts`: on Windows `taskkill /pid <pid> /T /F`, elsewhere the child starts `detached` and its group gets `process.kill(-pid, 'SIGKILL')`. The timer runs `Math.min(deadlineMs, 2147483647)` ms. The result then has `timedOut: true` and `ok: false`, and the promise resolves at once.
+- The reply is the JSON object on stdout, read whole. `ok` is true for exit code 0 with `is_error: false` and a string `result`. `text` is the `result`. `usage` maps `input_tokens`, `output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` to `in`, `out`, `cache_read` and `cache_write`; a missing count is 0. When stdout is not such an object, `ok` is false and `text` is the last 2000 characters of stderr and stdout. `wallMs` is measured by the adapter.
+- `limited` is true for `is_error: true` with `api_error_status` 429 or with the harness's usage-limit message in `result`, and for a reply that is not JSON and holds that message. The message matches `/hit your .*limit/i`. `resetAt` is null unless `limited`. Then it is `parseReset(text, now)`, else one hour from now.
+- `parseReset` reads the time the message names, as in `resets 3:45pm`, `resets 3pm` or `resets Mon 12:00am`. It is local time. The answer is the first such moment after `now`, on that weekday when one is named. Anything else gives null.
+- `startSession` never rejects. A command that cannot start gives `ok: false` with the error message as `text`. An error on the child's stdin, from a child that left before it read the prompt, is ignored.
+
+Tests never start a real session. `test/fixtures/fake-harness.ts` plays the harness. It reads stdin to the end and writes one JSON object to the file named after `--out`: `{"argv", "env", "stdin", "pid", "child"}`, its arguments, its environment, the prompt, its own pid and the pid of its child or null. Then it does what `--mode` says:
+
+- `ok`: a result object with `is_error: false`, a `result` and four different token counts. Exit 0.
+- `error`: `is_error: true`. Exit 1.
+- `limit`: `is_error: true`, `api_error_status: 429` and a limit message with a reset time. Exit 1.
+- `limit-text`: the same with `api_error_status: null`.
+- `limit-no-reset`: as `limit`, with a message that names no reset time.
+- `limit-plain`: the limit message with a reset time as plain text, not JSON. Exit 1.
+- `garbage`: text that is not JSON.
+- `hang`: it starts a child process of its own, writes the file and stays. The fake and its child end by themselves after 8 seconds, so a broken adapter leaks nothing.
+
+A test passes it as `bin`: `[process.execPath, <path of the fake>, '--out', <file>, '--mode', <mode>]`.
 
 ### t11
 
-`selfwind seats` lists each seat with its tokens inside the window and its limit, never a token. `selfwind seats add <name>` creates the seat's directory, adds it to the seat file and prints the one command the human runs to log in there. `selfwind session --role <role> --prompt <text> [--model <m>] [--effort <e>]` picks a seat, runs one session, appends its ledger line and prints the reply and one line of numbers.
+Three commands in two files. They use `seatFile`, `loadSeats`, `seatUse`, `pickSeat` and `WINDOW_MS` from `src/seats.ts`, `ledgerFile`, `append` and `read` from `src/ledger.ts`, and `startSession` from `src/adapters/claude-code.ts`. Read those three files first.
+
+The seat file is `seatFile()`. When it does not exist the seats are `loadSeats(null)`. The ledger is `ledgerFile(process.cwd())`: the current directory is the repo root. Errors of `loadSeats` go to stderr, one per line, and exit 1.
+
+`selfwind seats` prints one line per seat: its name, its tokens inside the window, and `free` or `limited until <ISO time>`. It never prints a login or the content of a file.
+
+`selfwind seats add <name>` creates the directory `~/.selfwind/seats/<name>` with mode `0o700`, adds the seat to the seat file and prints the one command the human runs to log in there: `CLAUDE_CONFIG_DIR='<dir>' claude auth login`, on Windows `$env:CLAUDE_CONFIG_DIR = '<dir>'; claude auth login`. One more line tells the human to check their own plan's terms before running several seats.
+
+- A missing or malformed name exits 2. A name that exists exits 1.
+- With no seat file yet, the new file lists the `default` seat with `dir: null` first, so the login that worked until now stays in the pool.
+- The file is written as `JSON.stringify(seats, null, 2)` and a line end, to a temporary file next to it and then renamed onto it.
+- A seat is stored as a name, a harness and a directory, and nothing else.
+
+`selfwind session --role <role> --prompt <text> [--model <m>] [--effort <e>] [--deadline <ms>] [--bin <json>]` picks a seat, runs one session, appends its ledger line and prints the reply and one line of numbers.
+
+- Defaults: model `haiku`, effort `low`, deadline 600000. `--bin` is the harness command as a JSON array of strings; tests pass the fake harness there. A missing or unknown role, a missing prompt, an unknown flag or a bad value exits 2 with the usage on stderr.
+- `pickSeat` runs over the ledger with `WINDOW_MS`. With every seat limited the command prints `every seat is limited until <ISO time>` to stderr and exits 1: no session, no ledger line.
+- It appends one `session` line: `at` is the start time, `plan`, `checkpoint` and `task` are empty, and `outcome` is the first that applies of `limited`, `timeout`, `ok`, `error`. A limited reply also appends a `limit` line with `until` set to `resetAt`.
+- It prints the reply, then one line: `seat <name> · <model>/<effort> · in <n> out <n> cache read <n> cache write <n> · <ms> ms · <outcome>`. It exits 0 when the session is ok, else 1.
+
+`test/session.test.ts` starts the real entry point as a child process in a temp directory, with `HOME` and `USERPROFILE` set to a second temp directory. `os.homedir()` then points there and the real seat file is never touched. It passes `test/fixtures/fake-harness.ts` as `--bin`.
+
+`README.md`: the status line says checkpoint 3 of 7, the list of what works also names `env`, `scan`, `seats` and `session`, and a short section `Seats` says what a seat is, how to add one, that Selfwind never reads or stores a login, and: check your own plan's terms first, and keep what Anthropic told you.
 
 ### t12
 
@@ -331,7 +415,7 @@ A checkpoint goes build, promote, prove, review, use, commit, done. Moves: `star
 [
   {"id":"c1","title":"The plan and the proof","delivers":"`selfwind check` validates a plan file. `selfwind prove` decides its criteria: the test passes, the one-line change makes it fail, the file is restored.","use":["node","bin/selfwind.ts","prove","plans/0001-the-loop.md","c1"],"status":"done","commit":"10722d3071fd97200f212f173e65963addc5b6d7","evidence":"2026-11-29: 18 of 18 criteria proved, suite 44 of 44, on Windows only. 7 reviews, the last one passed. Sub-agent tokens 988,626 (builders 364,191, reviewers 624,435); the lead's session is not counted. Wall clock 51 min. Human touches 0. Levels: builders haiku/low, reviewer haiku/low, then haiku/high."},
   {"id":"c2","title":"The clean room","delivers":"Tests and sessions start from an allowlisted environment, a secret in a diff is found, and only owned files leave a scratch worktree.","use":["node","bin/selfwind.ts","scan"],"status":"done","commit":"28352c72de1178fb90949acd89e8cd85ed755c5b","evidence":"2026-11-29: 12 of 12 criteria proved, suite 76 of 77 with 1 skipped (no file symlink on this machine), on Windows only. 2 reviews: the first failed on 11 points, 10 fixed and 1 declined, the second passed. Sub-agent tokens 751,525 (builders 537,860, reviewers 213,665); the lead's session is not counted. Wall clock 28 min. Human touches 0. Levels: builders haiku/low, fixes haiku/high, reviewer haiku/high, then sonnet/medium."},
-  {"id":"c3","title":"One session on one seat","delivers":"One headless session on a picked seat, with a deadline, read-only tools for a reviewer, and its tokens in the ledger.","use":["node","bin/selfwind.ts","session","--role","reviewer","--prompt","Reply with the single word OK"],"status":"open","commit":null,"evidence":null},
+  {"id":"c3","title":"One session on one seat","delivers":"One headless session on a picked seat, with a deadline, read-only tools for a reviewer, and its tokens in the ledger.","use":["node","bin/selfwind.ts","session","--role","reviewer","--prompt","Reply with the single word OK"],"status":"done","commit":"9e1e563c82b726422e4cf9b1fc04cf3074221a42","evidence":"2026-11-29: 15 of 15 criteria proved, suite 135 of 137 with 2 skipped (no file symlink and no file modes on this machine), on Windows only. Use: one real session on the default seat replied OK for 6,974 tokens in 2,029 ms. 2 reviews: the first failed on 9 points, all rules without a test, 7 fixed and 2 declined, the second passed. Sub-agent tokens 838,804 (builders 314,088, fixes 83,391, reviewers 194,913, fact check 246,412); the lead's session is not counted. Wall clock 30 min. Human touches 0. Levels: builders haiku/low, fixes haiku/high, reviewer haiku/high, then sonnet/medium."},
   {"id":"c4","title":"The roles","delivers":"Skills for lead, builder and reviewer, a brief per task rendered from the plan, and strict parsing of what comes back.","use":["node","bin/selfwind.ts","brief","plans/0001-the-loop.md","t13"],"status":"open","commit":null,"evidence":null},
   {"id":"c5","title":"The loop","delivers":"`selfwind run` carries a plan through its checkpoints: build, promote, prove, review, use, commit, with step up on fail, deadlines and seat rotation.","use":["node","bin/selfwind.ts","demo"],"status":"open","commit":null,"evidence":null},
   {"id":"c6","title":"Merge, release, heal","delivers":"A green plan merges without a human, a red main reverts itself, a failed release rolls back.","use":["node","bin/selfwind.ts","demo","--ship"],"status":"open","commit":null,"evidence":null},
@@ -399,21 +483,21 @@ Every criterion starts as `failed`. `selfwind prove` is the only thing that sets
   {"id":"clean-env-cmd","task":"t7","claim":"`selfwind env` prints names and never a value.","test":["node","--test","--test-name-pattern","env prints names","test/cleanroom.test.ts"],"mutation":{"file":"src/cmd/env.ts","intent":"Print name=value.","find":"process.stdout.write(names.map((n) => `${n}\\n`).join(''));","replace":"process.stdout.write(names.map((n) => `${n}=${process.env[n]}\\n`).join(''));"},"status":"passed","evidence":"2026-11-29T19:17:59.169Z test 168 ms, changed run exit 1"},
   {"id":"clean-scan-cmd","task":"t7","claim":"`selfwind scan` exits 1 when the working diff holds a secret shape.","test":["node","--test","--test-name-pattern","scan command","test/cleanroom.test.ts"],"mutation":{"file":"src/cmd/scan.ts","intent":"Exit 0 on findings.","find":"return 1;","replace":"return 0;"},"status":"passed","evidence":"2026-11-29T19:18:01.092Z test 955 ms, changed run exit 1"},
   {"id":"prove-quiet","task":"t7","claim":"A second `prove` run on unchanged code leaves the plan file byte for byte the same.","test":["node","--test","--test-name-pattern","prove is quiet","test/cleanroom.test.ts"],"mutation":{"file":"src/cmd/prove.ts","intent":"Write a new evidence line on every run.","find":"c.evidence = wasPassed && status === 'passed' && priorEvidence !== null ? priorEvidence : evidence;","replace":"c.evidence = evidence;"},"status":"passed","evidence":"2026-11-29T19:18:02.291Z test 601 ms, changed run exit 1"},
-  {"id":"seats-spread","task":"t8","claim":"The next session goes to the seat with the least use inside the window.","test":["node","--test","--test-name-pattern","least used","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Always pick the first seat.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"seats-limit","task":"t8","claim":"A seat at its limit is skipped until its reset time.","test":["node","--test","--test-name-pattern","limited seat","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Ignore the limit.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"seats-all-limited","task":"t8","claim":"With every seat limited the pool returns the earliest reset time, not a seat.","test":["node","--test","--test-name-pattern","all limited","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Return the first seat when all are limited.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"seats-no-token","task":"t8","claim":"A seat file with a field besides name, harness and dir is rejected.","test":["node","--test","--test-name-pattern","unknown field","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Accept unknown fields.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"ledger-sum","task":"t9","claim":"The summary of a plan adds up tokens, wall clock and human touches.","test":["node","--test","--test-name-pattern","summary","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Leave output tokens out of the total.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"ledger-torn","task":"t9","claim":"A torn last line from a killed run is skipped, not fatal.","test":["node","--test","--test-name-pattern","torn line","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Throw on a line that does not parse.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"adapter-env","task":"t10","claim":"A session gets no variable outside the allowlist.","test":["node","--test","--test-name-pattern","session env","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Start the session with process.env.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"adapter-seat","task":"t10","claim":"A session runs on the seat it was given.","test":["node","--test","--test-name-pattern","session seat","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Do not pass the seat directory.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"adapter-readonly","task":"t10","claim":"A reviewer and a lead get no tool that writes or runs.","test":["node","--test","--test-name-pattern","read-only tools","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Give the reviewer the builder tools.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"adapter-stdin","task":"t10","claim":"The prompt goes in on stdin and never shows in argv.","test":["node","--test","--test-name-pattern","prompt on stdin","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Pass the prompt as an argument.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"adapter-deadline","task":"t10","claim":"A session that outlives its deadline is killed and reported as timed out.","test":["node","--test","--test-name-pattern","session deadline","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Never fire the deadline.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"adapter-limit","task":"t10","claim":"A usage-limit reply is reported as limited, with a reset time.","test":["node","--test","--test-name-pattern","session limited","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Report a limit as a plain failure.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"adapter-credentials","task":"t10","claim":"Every session starts with a rule that denies its tools the seat directory.","test":["node","--test","--test-name-pattern","seat directory denied","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Leave the deny rule out.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"session-ledger","task":"t11","claim":"`selfwind session` writes one ledger line with seat, model, tokens and wall clock.","test":["node","--test","--test-name-pattern","writes ledger","test/session.test.ts"],"mutation":{"file":"src/cmd/session.ts","intent":"Skip the ledger write.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"seats-add","task":"t11","claim":"`selfwind seats add` stores a name and a directory and nothing else.","test":["node","--test","--test-name-pattern","seats add","test/session.test.ts"],"mutation":{"file":"src/cmd/seats.ts","intent":"Do not write the seat file.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"seats-spread","task":"t8","claim":"The next session goes to the seat with the least use inside the window.","test":["node","--test","--test-name-pattern","least used","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Always pick the first seat.","find":"return { seat: free[0].seat };","replace":"return { seat: seats[0] };"},"status":"passed","evidence":"2026-11-29T19:52:29.045Z test 128 ms, changed run exit 1"},
+  {"id":"seats-limit","task":"t8","claim":"A seat at its limit is skipped until its reset time.","test":["node","--test","--test-name-pattern","limited seat","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Ignore the limit.","find":"const free = uses.filter((u) => u.limitedUntil === null);","replace":"const free = uses;"},"status":"passed","evidence":"2026-11-29T19:52:29.293Z test 121 ms, changed run exit 1"},
+  {"id":"seats-all-limited","task":"t8","claim":"With every seat limited the pool returns the earliest reset time, not a seat.","test":["node","--test","--test-name-pattern","all limited","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Return the first seat when all are limited.","find":"if (free.length === 0) return { waitUntil: Math.min(...uses.map((u) => u.limitedUntil as number)) };","replace":"if (free.length === 0) return { seat: uses[0].seat };"},"status":"passed","evidence":"2026-11-29T19:52:29.562Z test 119 ms, changed run exit 1"},
+  {"id":"seats-no-token","task":"t8","claim":"A seat file with a field besides name, harness and dir is rejected.","test":["node","--test","--test-name-pattern","unknown field","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Accept unknown fields.","find":"if (!FIELDS.includes(k))","replace":"if (false)"},"status":"passed","evidence":"2026-11-29T19:52:29.810Z test 119 ms, changed run exit 1"},
+  {"id":"ledger-sum","task":"t9","claim":"The summary of a plan adds up tokens, wall clock and human touches.","test":["node","--test","--test-name-pattern","summary","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Leave output tokens out of the total.","find":"s.tokens = s.in + s.out + s.cache_read + s.cache_write;","replace":"s.tokens = s.in + s.cache_read + s.cache_write;"},"status":"passed","evidence":"2026-11-29T19:52:30.054Z test 117 ms, changed run exit 1"},
+  {"id":"ledger-torn","task":"t9","claim":"A torn last line from a killed run is skipped, not fatal.","test":["node","--test","--test-name-pattern","torn line","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Throw on a line that does not parse.","find":"try { parsed = JSON.parse(line); } catch { continue; }","replace":"parsed = JSON.parse(line);"},"status":"passed","evidence":"2026-11-29T19:52:30.320Z test 142 ms, changed run exit 1"},
+  {"id":"adapter-env","task":"t10","claim":"A session gets no variable outside the allowlist.","test":["node","--test","--test-name-pattern","session env","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Start the session with process.env.","find":"const env = cleanEnv(","replace":"const env = process.env || cleanEnv("},"status":"passed","evidence":"2026-11-29T19:52:30.702Z test 189 ms, changed run exit 1"},
+  {"id":"adapter-seat","task":"t10","claim":"A session runs on the seat it was given.","test":["node","--test","--test-name-pattern","session seat","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Do not pass the seat directory.","find":"{ CLAUDE_CONFIG_DIR: opts.seat.dir }","replace":"{}"},"status":"passed","evidence":"2026-11-29T19:52:31.092Z test 192 ms, changed run exit 1"},
+  {"id":"adapter-readonly","task":"t10","claim":"A reviewer and a lead get no tool that writes or runs.","test":["node","--test","--test-name-pattern","read-only tools","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Give the reviewer the builder tools.","find":"'Read,Grep,Glob', '--permission-mode', 'dontAsk'","replace":"'Read,Grep,Glob,Edit,Write,Bash', '--permission-mode', 'dontAsk'"},"status":"passed","evidence":"2026-11-29T19:52:31.549Z test 256 ms, changed run exit 1"},
+  {"id":"adapter-stdin","task":"t10","claim":"The prompt goes in on stdin and never shows in argv.","test":["node","--test","--test-name-pattern","prompt on stdin","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Pass the prompt as an argument.","find":"'--no-session-persistence',","replace":"'--no-session-persistence', opts.prompt,"},"status":"passed","evidence":"2026-11-29T19:52:31.942Z test 197 ms, changed run exit 1"},
+  {"id":"adapter-deadline","task":"t10","claim":"A session that outlives its deadline is killed and reported as timed out.","test":["node","--test","--test-name-pattern","session deadline","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Never fire the deadline.","find":"Math.min(opts.deadlineMs, MAX_TIMER_MS)","replace":"MAX_TIMER_MS"},"status":"passed","evidence":"2026-11-29T19:52:42.394Z test 2209 ms, changed run exit 1"},
+  {"id":"adapter-limit","task":"t10","claim":"A usage-limit reply is reported as limited, with a reset time.","test":["node","--test","--test-name-pattern","session limited","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Report a limit as a plain failure.","find":"const limited = o.is_error === true","replace":"const limited = false && o.is_error === true"},"status":"passed","evidence":"2026-11-29T19:52:42.862Z test 268 ms, changed run exit 1"},
+  {"id":"adapter-credentials","task":"t10","claim":"Every session starts with a rule that denies its tools the seat directory.","test":["node","--test","--test-name-pattern","seat directory denied","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Leave the deny rule out.","find":"if (seatDir) dirs.unshift(toRulePath(seatDir));","replace":"void seatDir;"},"status":"passed","evidence":"2026-11-29T19:52:43.387Z test 325 ms, changed run exit 1"},
+  {"id":"session-ledger","task":"t11","claim":"`selfwind session` writes one ledger line with seat, model, tokens and wall clock.","test":["node","--test","--test-name-pattern","writes ledger","test/session.test.ts"],"mutation":{"file":"src/cmd/session.ts","intent":"Skip the ledger write.","find":"append(ledger, sessionLine);","replace":"void sessionLine;"},"status":"passed","evidence":"2026-11-29T19:52:43.944Z test 288 ms, changed run exit 1"},
+  {"id":"seats-add","task":"t11","claim":"`selfwind seats add` stores a name and a directory and nothing else.","test":["node","--test","--test-name-pattern","seats add","test/session.test.ts"],"mutation":{"file":"src/cmd/seats.ts","intent":"Do not write the seat file.","find":"renameSync(tmp, file);","replace":"void tmp;"},"status":"passed","evidence":"2026-11-29T19:52:45.483Z test 828 ms, changed run exit 1"},
   {"id":"skills-shape","task":"t12","claim":"Each role skill has a name, a description and at most 80 lines.","test":["node","--test","--test-name-pattern","skill shape","test/skills.test.ts"],"mutation":{"file":"skills/lead/SKILL.md","intent":"Remove the name line from the lead skill.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"brief-scope","task":"t13","claim":"A builder brief holds its own task and criteria and no other task.","test":["node","--test","--test-name-pattern","builder scope","test/brief.test.ts"],"mutation":{"file":"src/brief.ts","intent":"Include every task section.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"brief-fence","task":"t13","claim":"Text from outside is fenced as data and cannot close its own fence.","test":["node","--test","--test-name-pattern","data fence","test/brief.test.ts"],"mutation":{"file":"src/brief.ts","intent":"Leave the marker inside the text.","find":"","replace":""},"status":"failed","evidence":null},
@@ -454,8 +538,8 @@ Hand over: the plan file and git are the whole state. A fresh session reads this
 
 Known gaps, by design:
 
-- The clean environment keeps secrets out of a session's variables. It does not stop a process from reading a credential file under the home directory. Checkpoint 3 closes that for sessions with tool rules. An OS sandbox per session is later work.
-- Until the ledger exists (checkpoint 3), tokens and wall clock are written into the evidence line by hand.
+- The clean environment keeps secrets out of a session's variables. It does not stop a process from reading a credential file under the home directory. Since checkpoint 3 a session's tools are denied the seat's directory, `~/.claude` and `~/.selfwind`. A builder's shell command can still read them. An OS sandbox per session is later work.
+- Until the loop starts the sessions (checkpoint 5), tokens and wall clock are written into the evidence line by hand: the sub-agents of a hand-led checkpoint do not go through the ledger.
 - The mutation is one line in one file. A claim that needs more is split into two criteria.
 - Nothing checks the TypeScript types: Node strips them without checking. A type error shows only when a reviewer reads it.
 - Tests have run on Windows only. The process-tree test and the path rule are written for POSIX too, unverified.
@@ -468,7 +552,16 @@ Known gaps, by design:
 - `promote` matches `owns` exactly, also on Windows. A file that differs only in case from its owned path is dropped, and shows in `dropped`.
 - `scanDiff` reports a file name that git wraps in double quotes as git prints it.
 - The secret scan knows the listed shapes and one generic rule. A secret in another shape, or split over lines, passes.
+- `summary` adds up the wall clock of sessions, so sessions that ran side by side count each. The wall clock from Ready to Released comes from the `shipped` line (checkpoint 6).
+- The adapter knows the usage-limit wording of the harness docs. Another wording without status 429 is an error, not a limit. The reset time is read from the message as local time, because no field holds it. No real session hit a limit here: `limited` is tested against the fake harness only.
+- The harness must start without a shell. An install that gives `claude.cmd` on Windows does not start; `--bin` takes the real command.
+- A session's tools cannot read what the harness keeps under its own config directory, such as a long tool output saved to a file.
+- A seat directory whose path holds a parenthesis or a glob character can give a deny rule the harness reads differently. `seats add` only makes directories under `~/.selfwind`, which its own rule covers.
+- Two rules have no test on this machine: `append` writes a line and its line end in one call (read, not tested), and the seat directory's mode `0o700` (its test is skipped on Windows and runs on POSIX).
+- `selfwind session` logs a line with an empty `plan`, so `summary` of a plan never counts it. `selfwind seats` does.
 
 Learned in checkpoint 1: seven reviews cost 624,435 tokens against 364,191 for the three builders. Five low-effort reviews each found one or two new points; one high-effort review found the rest in one pass. Review once at the higher level, then verify the fixes.
 
 Learned in checkpoint 2: every first proof was green at the lowest level, 12 of 12, after the lead put the machine's facts in the briefs (the null device, the git identity, the symlink right). One review one level up found 11 points in one pass for 167,375 tokens, and checking the fixes cost 46,290. The fix round was four fresh sessions for 250,441 tokens, close to the 287,419 of the build: a small fix pays the full price of a session.
+
+Learned in checkpoint 3: every first proof was green at the lowest level again, 15 of 15, after the lead looked up the harness facts and wrote them into the task sections. One review one level up found 9 points in one pass for 155,121 tokens: all rules without a test, none a bug. One fix session for the points of three tasks cost 83,391 tokens, against 250,441 for four sessions in checkpoint 2, and checking the fixes cost 39,792. The docs lookup cost 157,248 tokens for seven questions, and the seven real sessions that settled the flags cost 89,164 together: try a flag in a session first, and read the docs for what a session cannot show.

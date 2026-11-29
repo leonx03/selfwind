@@ -1,0 +1,141 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { append, ledgerFile, read, summary, valid } from '../src/ledger.ts';
+import type { Entry, Session } from '../src/ledger.ts';
+
+function fixture(): string {
+  return mkdtempSync(join(tmpdir(), 'ledger-'));
+}
+
+function session(over: Partial<Session> = {}): Session {
+  return {
+    kind: 'session', at: 1, plan: '0001', checkpoint: 'c3', task: 't9', role: 'builder',
+    seat: 'a', model: 'haiku', effort: 'low', in: 10, out: 5, cache_read: 100,
+    cache_write: 20, wall_ms: 3000, outcome: 'ok', ...over,
+  };
+}
+
+test('ledgerFile is under the repo root in .selfwind', () => {
+  assert.equal(ledgerFile('/repo'), join('/repo', '.selfwind', 'ledger.jsonl'));
+});
+
+test('valid accepts each kind and rejects bad shapes', () => {
+  assert.equal(valid(session()), true);
+  assert.equal(valid({ kind: 'limit', at: 1, seat: 'a', until: 2 }), true);
+  assert.equal(valid({ kind: 'touch', at: 1, plan: '0001', what: 'approved' }), true);
+  assert.equal(valid({ kind: 'shipped', at: 1, plan: '0001', started_at: 0 }), true);
+  assert.equal(valid({ ...session(), extra: 'ignored' }), true);
+  assert.equal(valid({ ...session(), plan: '', checkpoint: '', task: '' }), true);
+
+  assert.equal(valid({ kind: 'nope', at: 1 }), false);
+  assert.equal(valid({ kind: 'touch', at: 1, plan: '0001' }), false);
+  assert.equal(valid(session({ in: -1 })), false);
+  assert.equal(valid(session({ wall_ms: Number.NaN })), false);
+  assert.equal(valid(session({ wall_ms: Number.POSITIVE_INFINITY })), false);
+  assert.equal(valid({ ...session(), outcome: 'great' }), false);
+  assert.equal(valid({ ...session(), seat: 7 }), false);
+  assert.equal(valid(null), false);
+  assert.equal(valid([]), false);
+  assert.equal(valid('session'), false);
+});
+
+test('append creates the directory and writes one line per entry', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    append(file, session());
+    append(file, { kind: 'touch', at: 2, plan: '0001', what: 'answered' });
+    const lines = readFileSync(file, 'utf8').split('\n');
+    assert.equal(lines.length, 3);
+    assert.equal(lines[2], '');
+    assert.equal(JSON.parse(lines[0]).kind, 'session');
+    assert.equal(read(file).length, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('append throws on an entry that is not valid', () => {
+  const root = fixture();
+  try {
+    const bad = { kind: 'touch', at: 1, plan: '0001' } as unknown as Entry;
+    assert.throws(() => append(ledgerFile(root), bad));
+    assert.deepEqual(read(ledgerFile(root)), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('read gives [] for a missing file and keeps file order', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    assert.deepEqual(read(file), []);
+    append(file, { kind: 'touch', at: 1, plan: 'a', what: 'first' });
+    append(file, { kind: 'limit', at: 2, seat: 's', until: 3 });
+    append(file, { kind: 'shipped', at: 4, plan: 'a', started_at: 0 });
+    assert.deepEqual(read(file).map((e) => e.kind), ['touch', 'limit', 'shipped']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('read skips empty, unparsable and invalid lines', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    const good = JSON.stringify({ kind: 'touch', at: 1, plan: 'a', what: 'ok' });
+    const invalid = JSON.stringify({ kind: 'touch', at: -1, plan: 'a', what: 'ok' });
+    append(file, { kind: 'touch', at: 0, plan: 'a', what: 'seed' });
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, ['', good, '{not json', invalid, '   ', good, ''].join('\n'));
+    assert.equal(read(file).length, 2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a torn line from a killed run is skipped, not fatal', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    const good = JSON.stringify({ kind: 'touch', at: 1, plan: 'a', what: 'before' });
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, good + '\n' + '{"kind":"touch","at":2,"pl');
+    let before: Entry[] = [];
+    assert.doesNotThrow(() => { before = read(file); });
+    assert.deepEqual(before.map((e) => e.kind), ['touch']);
+
+    append(file, { kind: 'touch', at: 3, plan: 'a', what: 'after' });
+    const entries = read(file);
+    assert.equal(entries.length, 2);
+    assert.equal((entries[1] as { what: string }).what, 'after');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('summary adds up tokens, wall clock and touches for one plan only', () => {
+  const entries: Entry[] = [
+    session({ in: 1, out: 2, cache_read: 3, cache_write: 4, wall_ms: 100 }),
+    session({ in: 10, out: 20, cache_read: 30, cache_write: 40, wall_ms: 200 }),
+    session({ plan: '0002', in: 1000, out: 1000, cache_read: 1000, cache_write: 1000, wall_ms: 1000 }),
+    { kind: 'touch', at: 1, plan: '0001', what: 'a' },
+    { kind: 'touch', at: 2, plan: '0001', what: 'b' },
+    { kind: 'touch', at: 3, plan: '0002', what: 'c' },
+    { kind: 'limit', at: 4, seat: 's', until: 5 },
+  ];
+  assert.deepEqual(summary(entries, '0001'), {
+    tokens: 110, in: 11, out: 22, cache_read: 33, cache_write: 44,
+    wall_ms: 300, touches: 2, sessions: 2,
+  });
+});
+
+test('summary of a plan with no lines is all zeros', () => {
+  assert.deepEqual(summary([], 'none'), {
+    tokens: 0, in: 0, out: 0, cache_read: 0, cache_write: 0, wall_ms: 0, touches: 0, sessions: 0,
+  });
+});
