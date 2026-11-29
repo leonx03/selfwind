@@ -1,0 +1,286 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startSession, parseReset } from '../src/adapters/claude-code.ts';
+
+const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
+const PROMPT = 'PROMPT-TEXT-ONLY-ON-STDIN';
+const HOUR_MS = 60 * 60 * 1000;
+
+type Mode = 'ok' | 'error' | 'limit' | 'limit-text' | 'limit-plain' | 'limit-no-reset' | 'garbage' | 'hang';
+type Role = 'lead' | 'builder' | 'reviewer';
+type Opts = Parameters<typeof startSession>[0];
+interface Recorded { argv: string[]; env: Record<string, string>; stdin: string; pid: number; child: number | null }
+
+async function inDir(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'sw-adapter-'));
+  try {
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function opts(dir: string, mode: Mode, role: Role = 'reviewer', extra: Partial<Opts> = {}): Opts {
+  return {
+    bin: [process.execPath, FAKE, '--out', join(dir, 'out.json'), '--mode', mode],
+    prompt: PROMPT,
+    cwd: dir,
+    model: 'haiku',
+    effort: 'low',
+    role,
+    seat: { name: 'seat-a', dir: null },
+    deadlineMs: 20000,
+    ...extra,
+  };
+}
+
+function recorded(dir: string): Recorded {
+  return JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8')) as Recorded;
+}
+
+function argAfter(argv: string[], name: string): string {
+  const i = argv.indexOf(name);
+  assert.notEqual(i, -1, `${name} is missing from argv`);
+  return argv[i + 1];
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+async function gone(pid: number): Promise<boolean> {
+  for (let i = 0; i < 50; i++) {
+    if (!alive(pid)) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+test('session reply: a result object gives its text and token counts', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'ok'));
+    assert.equal(r.ok, true);
+    assert.equal(r.text, 'fake done');
+    assert.equal(r.timedOut, false);
+    assert.equal(r.limited, false);
+    assert.equal(r.resetAt, null);
+    assert.deepEqual(r.usage, { in: 11, out: 22, cache_read: 33, cache_write: 44 });
+    assert.equal(typeof r.wallMs, 'number');
+  });
+});
+
+test('session error: an is_error reply is not ok and not limited', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'error'));
+    assert.equal(r.ok, false);
+    assert.equal(r.text, 'fake failure');
+    assert.equal(r.limited, false);
+    assert.equal(r.resetAt, null);
+    assert.deepEqual(r.usage, { in: 0, out: 0, cache_read: 0, cache_write: 0 });
+  });
+});
+
+test('session garbage: a reply that is not JSON is not ok and holds its text', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'garbage'));
+    assert.equal(r.ok, false);
+    assert.ok(r.text.includes('this is not json'));
+    assert.equal(r.limited, false);
+  });
+});
+
+test('session env: only allowlisted names reach the session', async () => {
+  const canary = ['SELFWIND', 'CANARY', 'VALUE'].join('_');
+  await inDir(async (dir) => {
+    process.env[canary] = 'must-not-leak';
+    try {
+      const r = await startSession(opts(dir, 'ok'));
+      assert.equal(r.ok, true);
+      const env = recorded(dir).env;
+      assert.equal(env[canary], undefined);
+      assert.ok(Object.keys(env).some((k) => k.toUpperCase() === 'PATH'));
+      assert.equal(env.CLAUDE_CONFIG_DIR, undefined);
+    } finally {
+      delete process.env[canary];
+    }
+  });
+});
+
+test('session seat: the session runs on the seat it was given', async () => {
+  await inDir(async (dir) => {
+    const seatDir = join(dir, 'seat');
+    const r = await startSession(opts(dir, 'ok', 'reviewer', { seat: { name: 'seat-a', dir: seatDir } }));
+    assert.equal(r.ok, true);
+    assert.equal(recorded(dir).env.CLAUDE_CONFIG_DIR, seatDir);
+  });
+});
+
+test('read-only tools: a reviewer and a lead get no tool that writes or runs', async () => {
+  for (const role of ['reviewer', 'lead'] as const) {
+    await inDir(async (dir) => {
+      await startSession(opts(dir, 'ok', role));
+      const argv = recorded(dir).argv;
+      const tools = argAfter(argv, '--tools').split(',');
+      assert.deepEqual(tools, ['Read', 'Grep', 'Glob']);
+      assert.equal(argAfter(argv, '--permission-mode'), 'dontAsk');
+    });
+  }
+});
+
+test('builder rules: a builder gets the write and run tools and allows Bash', async () => {
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok', 'builder'));
+    const argv = recorded(dir).argv;
+    assert.deepEqual(argAfter(argv, '--tools').split(','), ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']);
+    assert.equal(argAfter(argv, '--permission-mode'), 'acceptEdits');
+    const settings = JSON.parse(argAfter(argv, '--settings'));
+    assert.deepEqual(settings.permissions.allow, ['Bash']);
+  });
+});
+
+test('prompt on stdin: the prompt goes in on stdin and never in argv', async () => {
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok'));
+    const rec = recorded(dir);
+    assert.equal(rec.stdin, PROMPT);
+    assert.ok(rec.argv.every((a) => !a.includes(PROMPT)), 'the prompt is in argv');
+  });
+});
+
+test('command flags: the session runs headless with no settings sources', async () => {
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok', 'reviewer', { model: 'haiku', effort: 'low' }));
+    const argv = recorded(dir).argv;
+    assert.equal(argAfter(argv, '--model'), 'haiku');
+    assert.equal(argAfter(argv, '--effort'), 'low');
+    assert.ok(argv.includes('--no-session-persistence'));
+    assert.ok(argv.includes('--strict-mcp-config'));
+    assert.equal(argAfter(argv, '--setting-sources'), '');
+    assert.equal(argAfter(argv, '--output-format'), 'json');
+  });
+});
+
+test('session deadline: a session past its deadline is killed and reported as timed out', async () => {
+  await inDir(async (dir) => {
+    const started = Date.now();
+    const r = await startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 2000 }));
+    assert.equal(r.timedOut, true);
+    assert.equal(r.ok, false);
+    assert.ok(Date.now() - started < 6000, 'the promise waited for the child to end');
+    const rec = recorded(dir);
+    assert.notEqual(rec.child, null);
+    assert.equal(await gone(rec.pid), true, 'the session is still alive');
+    assert.equal(await gone(rec.child as number), true, 'the session child is still alive');
+  });
+});
+
+test('session limited: a usage-limit reply is limited, with a reset time', async () => {
+  await inDir(async (dir) => {
+    const before = Date.now();
+    const r = await startSession(opts(dir, 'limit'));
+    assert.equal(r.ok, false);
+    assert.equal(r.limited, true);
+    assert.equal(typeof r.resetAt, 'number');
+    const expected = new Date(before);
+    expected.setHours(15, 45, 0, 0);
+    if (expected.getTime() <= before) expected.setDate(expected.getDate() + 1);
+    assert.equal(r.resetAt, expected.getTime());
+  });
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'limit-text'));
+    assert.equal(r.limited, true);
+    assert.equal(r.ok, false);
+    assert.ok(r.resetAt !== null && r.resetAt > Date.now());
+  });
+});
+
+test('session missing command: a command that cannot start is not ok, and its error is the text', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'ok', 'reviewer', { bin: ['selfwind-no-such-command'] }));
+    assert.equal(r.ok, false);
+    assert.equal(r.timedOut, false);
+    assert.equal(r.limited, false);
+    assert.notEqual(r.text.trim(), '');
+  });
+});
+
+test('session plain limit: a limit message that is not JSON is limited, with its reset time', async () => {
+  await inDir(async (dir) => {
+    const before = Date.now();
+    const r = await startSession(opts(dir, 'limit-plain'));
+    assert.equal(r.ok, false);
+    assert.equal(r.limited, true);
+    const expected = new Date(before);
+    expected.setHours(15, 45, 0, 0);
+    if (expected.getTime() <= before) expected.setDate(expected.getDate() + 1);
+    assert.equal(r.resetAt, expected.getTime());
+  });
+});
+
+test('session limit without a reset: the reset is one hour from now', async () => {
+  await inDir(async (dir) => {
+    const before = Date.now();
+    const r = await startSession(opts(dir, 'limit-no-reset'));
+    const after = Date.now();
+    assert.equal(r.ok, false);
+    assert.equal(r.limited, true);
+    assert.ok(typeof r.resetAt === 'number', 'resetAt is not a time');
+    assert.ok(r.resetAt >= before + HOUR_MS - 10000, 'the reset is more than ten seconds early');
+    assert.ok(r.resetAt <= after + HOUR_MS + 10000, 'the reset is more than ten seconds late');
+  });
+});
+
+test('reset time: parseReset reads the named time in local time, or gives null', () => {
+  const now = new Date(2026, 10, 29, 10, 0, 0, 0).getTime();
+  const pm = new Date(parseReset("You've hit your session limit · resets 3:45pm", now) as number);
+  assert.equal(pm.getHours(), 15);
+  assert.equal(pm.getMinutes(), 45);
+  assert.ok(pm.getTime() > now);
+
+  const three = new Date(parseReset('resets 3pm', now) as number);
+  assert.equal(three.getHours(), 15);
+  assert.equal(three.getMinutes(), 0);
+
+  const mon = parseReset("You've hit your weekly limit · resets Mon 12:00am", now) as number;
+  const monDate = new Date(mon);
+  assert.equal(monDate.getDay(), 1);
+  assert.equal(monDate.getHours(), 0);
+  assert.ok(mon > now && mon - now <= 7 * 24 * 60 * 60 * 1000);
+
+  assert.equal(parseReset('nothing about a reset here', now), null);
+});
+
+test('seat directory denied: every session denies its tools the seat and the harness homes', async () => {
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok', 'reviewer', { seat: { name: 'seat-a', dir: 'C:\\Users\\a\\seat' } }));
+    const deny: string[] = JSON.parse(argAfter(recorded(dir).argv, '--settings')).permissions.deny;
+    for (const rule of [
+      'Read(//c/Users/a/seat/**)', 'Edit(//c/Users/a/seat/**)',
+      'Read(~/.claude/**)', 'Edit(~/.claude/**)',
+      'Read(~/.selfwind/**)', 'Edit(~/.selfwind/**)',
+    ]) {
+      assert.ok(deny.includes(rule), `missing deny rule ${rule}`);
+    }
+  });
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok', 'builder', { seat: { name: 'seat-b', dir: '/home/a/seat' } }));
+    const deny: string[] = JSON.parse(argAfter(recorded(dir).argv, '--settings')).permissions.deny;
+    assert.ok(deny.includes('Read(//home/a/seat/**)'));
+    assert.ok(deny.includes('Edit(//home/a/seat/**)'));
+  });
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok'));
+    const deny: string[] = JSON.parse(argAfter(recorded(dir).argv, '--settings')).permissions.deny;
+    assert.ok(deny.includes('Read(~/.claude/**)'));
+    assert.ok(deny.includes('Edit(~/.selfwind/**)'));
+  });
+});
