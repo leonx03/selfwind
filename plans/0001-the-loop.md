@@ -1,0 +1,435 @@
+# Plan 0001: the loop
+
+## Goal
+
+Build the loop: one command takes a goal and carries it to a merged change, and a human is asked only when the decision is theirs.
+
+A lead owns each plan and writes no code. Builders do the tasks. A driver with no model in it holds the deadlines, the ladder, the seats and git, and decides what is done by running the proof. No session ever holds a key. Sessions spread over several seats.
+
+Done means: `selfwind start "<goal>"` on this repo ends in a merged, proved change, and the ledger shows its tokens, wall clock and human touches.
+
+Not in this plan: the board daemon, the GitHub sync, attach, the knowledge graph, the local app. Until the board exists, the plan files are the board and `selfwind status` reads the four states from them.
+
+Decided by the owner on 2026-11-29:
+
+- The loop and its leads are the base. The board and the sync are windows onto it and come later.
+- Work lands through a branch and a pull request per checkpoint, merged by the lead when the proof is green.
+- No keys, tokens or access within an agent's reach (rule 17). Several seats to spread use (rule 18).
+
+## Read first
+
+A builder reads Goal, Read first, How it runs and its own task. Nothing else.
+
+- `AGENTS.md`: the charter. Rules 3, 5, 6, 7, 13, 17 and 18 shape this plan.
+- Code rules for every task:
+  - TypeScript that Node 24 runs directly. No build step, no dependencies, nothing to install.
+  - Erasable syntax only: no `enum`, no `namespace`, no parameter properties, no decorators.
+  - Imports carry the `.ts` extension. Type-only imports use `import type`.
+  - Tests use `node:test` and `node:assert/strict`. A test builds its fixtures in a fresh directory under `os.tmpdir()` and removes it.
+  - The name of a criterion's test contains the pattern from its `test` command.
+  - A command is one file, `src/cmd/<name>.ts`, exporting `summary: string` and `main(args: string[]): Promise<number>` (the exit code). Adding a command never touches a shared file.
+  - Child processes start from an argv array, never through a shell.
+  - No secret-shaped literal in the repo, tests included. Build canaries at run time by joining parts.
+- Facts checked on 2026-11-29 (Windows 11, Node 24.19.0, Claude Code 2.1.332):
+  - `node file.ts` and `node --test test/x.test.ts` work with no flags.
+  - `--test-name-pattern` with no matching test exits 0. The one-line change catches that: it cannot make an empty run fail.
+  - `claude -p --output-format json` returns `result`, `is_error`, `api_error_status`, `duration_ms`, `total_cost_usd` and `usage` (input, output, cache read and cache write tokens).
+  - These flags exist: `--model`, `--effort`, `--tools`, `--allowed-tools`, `--disallowed-tools`, `--permission-mode`, `--settings`, `--setting-sources`, `--system-prompt`, `--append-system-prompt`, `--json-schema`, `--max-budget-usd`, `--no-session-persistence`, `--strict-mcp-config`, `--bare`.
+  - A fresh session costs about 29,000 input tokens before it reads anything (cheapest model, one-word reply).
+- Why Node and not Rust or C. Medians on this machine:
+
+  | What | Time |
+  |---|---|
+  | native C process start (`git --version`) | 5.9 ms |
+  | Bun, empty script | 11.8 ms |
+  | Node, empty script | 25.4 ms |
+  | Node, open the db, insert, query | 33.2 ms |
+  | Node, `.ts` file with types stripped | 45.7 ms |
+  | SQLite lookup inside a running Node process | 0.002 ms |
+  | one agent turn, cheapest model, one-word reply | 3,342 ms |
+
+  A native binary saves 20 to 40 ms per call. One agent turn costs as much as 84 to 171 of those savings. Time and tokens go to agent turns, so this plan spends its effort on fewer turns and smaller briefs. Node needs no dependency and no compiler here. Rust and C need a toolchain on every machine, and none is installed on this one.
+
+## Tasks
+
+```json
+[
+  {"id":"t1","checkpoint":"c1","title":"Plan file: load, check, write back","owns":["src/plan.ts","test/plan.test.ts"],"waits":[],"why":""},
+  {"id":"t2","checkpoint":"c1","title":"Proof: run the test, apply the change, restore","owns":["src/proof.ts","test/proof.test.ts"],"waits":[],"why":""},
+  {"id":"t3","checkpoint":"c1","title":"Entry point with check and prove","owns":["bin/selfwind.ts","src/cmd/check.ts","src/cmd/prove.ts","test/cli.test.ts","package.json",".gitignore",".gitattributes"],"waits":["t1","t2"],"why":"Its test runs the real modules through the entry point."},
+  {"id":"t4","checkpoint":"c2","title":"Clean environment","owns":["src/env.ts","test/env.test.ts"],"waits":[],"why":""},
+  {"id":"t5","checkpoint":"c2","title":"Secret scan","owns":["src/scan.ts","test/scan.test.ts"],"waits":[],"why":""},
+  {"id":"t6","checkpoint":"c2","title":"Promotion out of a scratch worktree","owns":["src/promote.ts","test/promote.test.ts"],"waits":[],"why":""},
+  {"id":"t7","checkpoint":"c2","title":"Commands env and scan, and prove in the clean environment","owns":["src/cmd/env.ts","src/cmd/scan.ts","src/cmd/prove.ts","test/cleanroom.test.ts"],"waits":["t4","t5"],"why":"It wires the two modules into commands."},
+  {"id":"t8","checkpoint":"c3","title":"Seats","owns":["src/seats.ts","test/seats.test.ts"],"waits":[],"why":""},
+  {"id":"t9","checkpoint":"c3","title":"Ledger","owns":["src/ledger.ts","test/ledger.test.ts"],"waits":[],"why":""},
+  {"id":"t10","checkpoint":"c3","title":"Claude Code adapter","owns":["src/adapters/claude-code.ts","test/adapter.test.ts","test/fixtures/fake-harness.ts"],"waits":[],"why":""},
+  {"id":"t11","checkpoint":"c3","title":"Commands seats and session","owns":["src/cmd/seats.ts","src/cmd/session.ts","test/session.test.ts"],"waits":["t8","t9","t10"],"why":"It runs a session on a picked seat and logs it."},
+  {"id":"t12","checkpoint":"c4","title":"Skills for lead, builder and reviewer","owns":["skills/lead/SKILL.md","skills/builder/SKILL.md","skills/reviewer/SKILL.md","test/skills.test.ts"],"waits":[],"why":""},
+  {"id":"t13","checkpoint":"c4","title":"Briefs","owns":["src/brief.ts","test/brief.test.ts"],"waits":[],"why":""},
+  {"id":"t14","checkpoint":"c4","title":"Verdicts and pins","owns":["src/verdict.ts","test/verdict.test.ts"],"waits":[],"why":""},
+  {"id":"t15","checkpoint":"c4","title":"Command brief","owns":["src/cmd/brief.ts","test/brief-cmd.test.ts"],"waits":["t13"],"why":"It prints what the brief module renders."},
+  {"id":"t16","checkpoint":"c5","title":"Moves: the state machine","owns":["src/moves.ts","test/moves.test.ts"],"waits":[],"why":""},
+  {"id":"t17","checkpoint":"c5","title":"Config: ladder, deadlines, gates","owns":["src/config.ts","test/config.test.ts"],"waits":[],"why":""},
+  {"id":"t18","checkpoint":"c5","title":"Run: carry out the moves","owns":["src/run.ts","src/cmd/run.ts","test/run.test.ts"],"waits":["t16","t17"],"why":"It carries out the moves with the configured ladder and deadlines."},
+  {"id":"t19","checkpoint":"c5","title":"Command demo","owns":["src/cmd/demo.ts","test/demo.test.ts"],"waits":["t18"],"why":"It runs the loop."},
+  {"id":"t20","checkpoint":"c6","title":"Ship: merge on green","owns":["src/ship.ts","test/ship.test.ts"],"waits":[],"why":""},
+  {"id":"t21","checkpoint":"c6","title":"Heal: revert and roll back","owns":["src/heal.ts","test/heal.test.ts"],"waits":[],"why":""},
+  {"id":"t22","checkpoint":"c6","title":"Commands ship and heal, demo with a remote","owns":["src/cmd/ship.ts","src/cmd/heal.ts","src/cmd/demo.ts","test/ship-cmd.test.ts"],"waits":["t20","t21"],"why":"It wires both modules into commands."},
+  {"id":"t23","checkpoint":"c7","title":"Align: questions and answers","owns":["src/align.ts","test/align.test.ts"],"waits":[],"why":""},
+  {"id":"t24","checkpoint":"c7","title":"Status: the four states","owns":["src/status.ts","src/cmd/status.ts","test/status.test.ts"],"waits":[],"why":""},
+  {"id":"t25","checkpoint":"c7","title":"Commands start and answer","owns":["src/cmd/start.ts","src/cmd/answer.ts","test/start.test.ts"],"waits":["t23"],"why":"It parks and resumes on the questions that align keeps."}
+]
+```
+
+### t1
+
+`src/plan.ts` reads and writes the plan format that this file is written in.
+
+```ts
+export type Argv = string[];
+export interface Task { id: string; checkpoint: string; title: string; owns: string[]; waits: string[]; why: string }
+export interface Checkpoint { id: string; title: string; delivers: string; use: Argv; status: 'open' | 'done'; commit: string | null; evidence: string | null }
+export interface Mutation { file: string; intent: string; find: string; replace: string }
+export interface Criterion { id: string; task: string; claim: string; test: Argv; mutation: Mutation; status: 'failed' | 'passed'; evidence: string | null }
+export interface Plan { tasks: Task[]; checkpoints: Checkpoint[]; criteria: Criterion[] }
+export const SECTIONS: readonly string[];
+export function loadPlan(text: string): { plan: Plan | null; errors: string[] };
+export function writePlan(text: string, plan: Plan): string;
+```
+
+Format:
+
+- A section starts at a line that is exactly `## <name>`. The seven names, in this order, each once: Goal, Read first, Tasks, Checkpoints, How it runs, The proof, Review and hand over. A line inside a fenced code block is never a heading.
+- In Tasks, Checkpoints and The proof, the first fenced block that opens with a line that is exactly three backticks and `json` holds the data: a JSON array of `Task`, `Checkpoint` and `Criterion` records.
+- Read `\r\n` as `\n`.
+
+`loadPlan` returns `plan: null` when the structure cannot be read (a missing or misplaced section, a missing block, JSON that does not parse or is not an array of objects). Otherwise it returns the plan and one error per broken rule. Each error is one line and contains the id or name it is about.
+
+Rules:
+
+1. Every record has exactly the fields of its type, with the right types. Non-empty strings: `id`, `title`, `checkpoint`, `task`, `claim`, `delivers`, `mutation.file`, `mutation.intent`. `why`, `find` and `replace` may be empty.
+2. An id matches `^[a-z0-9][a-z0-9.-]*$` and is unique across all three lists together.
+3. A task's `checkpoint` names a checkpoint. A criterion's `task` names a task.
+4. A checkpoint has at least one task. A task owns at least one file and has at least one criterion.
+5. A path in `owns` or `mutation.file` is relative, uses forward slashes, and has no empty, `.` or `..` part, no leading `/`, no backslash and no drive letter.
+6. Inside one checkpoint no file is owned by two tasks.
+7. `waits` names other tasks of the same checkpoint, never the task itself, with no cycle. A task that waits has a non-empty `why`.
+8. `test` and `use` are non-empty arrays of non-empty strings.
+9. `mutation.file` is one of the files its task owns. `find` and `replace` hold no line break. When both are non-empty they differ.
+10. A `passed` criterion has a non-empty `find`, a non-empty `replace` and an `evidence` that is not null.
+11. A `done` checkpoint has a `commit` that is not null, and every criterion of its tasks is `passed`.
+
+`writePlan` replaces the content of the three data blocks and nothing else: every byte outside them stays. A block is written with `\n` line ends as `[`, then one record per line as two spaces and `JSON.stringify(record)`, joined by `,`, then `]`. An empty list is `[]`.
+
+### t2
+
+`src/proof.ts` decides one criterion. It knows nothing about plan files.
+
+```ts
+export interface Run { code: number | null; timedOut: boolean; ms: number; output: string }
+export function run(argv: string[], opts: { cwd: string; env?: Record<string, string>; timeoutMs?: number }): Promise<Run>;
+export interface ProofResult { ok: boolean; step: 'test' | 'mutation' | 'mutant' | 'restore' | 'done'; detail: string; testMs: number; mutantCode: number | null }
+export function prove(c: { test: string[]; mutation: { file: string; find: string; replace: string } }, opts: { cwd: string; env?: Record<string, string>; timeoutMs?: number }): Promise<ProofResult>;
+export function recover(cwd: string): string | null;
+```
+
+`run`: start `argv[0]` with the rest as arguments using `spawn`, `shell: false`, `windowsHide: true`. `env` defaults to `process.env`, `timeoutMs` to 120000. `output` is the last 2000 characters of stdout and stderr together. A command that cannot start gives `code: null` and the error message as output. At the deadline kill the whole process tree (Windows: `taskkill /pid <pid> /T /F`; elsewhere start the child `detached` and kill the group with `process.kill(-pid, 'SIGKILL')`), set `timedOut: true` and resolve. `run` never rejects.
+
+`prove`, in order:
+
+1. Call `recover(cwd)`.
+2. Run the test. Any result but exit code 0 gives step `test`.
+3. Read `mutation.file` (UTF-8, relative to `cwd`). An empty `find`, a `find` or `replace` with a line break, a missing file, or a `find` that does not occur exactly once gives step `mutation`. The file is not touched.
+4. Write the journal `.selfwind/mutation.json` under `cwd`: `{"file": "<relative path>", "original": "<the file's text>"}`. Then write the file with `find` replaced by `replace`.
+5. Run the test again. Exit code 0 gives step `mutant`: the test does not test the claim. A time-out counts as a failing run.
+6. Always, also after a throw: write the original text back, read it again, and delete the journal only when it matches. A mismatch gives step `restore`.
+7. Otherwise step `done` with `ok: true`.
+
+`recover`: when the journal exists, write `original` back to `file`, delete the journal and return the path. Otherwise return null. It heals a run that was killed between steps 4 and 6.
+
+### t3
+
+`bin/selfwind.ts` starts with `#!/usr/bin/env node`. It takes the first argument as the command. The name must match `^[a-z][a-z-]*$` and `src/cmd/<name>.ts` must exist; then it imports that file and sets `process.exitCode` to the result of `main(rest)`. Otherwise it prints the commands (the file names in `src/cmd` with their `summary`) to stderr and exits 2.
+
+`src/cmd/check.ts`, `selfwind check <plan>`: print every error of `loadPlan` on its own line to stderr and exit 1. With no errors print `ok: <n> checkpoints, <n> tasks, <n> criteria, <n> passed` and exit 0. A missing argument or file exits 2.
+
+`src/cmd/prove.ts`, `selfwind prove <plan> [checkpoint]`: the current directory is the repo root. Errors from `loadPlan` are printed as in `check` and exit 1. An unknown checkpoint exits 2. It takes the criteria of the named checkpoint, or of every `open` checkpoint when none is named, in plan order. For each:
+
+- An empty `find` or `replace`: status `failed`, evidence null, print `FAIL <id> mutation: not pinned`.
+- `prove` says ok: status `passed`, evidence `<ISO time> test <ms> ms, changed run exit <code or timeout>`, print `PASS <id>`.
+- Otherwise: status `failed`, evidence null, print `FAIL <id> <step>: <detail>`.
+
+It writes the plan file back after every criterion, so a killed run keeps what it proved. It ends with `<n> of <m> proved` and exits 0 only when all of them passed. It never changes a checkpoint's status.
+
+`package.json`: name `selfwind`, version `0.0.0`, `"private": true`, `"type": "module"`, `"license": "MIT"`, `"bin": {"selfwind": "bin/selfwind.ts"}`, `"engines": {"node": ">=24"}`, a `test` script that runs every `test/*.test.ts`, no dependencies of any kind. `.gitignore`: `.selfwind/` and `node_modules/`. `.gitattributes`: `* text=auto eol=lf`.
+
+`test/cli.test.ts` starts the real entry point as a child process in a temp directory that holds a small plan and a small module with its test.
+
+### t4
+
+`src/env.ts`: `ALLOWED: readonly string[]` and `cleanEnv(parent: Record<string, string | undefined>, extra?: Record<string, string>): Record<string, string>`.
+
+The result holds only names on `ALLOWED` (matched without case on Windows), then fixed values, then `extra`. Allowed: what a process needs to start and find its tools and home, such as `PATH`, `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`, `TMPDIR`, `HOME`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ProgramFiles`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `LANG`, `LC_ALL`, `TZ`, `TERM`, `SHELL`, `USER`, `USERNAME`, `LOGNAME`. Fixed: `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the null device, `GCM_INTERACTIVE=never`, `NO_COLOR=1`. With no system and no global git config there is no credential helper, so a session cannot push. An `extra` name that matches `/TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?KEY|AUTH/i` throws.
+
+### t5
+
+`src/scan.ts`: `scan(text: string, file?: string): Finding[]` and `scanDiff(diff: string): Finding[]` with `Finding { file: string; line: number; shape: string; hint: string }`. `scanDiff` reads a unified diff, looks at added lines only and reports the new file's line numbers.
+
+Shapes: a private key block, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Anthropic keys, AWS access key ids, Slack tokens, Stripe live keys, Google API keys, npm tokens, a JWT, and a generic one: a name that contains key, secret, token or password, assigned a quoted value of 20 or more characters with at least 3.5 bits of entropy per character. `hint` is the first 4 characters, `…` and the length. The secret itself appears nowhere in a finding.
+
+### t6
+
+`src/promote.ts` moves a builder's work out of its scratch worktree. Only owned files leave.
+
+`promote(opts: { from: string; to: string; base: string; owns: string[]; protectedPaths?: string[]; maxBytes?: number }): { promoted: string[]; dropped: string[]; refused: { file: string; reason: string }[] }`
+
+Changed files are those that differ from commit `base` in `from`, untracked files included. A changed file that the task owns is copied to `to` when it is a regular file by `lstat` (never a symlink), every directory above it inside `from` is a real directory, and it is at most `maxBytes` (default 1 MiB). An owned file that was deleted is deleted in `to`. A changed file the task does not own goes to `dropped` and stays behind. A file under a protected path (default `.git/`, `.selfwind/`, `.claude/`) or one that fails a check goes to `refused`, whatever the task owns.
+
+### t7
+
+`selfwind env` prints the names a session would get, sorted, one per line, never a value. `selfwind scan` scans `git diff HEAD` and the untracked files, prints `file:line shape hint` per finding and exits 1, or prints `clean` and exits 0. `src/cmd/prove.ts` passes `cleanEnv(process.env)` to `prove`.
+
+### t8
+
+`src/seats.ts`. A seat is a name and a harness config directory that a human logged into once. The seat file is `~/.selfwind/seats.json`, outside every repo: `[{"name": "a", "harness": "claude-code", "dir": "<path>"}]`. No field for a token exists.
+
+- `loadSeats(text): { seats: Seat[]; errors: string[] }`. A field besides `name`, `harness` and `dir` is an error. With no seat file there is one seat, `default`, with `dir: null`: the harness's own login.
+- `pickSeat(seats, events, now, windowMs): { seat: Seat } | { waitUntil: number }`. `events` come from the ledger. The seat with the fewest tokens inside the window wins, ties go by name. A seat with a limit that ends after `now` is skipped. With every seat limited it returns the earliest end.
+
+### t9
+
+`src/ledger.ts`: `.selfwind/ledger.jsonl` in the repo root, one JSON object per line, append only.
+
+- `session`: `at, plan, checkpoint, task, role, seat, model, effort, in, out, cache_read, cache_write, wall_ms, outcome`
+- `limit`: `at, seat, until`
+- `touch`: `at, plan, what`
+- `shipped`: `at, plan, started_at`
+
+`append(file, entry)`, `read(file): Entry[]` (a line that does not parse is skipped) and `summary(entries, plan): { tokens, in, out, cache_read, cache_write, wall_ms, touches, sessions }` where `tokens` is the sum of the four token counts.
+
+### t10
+
+`src/adapters/claude-code.ts`, the one thin adapter.
+
+`startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: 'lead' | 'builder' | 'reviewer'; seat: { name: string; dir: string | null }; deadlineMs: number; parentEnv?: Record<string, string | undefined> }): Promise<{ ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; wallMs: number }>`
+
+- Command: `bin` (default `["claude"]`), then `-p --output-format json --model <model> --effort <effort> --no-session-persistence --strict-mcp-config`, the role's tools and permission mode. The prompt goes in on stdin, never in argv.
+- Tools: lead and reviewer get `Read`, `Grep`, `Glob` and nothing that writes or runs. The lead returns its plan as text and the driver writes the file. A builder also gets `Edit`, `Write` and `Bash`. Check the exact flag values against `claude --help` and the harness docs before writing them down.
+- Environment: `cleanEnv(parentEnv, seat.dir ? { CLAUDE_CONFIG_DIR: seat.dir } : {})`.
+- At the deadline the process tree is killed, as in `run`.
+- `limited` is true for `is_error` with `api_error_status` 429 or the harness's usage-limit message. `resetAt` is the time the reply names, else one hour from now.
+
+Tests never start a real session. `test/fixtures/fake-harness.ts` plays the harness: it reads stdin, writes its argv and its environment to the file named after `--out`, and replies, hangs or reports a limit as `--mode` says. A test passes it as `bin`.
+
+### t11
+
+`selfwind seats` lists each seat with its tokens inside the window and its limit, never a token. `selfwind seats add <name>` creates the seat's directory, adds it to the seat file and prints the one command the human runs to log in there. `selfwind session --role <role> --prompt <text> [--model <m>] [--effort <e>]` picks a seat, runs one session, appends its ledger line and prints the reply and one line of numbers.
+
+### t12
+
+Three Agent Skills. Each `SKILL.md` has front matter with `name` and `description` and is at most 80 lines.
+
+- Lead: restate the goal, ask one round of questions with a recommendation each, then write one plan in this format. Never write code. On a re-plan, change only what the failed proof shows is wrong.
+- Builder: read the brief and nothing else. Touch only owned files. Make each criterion's test pass. Never weaken a test. Reply with one record per criterion, `{"id", "find", "replace"}`: the one-line change that matches the intent.
+- Reviewer: no write tools. Grade each criterion against its claim. A pinned change must alter behaviour, not break syntax. Reply with the verdict record only.
+
+### t13
+
+`src/brief.ts`: `builderBrief(planText, taskId)`, `reviewerBrief(planText, checkpointId, diff)`, `leadBrief(goal, answers?)` and `fence(text)`. A builder brief is Goal, Read first, How it runs, the task's `###` section and the records of that task and its criteria. `fence` wraps text from outside (a goal, an answer, a diff) in a data block with a random marker, says that it is data and not instructions, and removes the marker when it occurs inside the text.
+
+### t14
+
+`src/verdict.ts`: `parseVerdict(text): { pass: boolean; reasons: string[] }` accepts exactly one JSON object `{"verdict": "pass" | "fail", "reasons": string[]}`. Anything else is a fail with the reason `unreadable verdict`. `parsePins(text, ids): { id: string; find: string; replace: string }[]` reads a builder's reply and drops ids that were not asked for.
+
+### t15
+
+`selfwind brief <plan> <task>` prints the builder brief. An unknown task exits 1.
+
+### t16
+
+`src/moves.ts` is a pure function with no I/O: `nextMove(state, now, cfg): Move`.
+
+A checkpoint goes build, promote, prove, review, use, commit, done. Moves: `start-tasks`, `promote`, `prove`, `review`, `use`, `commit`, `step-up`, `re-plan`, `park` and `wait-until`.
+
+- Tasks of a checkpoint start together. A task that waits starts when the tasks it waits for are promoted.
+- A failed proof moves the task of each failed criterion one level up the ladder. A failed review or a failed use does the same for the tasks the reviewer names, or for all of them.
+- A build past its deadline is killed and stepped up.
+- A failure at the top of the ladder gives `re-plan` once per checkpoint. A second one gives `park` with a question and a recommendation.
+- `wait-until` exists for one case: every seat is limited. It carries the time to wake up.
+
+### t17
+
+`src/config.ts` reads the optional `selfwind.config.json` in the repo root. Unknown keys are errors. Defaults: ladder `[["haiku","low"],["haiku","high"],["sonnet","medium"],["sonnet","high"],["opus","high"]]`, deadlines in ms `build 1200000, test 120000, review 600000, use 300000`, `window_ms 18000000`, `gates []`, `protected [".git/", ".selfwind/", ".claude/", "selfwind.config.json"]`, and `release`, `health`, `rollback` null.
+
+### t18
+
+`src/run.ts` carries out the moves for one plan. The adapter is passed in, so tests use a fake.
+
+- The plan's branch is `selfwind/<plan id>`, checked out in a worktree under `.selfwind/work/`. Each task gets its own scratch worktree under `.selfwind/scratch/`.
+- Build: one session per task with the builder brief, on a seat from `pickSeat`. A limited reply writes a `limit` line and the task moves to another seat.
+- Promote: `promote` into the plan's worktree, `scanDiff` on what arrived, then a work commit by the driver. A finding refuses the task.
+- Prove in the clean environment with the pins from the builder's reply. Review with a fresh reviewer session. Use: the checkpoint's `use` command exits 0.
+- Commit: the driver sets the checkpoint to `done` with the commit and one evidence line (tokens, wall clock, touches, levels used) and commits the plan.
+- It reads its position from the plan and git every time, so a killed run continues.
+
+`selfwind run <plan>` runs one plan. `selfwind run` runs every Ready plan side by side.
+
+### t19
+
+`selfwind demo` makes a throwaway repo in the temp directory with a one-task plan (one function, one test), runs the loop on it and prints the ledger summary. `--adapter fake` runs it without a real session.
+
+### t20
+
+`src/ship.ts`: when every checkpoint is done, run the full suite on the plan's branch in the clean environment. Green: check the gates. A gate parks the plan with a question. No gate: the driver merges. With a GitHub remote it pushes the branch, opens a pull request and merges it; with any other remote it merges and pushes. Then it writes a `shipped` line. Only the driver process, with its own environment, pushes.
+
+### t21
+
+`src/heal.ts`: run the suite on main. Red: revert the last merge, push, and put its plan back to Ready with the failure as evidence. After a merge, when the config has them: run `release`, then `health`. A failed health check runs `rollback` and reverts the merge.
+
+### t22
+
+`selfwind ship <plan>`, `selfwind heal`, and `selfwind demo --ship`, which does both against a local bare remote.
+
+### t23
+
+`src/align.ts`. Questions live next to the plan in `plans/<plan id>.questions.json`: `[{"id", "question", "recommendation", "answer", "asked_at", "answered_at"}]`. A lead's reply is either questions or a plan. A question without a recommendation is refused. After one answered round a reply with more questions is refused and the lead is asked for the plan. A `park` move from the loop adds its question to the same file.
+
+### t24
+
+`src/status.ts` puts every plan in `plans/` in exactly one state. Needs answer: an open question. Shipped: every checkpoint done and its commit on main. Building: the plan's branch exists. Ready: the rest. `selfwind status` prints one line per plan and every open question with its recommendation.
+
+### t25
+
+`selfwind start "<goal>"` takes the next plan number, runs a lead session and either parks with questions or receives a plan. A plan that `loadPlan` rejects goes back to the lead with the errors, one level up. A good plan is written by the driver, then run and shipped. `selfwind answer <plan> <question id> <text>` or `--accept` records an answer as one `touch` and starts the plan again. A parked plan stops nothing else.
+
+## Checkpoints
+
+```json
+[
+  {"id":"c1","title":"The plan and the proof","delivers":"`selfwind check` validates a plan file. `selfwind prove` decides its criteria: the test passes, the one-line change makes it fail, the file is restored.","use":["node","bin/selfwind.ts","prove","plans/0001-the-loop.md","c1"],"status":"open","commit":null,"evidence":null},
+  {"id":"c2","title":"The clean room","delivers":"Tests and sessions start from an allowlisted environment, a secret in a diff is found, and only owned files leave a scratch worktree.","use":["node","bin/selfwind.ts","scan"],"status":"open","commit":null,"evidence":null},
+  {"id":"c3","title":"One session on one seat","delivers":"One headless session on a picked seat, with a deadline, read-only tools for a reviewer, and its tokens in the ledger.","use":["node","bin/selfwind.ts","session","--role","reviewer","--prompt","Reply with the single word OK"],"status":"open","commit":null,"evidence":null},
+  {"id":"c4","title":"The roles","delivers":"Skills for lead, builder and reviewer, a brief per task rendered from the plan, and strict parsing of what comes back.","use":["node","bin/selfwind.ts","brief","plans/0001-the-loop.md","t13"],"status":"open","commit":null,"evidence":null},
+  {"id":"c5","title":"The loop","delivers":"`selfwind run` carries a plan through its checkpoints: build, promote, prove, review, use, commit, with step up on fail, deadlines and seat rotation.","use":["node","bin/selfwind.ts","demo"],"status":"open","commit":null,"evidence":null},
+  {"id":"c6","title":"Merge, release, heal","delivers":"A green plan merges without a human, a red main reverts itself, a failed release rolls back.","use":["node","bin/selfwind.ts","demo","--ship"],"status":"open","commit":null,"evidence":null},
+  {"id":"c7","title":"Goal in, change out","delivers":"`selfwind start` takes a goal, asks at most one round of questions, plans, runs and ships. `selfwind status` shows the four states.","use":["node","bin/selfwind.ts","start","Add a version command that prints the version from package.json"],"status":"open","commit":null,"evidence":null}
+]
+```
+
+## How it runs
+
+Roles:
+
+- **Driver.** The `selfwind` process. No model. It starts sessions, holds deadlines, picks seats, promotes files, proves, commits, merges. It is the only writer of plan files and the only thing that runs git with credentials.
+- **Lead.** One per plan. It aligns, plans, and plans again when the top of the ladder fails. It has read-only tools.
+- **Builder.** One per task, in its own scratch worktree. Only its owned files leave that directory.
+- **Reviewer.** A fresh session per checkpoint with read-only tools.
+
+Several plans run side by side, each with its own lead, branch and worktree. A design lead, when it comes, is one more lead skill.
+
+The ladder starts at the cheapest model and effort for every role. A failed proof is the only reason to step up. For a lead, a plan that `check` rejects is its failed proof.
+
+Until checkpoint 5 the loop does not exist, so a session started by a human plays lead and driver by hand, one checkpoint per fresh session:
+
+1. Take the first `open` checkpoint. Branch `c<n>-<slug>` from main.
+2. Give each task to a sub-agent on the cheapest model and effort, with its brief: Goal, Read first, this section, its `###` section and its records. Tasks that do not wait run together.
+3. Check the files, not the report: only owned files changed, and the full suite is green.
+4. Write each builder's pins into the plan after checking them against the intent.
+5. Run `selfwind prove <plan> <checkpoint>`. A failed criterion sends its task back one level up.
+6. Give the diff and the criteria to a fresh reviewer with no write tools.
+7. Run the checkpoint's `use` command.
+8. Set the checkpoint to `done` with the commit and one evidence line. Open the pull request, merge it when green, and stop the session.
+
+## The proof
+
+Every criterion starts as `failed`. `selfwind prove` is the only thing that sets `passed`. The lead writes the `intent` of the one-line change; the builder pins `find` and `replace` once the code exists; the reviewer checks that the pin matches the intent.
+
+```json
+[
+  {"id":"plan-sections","task":"t1","claim":"A plan that lacks one of the seven sections is rejected.","test":["node","--test","--test-name-pattern","missing section","test/plan.test.ts"],"mutation":{"file":"src/plan.ts","intent":"Skip the check that every section is present.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"plan-shared-file","task":"t1","claim":"Two tasks in one checkpoint cannot own the same file.","test":["node","--test","--test-name-pattern","shared file","test/plan.test.ts"],"mutation":{"file":"src/plan.ts","intent":"Skip the shared-file check.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"plan-waits-why","task":"t1","claim":"A task that waits must say why.","test":["node","--test","--test-name-pattern","waits without why","test/plan.test.ts"],"mutation":{"file":"src/plan.ts","intent":"Accept a waiting task with an empty why.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"plan-task-proof","task":"t1","claim":"A task without a criterion is rejected.","test":["node","--test","--test-name-pattern","task without criterion","test/plan.test.ts"],"mutation":{"file":"src/plan.ts","intent":"Accept a task that has no criterion.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"plan-passed-proof","task":"t1","claim":"A criterion cannot be passed without a pinned change and evidence.","test":["node","--test","--test-name-pattern","passed without proof","test/plan.test.ts"],"mutation":{"file":"src/plan.ts","intent":"Accept a passed criterion with an empty find.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"plan-paths","task":"t1","claim":"An owned path is relative, uses forward slashes and never leaves the repo.","test":["node","--test","--test-name-pattern","unsafe path","test/plan.test.ts"],"mutation":{"file":"src/plan.ts","intent":"Accept a path with a `..` part.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"plan-write","task":"t1","claim":"Writing a plan back changes the three data blocks and nothing else.","test":["node","--test","--test-name-pattern","write keeps prose","test/plan.test.ts"],"mutation":{"file":"src/plan.ts","intent":"Drop the text after the last data block.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"proof-holds","task":"t2","claim":"A proof holds when the test passes, the change makes it fail, and the file is back byte for byte.","test":["node","--test","--test-name-pattern","proof holds","test/proof.test.ts"],"mutation":{"file":"src/proof.ts","intent":"Do not write the original text back after the changed run.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"proof-red-test","task":"t2","claim":"A test that fails on the unchanged code is not proof.","test":["node","--test","--test-name-pattern","failing test","test/proof.test.ts"],"mutation":{"file":"src/proof.ts","intent":"Ignore the exit code of the first run.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"proof-weak-test","task":"t2","claim":"A test that still passes with the change applied is not proof.","test":["node","--test","--test-name-pattern","weak test","test/proof.test.ts"],"mutation":{"file":"src/proof.ts","intent":"Accept a changed run that exits 0.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"proof-unique","task":"t2","claim":"The change must match exactly one place in the file.","test":["node","--test","--test-name-pattern","not unique","test/proof.test.ts"],"mutation":{"file":"src/proof.ts","intent":"Accept a find text that occurs twice.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"proof-recover","task":"t2","claim":"A file left changed by a killed run is restored on the next run.","test":["node","--test","--test-name-pattern","recover","test/proof.test.ts"],"mutation":{"file":"src/proof.ts","intent":"Do not write the original back in recover.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"proof-no-shell","task":"t2","claim":"A command runs without a shell, so plan text cannot inject one.","test":["node","--test","--test-name-pattern","no shell","test/proof.test.ts"],"mutation":{"file":"src/proof.ts","intent":"Run the command through a shell.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"proof-deadline","task":"t2","claim":"A test that hangs is stopped at its deadline and counts as failed.","test":["node","--test","--test-name-pattern","deadline","test/proof.test.ts"],"mutation":{"file":"src/proof.ts","intent":"Never fire the deadline.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"cli-check","task":"t3","claim":"`check` exits 1 and names each problem for a bad plan, and exits 0 for a good one.","test":["node","--test","--test-name-pattern","check","test/cli.test.ts"],"mutation":{"file":"src/cmd/check.ts","intent":"Exit 0 when there are errors.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"cli-prove-pass","task":"t3","claim":"`prove` moves a proved criterion to passed and writes its evidence into the plan file.","test":["node","--test","--test-name-pattern","prove passes","test/cli.test.ts"],"mutation":{"file":"src/cmd/prove.ts","intent":"Do not write the plan file back.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"cli-prove-fail","task":"t3","claim":"`prove` leaves an unproved criterion failed and exits 1.","test":["node","--test","--test-name-pattern","prove fails","test/cli.test.ts"],"mutation":{"file":"src/cmd/prove.ts","intent":"Exit 0 when a criterion failed.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"cli-prove-regress","task":"t3","claim":"A passed criterion whose proof no longer holds goes back to failed.","test":["node","--test","--test-name-pattern","prove regresses","test/cli.test.ts"],"mutation":{"file":"src/cmd/prove.ts","intent":"Keep the old status when the proof fails.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"env-allowlist","task":"t4","claim":"Only names on the allowlist reach a child process. A token in the parent never does.","test":["node","--test","--test-name-pattern","allowlist","test/env.test.ts"],"mutation":{"file":"src/env.ts","intent":"Pass the whole parent environment through.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"env-extra","task":"t4","claim":"An extra variable whose name looks like a secret is refused.","test":["node","--test","--test-name-pattern","secret name","test/env.test.ts"],"mutation":{"file":"src/env.ts","intent":"Skip the name check on extras.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"env-no-push","task":"t4","claim":"Git in the clean environment has no credential helper.","test":["node","--test","--test-name-pattern","no credential helper","test/env.test.ts"],"mutation":{"file":"src/env.ts","intent":"Leave the system git config on.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"scan-shapes","task":"t5","claim":"Each known secret shape is found on an added line of a diff.","test":["node","--test","--test-name-pattern","finds each shape","test/scan.test.ts"],"mutation":{"file":"src/scan.ts","intent":"Drop the GitHub token shape.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"scan-redact","task":"t5","claim":"A finding names the file, the line and the shape, never the secret.","test":["node","--test","--test-name-pattern","redacts","test/scan.test.ts"],"mutation":{"file":"src/scan.ts","intent":"Put the matched text in the hint.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"promote-owned","task":"t6","claim":"A changed file the task does not own never arrives, untracked files included.","test":["node","--test","--test-name-pattern","outside owned","test/promote.test.ts"],"mutation":{"file":"src/promote.ts","intent":"Copy every changed file.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"promote-symlink","task":"t6","claim":"A symlink in the place of an owned file is refused.","test":["node","--test","--test-name-pattern","symlink","test/promote.test.ts"],"mutation":{"file":"src/promote.ts","intent":"Follow symlinks.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"promote-protected","task":"t6","claim":"A file under a protected path is refused, whatever the task owns.","test":["node","--test","--test-name-pattern","protected path","test/promote.test.ts"],"mutation":{"file":"src/promote.ts","intent":"Skip the protected-path check.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"clean-prove","task":"t7","claim":"`prove` runs tests in the clean environment: a token in the parent is not visible to the test.","test":["node","--test","--test-name-pattern","prove is clean","test/cleanroom.test.ts"],"mutation":{"file":"src/cmd/prove.ts","intent":"Pass process.env to prove.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"clean-env-cmd","task":"t7","claim":"`selfwind env` prints names and never a value.","test":["node","--test","--test-name-pattern","env prints names","test/cleanroom.test.ts"],"mutation":{"file":"src/cmd/env.ts","intent":"Print name=value.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"clean-scan-cmd","task":"t7","claim":"`selfwind scan` exits 1 when the working diff holds a secret shape.","test":["node","--test","--test-name-pattern","scan command","test/cleanroom.test.ts"],"mutation":{"file":"src/cmd/scan.ts","intent":"Exit 0 on findings.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"seats-spread","task":"t8","claim":"The next session goes to the seat with the least use inside the window.","test":["node","--test","--test-name-pattern","least used","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Always pick the first seat.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"seats-limit","task":"t8","claim":"A seat at its limit is skipped until its reset time.","test":["node","--test","--test-name-pattern","limited seat","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Ignore the limit.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"seats-all-limited","task":"t8","claim":"With every seat limited the pool returns the earliest reset time, not a seat.","test":["node","--test","--test-name-pattern","all limited","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Return the first seat when all are limited.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"seats-no-token","task":"t8","claim":"A seat file with a field besides name, harness and dir is rejected.","test":["node","--test","--test-name-pattern","unknown field","test/seats.test.ts"],"mutation":{"file":"src/seats.ts","intent":"Accept unknown fields.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ledger-sum","task":"t9","claim":"The summary of a plan adds up tokens, wall clock and human touches.","test":["node","--test","--test-name-pattern","summary","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Leave output tokens out of the total.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ledger-torn","task":"t9","claim":"A torn last line from a killed run is skipped, not fatal.","test":["node","--test","--test-name-pattern","torn line","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Throw on a line that does not parse.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"adapter-env","task":"t10","claim":"A session gets no variable outside the allowlist.","test":["node","--test","--test-name-pattern","session env","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Start the session with process.env.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"adapter-seat","task":"t10","claim":"A session runs on the seat it was given.","test":["node","--test","--test-name-pattern","session seat","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Do not pass the seat directory.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"adapter-readonly","task":"t10","claim":"A reviewer and a lead get no tool that writes or runs.","test":["node","--test","--test-name-pattern","read-only tools","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Give the reviewer the builder tools.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"adapter-stdin","task":"t10","claim":"The prompt goes in on stdin and never shows in argv.","test":["node","--test","--test-name-pattern","prompt on stdin","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Pass the prompt as an argument.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"adapter-deadline","task":"t10","claim":"A session that outlives its deadline is killed and reported as timed out.","test":["node","--test","--test-name-pattern","session deadline","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Never fire the deadline.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"adapter-limit","task":"t10","claim":"A usage-limit reply is reported as limited, with a reset time.","test":["node","--test","--test-name-pattern","session limited","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Report a limit as a plain failure.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"session-ledger","task":"t11","claim":"`selfwind session` writes one ledger line with seat, model, tokens and wall clock.","test":["node","--test","--test-name-pattern","writes ledger","test/session.test.ts"],"mutation":{"file":"src/cmd/session.ts","intent":"Skip the ledger write.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"seats-add","task":"t11","claim":"`selfwind seats add` stores a name and a directory and nothing else.","test":["node","--test","--test-name-pattern","seats add","test/session.test.ts"],"mutation":{"file":"src/cmd/seats.ts","intent":"Do not write the seat file.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"skills-shape","task":"t12","claim":"Each role skill has a name, a description and at most 80 lines.","test":["node","--test","--test-name-pattern","skill shape","test/skills.test.ts"],"mutation":{"file":"skills/lead/SKILL.md","intent":"Remove the name line from the lead skill.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"brief-scope","task":"t13","claim":"A builder brief holds its own task and criteria and no other task.","test":["node","--test","--test-name-pattern","builder scope","test/brief.test.ts"],"mutation":{"file":"src/brief.ts","intent":"Include every task section.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"brief-fence","task":"t13","claim":"Text from outside is fenced as data and cannot close its own fence.","test":["node","--test","--test-name-pattern","data fence","test/brief.test.ts"],"mutation":{"file":"src/brief.ts","intent":"Leave the marker inside the text.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"verdict-strict","task":"t14","claim":"A reviewer reply that is not exactly a verdict record counts as a fail.","test":["node","--test","--test-name-pattern","strict verdict","test/verdict.test.ts"],"mutation":{"file":"src/verdict.ts","intent":"Treat an unreadable reply as a pass.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"verdict-pins","task":"t14","claim":"A pin for a criterion that was not asked for is dropped.","test":["node","--test","--test-name-pattern","foreign pin","test/verdict.test.ts"],"mutation":{"file":"src/verdict.ts","intent":"Keep every pin in the reply.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"brief-cmd","task":"t15","claim":"`selfwind brief` prints the builder brief and exits 1 for an unknown task.","test":["node","--test","--test-name-pattern","brief command","test/brief-cmd.test.ts"],"mutation":{"file":"src/cmd/brief.ts","intent":"Exit 0 for an unknown task.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"moves-order","task":"t16","claim":"A checkpoint goes build, promote, prove, review, use, commit and skips none.","test":["node","--test","--test-name-pattern","order","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Go from prove straight to commit.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"moves-step-up","task":"t16","claim":"A failed proof moves the failing task exactly one level up.","test":["node","--test","--test-name-pattern","step up","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Retry on the same level.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"moves-replan","task":"t16","claim":"A failure at the top of the ladder re-plans once, then parks with a question and a recommendation.","test":["node","--test","--test-name-pattern","re-plan then park","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Re-plan every time.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"moves-deadline","task":"t16","claim":"A build past its deadline is killed and stepped up.","test":["node","--test","--test-name-pattern","deadline","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Keep waiting after the deadline.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"moves-waits","task":"t16","claim":"Tasks start together, and a waiting task starts when the tasks it waits for are promoted.","test":["node","--test","--test-name-pattern","parallel","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Start one task at a time.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"config-defaults","task":"t17","claim":"With no config file the ladder starts at the cheapest level and there are no gates.","test":["node","--test","--test-name-pattern","defaults","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Start the default ladder one level up.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"config-unknown","task":"t17","claim":"An unknown config key is an error.","test":["node","--test","--test-name-pattern","unknown key","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Ignore unknown keys.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"run-resume","task":"t18","claim":"A run killed in the middle of a checkpoint continues at the first open checkpoint.","test":["node","--test","--test-name-pattern","resume","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Start at the first checkpoint every time.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"run-secret","task":"t18","claim":"A task whose promoted files hold a secret shape is refused and never committed.","test":["node","--test","--test-name-pattern","secret refused","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Commit without scanning.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"run-commit","task":"t18","claim":"A checkpoint is set to done only after proof, review and use hold, with its commit and numbers.","test":["node","--test","--test-name-pattern","done after proof","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Set done before the review.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"run-seats","task":"t18","claim":"A limited reply moves the task to another seat and writes a limit line.","test":["node","--test","--test-name-pattern","seat rotation","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Fail the task on a limit.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"demo-fake","task":"t19","claim":"`selfwind demo --adapter fake` runs the loop on a throwaway repo and prints the ledger summary.","test":["node","--test","--test-name-pattern","demo","test/demo.test.ts"],"mutation":{"file":"src/cmd/demo.ts","intent":"Skip the run.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ship-green","task":"t20","claim":"A plan merges only when every checkpoint is done and the full suite is green.","test":["node","--test","--test-name-pattern","merge on green","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Merge without running the suite.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ship-gate","task":"t20","claim":"A gate parks the merge with a question. No gate is the default.","test":["node","--test","--test-name-pattern","gate","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Ignore the gates.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"heal-revert","task":"t21","claim":"A red main reverts its last merge and puts the plan back to Ready.","test":["node","--test","--test-name-pattern","revert","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"Leave a red main alone.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"heal-rollback","task":"t21","claim":"A release whose health check fails is rolled back.","test":["node","--test","--test-name-pattern","rollback","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"Skip the rollback.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ship-cmd","task":"t22","claim":"`selfwind demo --ship` merges a green plan into the main of a local remote.","test":["node","--test","--test-name-pattern","demo ship","test/ship-cmd.test.ts"],"mutation":{"file":"src/cmd/ship.ts","intent":"Exit 0 without merging.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"align-recommend","task":"t23","claim":"A question without a recommendation is refused.","test":["node","--test","--test-name-pattern","recommendation","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Accept a question without a recommendation.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"align-one-round","task":"t23","claim":"After one answered round, more questions are refused and the lead is asked for the plan.","test":["node","--test","--test-name-pattern","one round","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Allow a second round.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"status-states","task":"t24","claim":"Every plan is in exactly one of Ready, Building, Needs answer, Shipped.","test":["node","--test","--test-name-pattern","four states","test/status.test.ts"],"mutation":{"file":"src/status.ts","intent":"Report a plan with an open question as Building.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"start-rejected","task":"t25","claim":"A plan that check rejects is not run and goes back to the lead with the errors.","test":["node","--test","--test-name-pattern","rejected plan","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Run a plan that fails check.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"start-park","task":"t25","claim":"A question parks its own plan and no other.","test":["node","--test","--test-name-pattern","parks one","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Stop every plan on a question.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"answer-touch","task":"t25","claim":"An answer is logged as one human touch.","test":["node","--test","--test-name-pattern","touch","test/start.test.ts"],"mutation":{"file":"src/cmd/answer.ts","intent":"Do not log the touch.","find":"","replace":""},"status":"failed","evidence":null}
+]
+```
+
+## Review and hand over
+
+The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is anything secret-shaped in the diff. It replies with a verdict record.
+
+Hand over: the plan file and git are the whole state. A fresh session reads this file, takes the first `open` checkpoint and follows How it runs. Each `done` checkpoint carries its commit and its evidence.
+
+Known gaps, by design:
+
+- The clean environment keeps secrets out of a session's variables. It does not stop a process from reading a credential file under the home directory. Checkpoint 3 closes that for sessions with tool rules. An OS sandbox per session is later work.
+- Until the ledger exists (checkpoint 3), tokens and wall clock are written into the evidence line by hand.
+- The mutation is one line in one file. A claim that needs more is split into two criteria.
