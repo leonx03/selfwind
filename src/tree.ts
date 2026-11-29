@@ -1,0 +1,91 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const MAX_BUFFER = 256 * 1024 * 1024;
+
+export function git(cwd: string, args: string[]): string {
+  const r = spawnSync('git', args, {
+    cwd,
+    shell: false,
+    windowsHide: true,
+    encoding: 'utf8',
+    maxBuffer: MAX_BUFFER,
+    env: process.env,
+  });
+  if (r.error || r.status !== 0) {
+    const stderr = (r.stderr ?? '').trim();
+    throw new Error(stderr || `git ${args[0]} failed`);
+  }
+  return r.stdout;
+}
+
+function succeeds(cwd: string, args: string[]): boolean {
+  const r = spawnSync('git', args, { cwd, shell: false, windowsHide: true, stdio: 'ignore' });
+  return r.status === 0;
+}
+
+export function branchName(planId: string): string {
+  return `selfwind/${planId}`;
+}
+
+export function ensureWork(root: string, planId: string): string {
+  const work = resolve(root, '.selfwind', 'work', planId);
+  const branch = branchName(planId);
+  git(root, ['worktree', 'prune']);
+  if (existsSync(join(work, '.git'))) {
+    resetWork(work);
+  } else if (succeeds(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) {
+    git(root, ['worktree', 'add', work, branch]);
+  } else {
+    git(root, ['worktree', 'add', '-b', branch, work, 'HEAD']);
+  }
+  return work;
+}
+
+export function resetWork(work: string): void {
+  git(work, ['reset', '--hard', 'HEAD']);
+  git(work, ['clean', '-fd']);
+}
+
+export function makeScratch(root: string, planId: string, taskId: string): { dir: string; base: string } {
+  const dir = resolve(root, '.selfwind', 'scratch', `${planId}-${taskId}`);
+  dropScratch(root, dir);
+  git(root, ['worktree', 'add', '--detach', dir, branchName(planId)]);
+  const base = git(dir, ['rev-parse', 'HEAD']).trim();
+  return { dir, base };
+}
+
+export function dropScratch(root: string, dir: string): void {
+  try {
+    git(root, ['worktree', 'remove', '--force', dir]);
+  } catch {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // a directory that cannot be removed is left for the next run
+    }
+    try {
+      git(root, ['worktree', 'prune']);
+    } catch {
+      // prune is best effort
+    }
+  }
+}
+
+export function stage(work: string, paths: string[]): string {
+  for (const p of paths) {
+    if (existsSync(join(work, p))) git(work, ['add', '--', p]);
+    else git(work, ['rm', '--cached', '--quiet', '--ignore-unmatch', '--', p]);
+  }
+  return git(work, [
+    '-c', 'core.quotePath=false',
+    'diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv',
+    '--src-prefix=a/', '--dst-prefix=b/',
+  ]);
+}
+
+export function commit(work: string, message: string): string {
+  git(work, ['commit', '--allow-empty', '-m', message]);
+  return git(work, ['rev-parse', 'HEAD']).trim();
+}

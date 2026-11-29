@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadPlan } from '../src/plan.ts';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = join(ROOT, 'bin', 'selfwind.ts');
+const MOVES = ['start-tasks', 'promote', 'prove', 'review', 'use', 'commit'];
+
+function demo(args: string[]) {
+  return spawnSync(process.execPath, [CLI, 'demo', ...args], { encoding: 'utf8', windowsHide: true, timeout: 100000 });
+}
+
+function git(cwd: string, args: string[]): string {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout;
+}
+
+test('demo --adapter fake runs every move in order and ends done', () => {
+  const r = demo(['--adapter', 'fake']);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trim().split('\n');
+  const moves = lines.map((l) => /^c1 (\S+)/.exec(l)?.[1]).filter((m) => m !== undefined);
+  assert.deepEqual(moves, MOVES);
+  assert.ok(lines.some((l) => /^tokens \d+ · in \d+ out \d+ cache read \d+ cache write \d+ · sessions 2 · /.test(l)), r.stdout);
+  assert.equal(lines.at(-1), 'done 0001-add');
+});
+
+test('demo --keep leaves a repo whose branch holds the built change and a done checkpoint', () => {
+  const r = demo(['--adapter', 'fake', '--keep']);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trim().split('\n');
+  const dir = /^kept (.+)$/.exec(lines.at(-1) ?? '')?.[1];
+  assert.ok(dir, r.stdout);
+  try {
+    assert.ok(existsSync(dir));
+    assert.match(git(dir, ['show', 'selfwind/0001-add:src/add.ts']), /export function add/);
+    const { plan } = loadPlan(git(dir, ['show', 'selfwind/0001-add:plans/0001-add.md']));
+    assert.equal(plan?.checkpoints.find((c) => c.id === 'c1')?.status, 'done');
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('demo refuses an unknown argument with exit code 2 and the usage line', () => {
+  const r = demo(['--bogus']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /usage: selfwind demo \[--adapter fake\] \[--keep\]/);
+});

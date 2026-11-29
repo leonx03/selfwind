@@ -84,8 +84,10 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   {"id":"t15","checkpoint":"c4","title":"Command brief","owns":["src/cmd/brief.ts","test/brief-cmd.test.ts","README.md"],"waits":["t13"],"why":"It prints what the brief module renders."},
   {"id":"t16","checkpoint":"c5","title":"Moves: the state machine","owns":["src/moves.ts","test/moves.test.ts"],"waits":[],"why":""},
   {"id":"t17","checkpoint":"c5","title":"Config: ladder, deadlines, gates","owns":["src/config.ts","test/config.test.ts"],"waits":[],"why":""},
-  {"id":"t18","checkpoint":"c5","title":"Run: carry out the moves","owns":["src/run.ts","src/cmd/run.ts","test/run.test.ts"],"waits":["t16","t17"],"why":"It carries out the moves with the configured ladder and deadlines."},
-  {"id":"t19","checkpoint":"c5","title":"Command demo","owns":["src/cmd/demo.ts","test/demo.test.ts"],"waits":["t18"],"why":"It runs the loop."},
+  {"id":"t26","checkpoint":"c5","title":"Tree: the plan's worktree and the scratch worktrees","owns":["src/tree.ts","test/tree.test.ts"],"waits":[],"why":""},
+  {"id":"t27","checkpoint":"c5","title":"Re-plan: the brief and the check of the reply","owns":["src/replan.ts","test/replan.test.ts"],"waits":[],"why":""},
+  {"id":"t18","checkpoint":"c5","title":"Run: carry out the moves","owns":["src/run.ts","src/cmd/run.ts","test/run.test.ts"],"waits":["t16","t17","t26","t27"],"why":"It carries out the moves with the configured ladder and deadlines, in the worktrees of the tree module, and re-plans with the re-plan module."},
+  {"id":"t19","checkpoint":"c5","title":"Command demo","owns":["src/cmd/demo.ts","test/demo.test.ts","README.md"],"waits":["t18"],"why":"It runs the loop."},
   {"id":"t20","checkpoint":"c6","title":"Ship: merge on green","owns":["src/ship.ts","test/ship.test.ts"],"waits":[],"why":""},
   {"id":"t21","checkpoint":"c6","title":"Heal: revert and roll back","owns":["src/heal.ts","test/heal.test.ts"],"waits":[],"why":""},
   {"id":"t22","checkpoint":"c6","title":"Commands ship and heal, demo with a remote","owns":["src/cmd/ship.ts","src/cmd/heal.ts","src/cmd/demo.ts","test/ship-cmd.test.ts"],"waits":["t20","t21"],"why":"It wires both modules into commands."},
@@ -480,7 +482,7 @@ In `test/verdict.test.ts` the tests of the three criteria carry `strict verdict`
 
 ### t16
 
-`src/moves.ts` is a pure function with no I/O: `nextMove(state, now, cfg): Move`.
+`src/moves.ts` is a pure function with no I/O: `nextMove(state, now, cfg): Move`. It decides the next move of one checkpoint. The driver carries the move out to its end, writes what happened into the state and asks again. The file imports nothing and reads no clock.
 
 A checkpoint goes build, promote, prove, review, use, commit, done. Moves: `start-tasks`, `promote`, `prove`, `review`, `use`, `commit`, `step-up`, `re-plan`, `park` and `wait-until`.
 
@@ -490,9 +492,146 @@ A checkpoint goes build, promote, prove, review, use, commit, done. Moves: `star
 - A failure at the top of the ladder gives `re-plan` once per checkpoint. A second one gives `park` with a question and a recommendation.
 - `wait-until` exists for one case: every seat is limited. It carries the time to wake up.
 
+```ts
+export type Phase = 'todo' | 'built' | 'promoted' | 'failed';
+export type Step = 'todo' | 'passed' | 'failed';
+export interface TaskState { id: string; waits: string[]; level: number; phase: Phase }
+export interface State { tasks: TaskState[]; proof: Step; review: Step; use: Step; blamed: string[]; replans: number; seatsFreeAt: number | null }
+export interface MoveCfg { ladder: readonly unknown[]; deadlines: { build: number; test: number; review: number; use: number } }
+export type Move =
+  | { kind: 'start-tasks'; tasks: { id: string; level: number }[]; deadlineMs: number }
+  | { kind: 'promote'; task: string }
+  | { kind: 'prove'; deadlineMs: number }
+  | { kind: 'review'; level: number; deadlineMs: number }
+  | { kind: 'use'; deadlineMs: number }
+  | { kind: 'commit' }
+  | { kind: 'step-up'; tasks: { id: string; level: number }[] }
+  | { kind: 're-plan'; tasks: string[] }
+  | { kind: 'park'; tasks: string[]; question: string; recommendation: string }
+  | { kind: 'wait-until'; at: number };
+export function initialState(tasks: { id: string; waits: string[] }[], replans?: number): State;
+export function nextMove(state: State, now: number, cfg: MoveCfg): Move;
+```
+
+The state:
+
+- `tasks` are the checkpoint's tasks in plan order. `level` is an index into the ladder, and the top of the ladder is `cfg.ladder.length - 1`. A task is `todo` until its build session ends well, then `built`, then `promoted` once the driver has committed its files. `failed` is a build or a promotion that went wrong.
+- `proof`, `review` and `use` are the three steps after the build. `blamed` holds the ids of the tasks that a failed step names.
+- `replans` counts the re-plans of this checkpoint. `seatsFreeAt` is null, or the time in epoch milliseconds until which every seat is limited. The seats are limited when it is not null and lies after `now`.
+- `initialState`: every task `todo` at level 0 with a copy of its `waits`, the three steps `todo`, `blamed` empty, `replans` as given or 0, `seatsFreeAt` null.
+
+`nextMove` returns the first of these that applies. It changes neither `state` nor `cfg`.
+
+1. Failing tasks. A task with phase `failed` is failing. When `proof`, `review` or `use` is `failed`, the tasks that `blamed` names are failing too, or every task when `blamed` names no task of the state. With at least one failing task, taken in state order:
+   - One of them has a level at or above the top of the ladder: `re-plan` with the failing ids when `replans` is 0, otherwise `park` with the failing ids, a `question` that names each of them and a `recommendation`. Both texts are non-empty.
+   - Otherwise `step-up` with every failing task and its `level + 1`, and no other task.
+2. A task has phase `built`: `promote` the first one.
+3. Startable tasks: phase `todo`, and every id in `waits` that is a task of the state has phase `promoted`. With at least one: `wait-until` at `seatsFreeAt` when the seats are limited, otherwise `start-tasks` with all of them, each with its level, and `deadlineMs` set to `cfg.deadlines.build`. The driver gives that deadline to the session, which is killed when it passes. The task is then `failed`, and rule 1 steps it up.
+4. `proof` is `todo`: `prove` with `cfg.deadlines.test`.
+5. `review` is `todo`: `wait-until` at `seatsFreeAt` when the seats are limited, otherwise `review` with `cfg.deadlines.review` and a `level` one above the highest level among the tasks, and at most the top of the ladder.
+6. `use` is `todo`: `use` with `cfg.deadlines.use`.
+7. `commit`.
+
+Waits without a cycle, which `check` holds a plan to, leave only promoted tasks after rules 1 to 3.
+
+In `test/moves.test.ts` the tests of the five criteria carry `order`, `step up`, `re-plan then park`, `deadline` and `parallel` in their names. The `order` test walks one checkpoint to its end: after each move it writes into the state what the driver would (a started task is `built`, a promoted one `promoted`, a step `passed`) and collects the kinds. The `deadline` test holds the `deadlineMs` of all four moves that carry one to the config, and steps a `failed` task up.
+
 ### t17
 
 `src/config.ts` reads the optional `selfwind.config.json` in the repo root. Unknown keys are errors. Defaults: ladder `[["haiku","low"],["haiku","high"],["sonnet","medium"],["sonnet","high"],["opus","high"]]`, deadlines in ms `build 1200000, test 120000, review 600000, use 300000`, `window_ms 18000000`, `gates []`, `protected [".git/", ".selfwind/", ".claude/", "selfwind.config.json"]`, and `release`, `health`, `rollback` null.
+
+```ts
+export interface Config {
+  ladder: [string, string][];
+  deadlines: { build: number; test: number; review: number; use: number };
+  window_ms: number;
+  gates: string[];
+  protected: string[];
+  release: string[] | null;
+  health: string[] | null;
+  rollback: string[] | null;
+}
+export const CONFIG_FILE: string; // 'selfwind.config.json'
+export function defaults(): Config;
+export function loadConfig(text: string | null): { config: Config | null; errors: string[] };
+export function readConfig(root: string): { config: Config | null; errors: string[] };
+```
+
+- A ladder entry is `[model, effort]`, the cheapest first. `release`, `health` and `rollback` are commands as argv lists.
+- `defaults()` returns a new object on every call, so a caller that changes it changes nothing else.
+- `loadConfig(null)` is the case of no file: the defaults and no errors.
+- Otherwise the text is one JSON object. A key that is given replaces its default. `deadlines` is an object: a name that is given replaces its default, the others keep theirs.
+- Errors, one line each, with the key in it (a name inside `deadlines` as `deadlines.<name>`):
+  - text that is not JSON, or JSON that is not an object;
+  - a key that is not one of the eight, as `unknown key <name>`, and a name in `deadlines` that is not one of the four, as `unknown key deadlines.<name>`;
+  - `ladder` that is not a non-empty list of pairs of two strings, where the model matches `^[A-Za-z0-9._[\]-]+$` and the effort is one of `low`, `medium`, `high`, `xhigh`, `max`;
+  - a deadline or `window_ms` that is not a whole number from 1 to 2147483647;
+  - `gates` or `protected` that is not a list of non-empty strings;
+  - `release`, `health` or `rollback` that is neither null nor a non-empty list of non-empty strings.
+- With any error `config` is null, so nothing runs on a broken config.
+- `readConfig(root)` gives `loadConfig` the text of `<root>/selfwind.config.json`, or null when that file does not exist.
+
+In `test/config.test.ts` the tests of the two criteria carry `defaults` and `unknown key` in their names.
+
+### t26
+
+`src/tree.ts` holds the git steps of the driver: the plan's worktree, the scratch worktrees, staging and committing. No session runs these.
+
+```ts
+export function git(cwd: string, args: string[]): string;
+export function branchName(planId: string): string;
+export function ensureWork(root: string, planId: string): string;
+export function resetWork(work: string): void;
+export function makeScratch(root: string, planId: string, taskId: string): { dir: string; base: string };
+export function dropScratch(root: string, dir: string): void;
+export function stage(work: string, paths: string[]): string;
+export function commit(work: string, message: string): string;
+```
+
+- `git` runs `git` in `cwd` with `spawnSync`: an argv array, no shell, `windowsHide: true`, `encoding: 'utf8'`, a `maxBuffer` of 256 MiB and the environment of the process. It returns stdout. When git cannot start or exits non-zero it throws an `Error` with git's stderr, trimmed, as its message, or `git <first argument> failed` when stderr is empty.
+- `branchName(planId)` is `selfwind/<plan id>`.
+- `ensureWork` returns the absolute path of `<root>/.selfwind/work/<plan id>`, the worktree that has the plan's branch checked out. It runs `git worktree prune` in `root` first. Then the first that applies:
+  - The directory holds a `.git` entry: it is the worktree of an earlier run, and `resetWork` puts it back to its last commit.
+  - The branch exists (`git rev-parse --verify --quiet refs/heads/<branch>` exits 0): `git worktree add <dir> <branch>`.
+  - Otherwise `git worktree add -b <branch> <dir> HEAD`: the branch starts at the commit that `root` has checked out.
+- `resetWork(work)` runs `git reset --hard HEAD`, then `git clean -fd`. Tracked files are back at the last commit and untracked files are gone. Ignored files stay.
+- `makeScratch` makes `<root>/.selfwind/scratch/<plan id>-<task id>`, a worktree with a detached HEAD at the head of the plan's branch: `git worktree add --detach <dir> <branch>`. An old directory of that name is dropped first with `dropScratch`. It returns the absolute `dir` and `base`, the full hash of the commit checked out there.
+- `dropScratch` removes a scratch worktree and never throws: `git worktree remove --force <dir>`, and when that fails, `rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })` and `git worktree prune`. A directory that is not there is fine.
+- `stage(work, paths)` stages exactly the given paths, which are relative to `work` with forward slashes, and returns the staged diff. A path that exists is added with `git add -- <path>`. A path that does not exist is taken out of the index with `git rm --cached --quiet --ignore-unmatch -- <path>`, so a deleted file is staged as deleted and a path git never knew is no error. Every other changed file stays unstaged. The diff is the output of `git -c core.quotePath=false diff --cached --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/`, the form `scanDiff` of `src/scan.ts` reads.
+- `commit(work, message)` commits what is staged, also when nothing is (`git commit --allow-empty -m <message>`), and returns the full hash of the new commit.
+
+Checked on this machine in the clean environment on 2026-11-29: every command above works there. A worktree shares the config of its repo, so the `user.name` and `user.email` that a fixture sets in its repo also sign a commit made in a worktree. `git clean -fd` leaves an ignored `.selfwind/` in place. Git for Windows turns `\n` into `\r\n` on checkout when the machine's git config says so, so a fixture that compares bytes also sets `core.autocrlf false`.
+
+`test/tree.test.ts` makes each repo in a fresh temp directory: `git init`, `git config user.name test`, `git config user.email test@example.invalid`, a `.gitignore` that holds `.selfwind/`, one file and a first commit. It checks a worktree by the files in it and by `git rev-parse` and `git status --porcelain` run there, not by comparing path text: git prints a path with forward slashes. The tests of the three criteria carry `work again`, `fresh scratch` and `named paths` in their names. One more test holds the prune: after `ensureWork`, the worktree's directory is removed by hand with `rmSync`, which leaves a stale entry in git, and a second `ensureWork` gives a worktree on the plan's branch again.
+
+### t27
+
+`src/replan.ts` is the re-plan of a checkpoint that failed at the top of the ladder: what the lead is sent, and whether its reply may replace the plan. It uses `fence` from `src/brief.ts` and `loadPlan` from `src/plan.ts`. Read those two files first.
+
+```ts
+export function replanBrief(planText: string, checkpointId: string, notes: string): string;
+export function acceptReplan(oldText: string, reply: string): { text: string } | { errors: string[] };
+```
+
+`replanBrief` is sent to a lead session after the lead skill. It is written with `\n`, its parts have one blank line between them, and it ends with one `\n`:
+
+1. `# Re-plan brief`
+2. `## Plan`, then `fence(planText)`.
+3. `## What failed`, then `fence(notes)`.
+4. One last line: `Checkpoint <checkpoint id> failed at the top of the ladder. Reply with the whole corrected plan file.`
+
+The checkpoint id stands outside a fence, so one that does not match `^[a-z0-9][a-z0-9.-]*$` throws. Each `fence` call makes its own marker; a test reads a marker from the `BEGIN DATA` line it belongs to.
+
+`acceptReplan` never throws. It returns `{ text }`, the plan file to write, or `{ errors }` with one line per reason:
+
+- `\r\n` is read as `\n`. The new plan is the reply from its first line that starts with `# ` on, so words in front of the title are dropped, without the white space at its end, plus one `\n`. A reply without such a line gives `no plan in the reply`.
+- `loadPlan` reads the new plan with no errors. Otherwise its errors are the errors.
+- An old plan that `loadPlan` cannot read gives `cannot read the old plan`.
+- The checkpoints have the same ids in the same order as in the old plan. Otherwise `checkpoints changed`.
+- A checkpoint that is `open` in the old plan is `open` in the new one. Otherwise `<checkpoint id>: only the driver sets a checkpoint to done`.
+- What is done stays as it is. Take the checkpoints that are `done` in the old plan, the tasks of those checkpoints and the criteria of those tasks. The same three lists taken from the new plan, by the same checkpoint ids, hold the same records in the same order: `JSON.stringify` of each list gives the same text. Otherwise `a done checkpoint changed`, `tasks of a done checkpoint changed` or `criteria of a done checkpoint changed`.
+
+In `test/replan.test.ts` the tests of the three criteria carry `re-plan brief`, `rejected re-plan` and `done kept` in their names. A test builds its plans as text with the seven sections, one `done` checkpoint and one `open` one.
 
 ### t18
 
@@ -507,9 +646,106 @@ A checkpoint goes build, promote, prove, review, use, commit, done. Moves: `star
 
 `selfwind run <plan>` runs one plan. `selfwind run` runs every Ready plan side by side.
 
+This file is the driver. It joins modules that exist and writes none of their logic again. Read these first, for their signatures: `src/moves.ts`, `src/config.ts`, `src/tree.ts`, `src/replan.ts`, `src/promote.ts`, `src/brief.ts`, `src/verdict.ts`, `src/seats.ts`, `src/ledger.ts`, `src/proof.ts` (only `run`), `src/adapters/claude-code.ts` (only its types and the signature of `startSession`) and `src/cmd/session.ts`.
+
+```ts
+import type { Role, SessionResult } from './adapters/claude-code.ts';
+import type { Config } from './config.ts';
+import type { Seat } from './seats.ts';
+
+export type Start = (opts: { prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number }) => Promise<SessionResult>;
+export interface RunOpts { root: string; planFile: string; start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }
+export type RunResult = { state: 'done' } | { state: 'parked'; checkpoint: string; tasks: string[]; question: string; recommendation: string };
+export function skillBody(role: Role): string;
+export function runPlan(opts: RunOpts): Promise<RunResult>;
+```
+
+Set up:
+
+- `root` is the repo root as an absolute path. `planFile` is the plan's path relative to it, with forward slashes. It passes `safePath` and ends in `.md`. The plan id is its file name without `.md` and matches `^[a-z0-9][a-z0-9.-]*$`. Anything else throws before git runs.
+- Defaults: `start` is `startSession` of the adapter, `seats` come from the seat file the way `selfwind session` reads it, `config` is `readConfig(root)`, `now` is `Date.now`, `sleep` waits on a timer, `log` does nothing. Errors of the seat file or of the config throw, joined by `; `.
+- The ledger is `ledgerFile(root)`. `SELFWIND` is this install, the directory above `src/`, found from `import.meta.url`. `skillBody(role)` is `<SELFWIND>/skills/<role>/SKILL.md` without its front matter: the text after the second line that is `---`.
+
+Position:
+
+- `work` is `ensureWork(root, <plan id>)`. The plan file that the driver reads and writes is the one in `work`. A plan file that is not there throws `the plan is not committed: <planFile>`.
+- Before each checkpoint the driver reads the plan file with `loadPlan`. A plan that cannot be read or has errors throws them. The checkpoint to run is the first one that is `open`. With none left the result is `{ state: 'done' }`.
+- Nothing else is kept between runs. A killed run starts its open checkpoint again with every task at level 0, on top of the work commits that are already on the branch. A `done` checkpoint is never built again.
+
+One checkpoint: `state` is `initialState(<its tasks>, <the re-plans of this checkpoint in this run>)`. Then `nextMove(state, now(), config)`, again and again, each move carried out as below. `log` gets one line per move, `<checkpoint id> <kind>` and then what it is about, such as the task ids.
+
+- `start-tasks`. Set `seatsFreeAt` to null. For each task of the move, in order, pick a seat (see Seats). When none is free, set `seatsFreeAt` to the `waitUntil` and start neither this task nor the ones after it. Otherwise `makeScratch` and start a builder session: `role: 'builder'`, `cwd` the scratch directory, the model and effort of `config.ladder[level]`, the move's `deadlineMs`, and as prompt `skillBody('builder')`, a blank line and `builderBrief(<plan text>, <task id>)`. A task that has a note from a failure gets, after one more blank line, `## Last attempt`, a blank line and `fence(<the note>)`. The sessions of one move run together, and the driver waits for all of them. Then per session, in order, write its ledger lines (see Ledger) and:
+  - limited: the task stays `todo`, so the next move starts it on another seat. Drop the scratch.
+  - `ok`: phase `built`. Keep the reply and the scratch.
+  - anything else: phase `failed`, with the note `the build session ended with <outcome>`. Drop the scratch.
+- `promote`. Call `promote({ from: <scratch dir>, to: work, base: <scratch base>, owns: <the task's owns>, protectedPaths: [...config.protected, planFile] })`. Then write the pins into the plan file with `writePlan`: `parsePins(<the reply>, <the ids of the task's criteria>)`, each pin's `find` and `replace` into the `mutation` of its criterion. Then `stage(work, [...<promoted>, planFile])` and `scanDiff` on the diff it returns. A finding refuses the task: `resetWork(work)`, phase `failed`, and a note with one line per finding, `<file>:<line> <shape>`. With no finding: `commit(work, 'selfwind: <plan id> <task id>')` and phase `promoted`. Drop the scratch either way. A file that `promote` drops or refuses stays behind in the scratch and is no finding: the task goes on without it, and the proof decides.
+- `prove`. Run `[process.execPath, '<SELFWIND>/bin/selfwind.ts', 'prove', planFile, <checkpoint id>]` with `run` of `src/proof.ts` in `work`. Its `timeoutMs` is the move's `deadlineMs` times twice the number of criteria of the checkpoint, plus 60000. `selfwind prove` stays the only thing that sets `passed`. Then read the plan file again. The criteria of the checkpoint that are not `passed` have failed. With none, `proof` is `passed`. Otherwise `proof` is `failed`, `blamed` is their tasks, and each of those tasks gets the note `not proved: <its failed criterion ids>`, a line break and the output of the run.
+- `review`. Set `seatsFreeAt` to null and pick a seat. When none is free, set `seatsFreeAt` and leave it there. Otherwise start a reviewer session: `role: 'reviewer'`, `cwd` is `work`, the model and effort of `config.ladder[<the move's level>]`, the move's `deadlineMs`, and as prompt `skillBody('reviewer')`, a blank line and `reviewerBrief(<plan text>, <checkpoint id>, <diff>)`. The diff is what the checkpoint changed, without the plan file: `git -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv <base> HEAD -- . ':(exclude)<planFile>'` in `work`. `<base>` is the `commit` of the checkpoint before this one in the plan. For the first checkpoint it is `git merge-base HEAD <the commit that root has checked out>`. Write the ledger lines. A limited reply leaves `review` as `todo`. Otherwise the verdict is `parseVerdict(<the reply>)` when the session is `ok`, and a fail with the one reason `the review session ended with <outcome>` when it is not. A pass: `review` is `passed`. A fail: `review` is `failed`, and `blamed` is the tasks the reasons name. The text of a reason up to its first colon, trimmed, names a task when it is the id of a task of the checkpoint or of a criterion of one. Each blamed task, or every task when none is named, gets the reasons as its note, one per line.
+- `use`. `run(<the checkpoint's use>, { cwd: work, env: cleanEnv(process.env), timeoutMs: <the move's deadlineMs> })`. Exit code 0: `use` is `passed`. Otherwise `use` is `failed`, `blamed` is empty, and every task gets the note `the use command failed`, a line break and the output.
+- `commit`. Read the plan file, set the checkpoint to `done` with `commit` the hash that `HEAD` has in `work` and `evidence` one line (see Evidence), write it with `writePlan`, then `stage(work, [planFile])` and `commit(work, 'selfwind: <plan id> <checkpoint id> done')`. Go on with the next open checkpoint.
+- `step-up`. Each task of the move gets its new `level` and phase `todo`, and its scratch is dropped. Then `resetWork(work)`: the worktree is back at its last commit, so the statuses that a proof wrote into the plan file are gone, and no work commit carries a `passed` that its pin did not earn. This is the one place a failed step resets the worktree. Then `proof`, `review` and `use` are `todo` and `blamed` is empty. Notes stay, so the next builder of the task is told what failed.
+- `re-plan`. Count it for this checkpoint. Then go up the ladder from level 0 to its top. On each level pick a seat, and when none is free `sleep` until the `waitUntil` and pick again. Start a lead session in `work`: `role: 'lead'`, the level's model and effort, `config.deadlines.review`, and as prompt `skillBody('lead')`, a blank line and `replanBrief(<plan text>, <checkpoint id>, <every note, each under a line with its task id>)`. Write the ledger lines. A limited reply tries the same level again. An `ok` reply that `acceptReplan(<plan text>, <the reply>)` accepts ends the search: `resetWork(work)`, write its `text` to the plan file, `stage(work, [planFile])`, `commit(work, 'selfwind: <plan id> <checkpoint id> re-plan')`, drop the notes, which the new plan answers, and every scratch that is left, and start the checkpoint again from the new plan, with a new state that carries the count. Any other reply goes one level up. When no level gives an accepted plan, set `state.replans` to the count and go on: `nextMove` then parks.
+- `park`. The result is `{ state: 'parked', checkpoint, tasks, question, recommendation }`, with the move's tasks and texts. A scratch that is left, of a task that was built and not yet promoted, is dropped first. Nothing is written: the questions file comes with checkpoint 7.
+- `wait-until`. `sleep(Math.max(0, at - now()))`.
+
+Seats: `pickSeat(seats, events, now(), config.window_ms)`. `events` are the lines of the ledger, read again for every pick, and for every session that is running one more, `{ kind: 'session', at: now(), seat: <its seat's name>, in: 1 }`, so sessions that start together spread over seats of the same use.
+
+Ledger: every session that ends gets one `session` line: `at` its start, `plan` the plan id, `checkpoint` the checkpoint id, `task` the task id or `''` for a reviewer or a lead, `role`, `seat` the seat's name, `model`, `effort`, the four counts of `usage`, `wall_ms`, and as `outcome` the first that applies of `limited`, `timeout`, `ok`, `error`. A limited reply also gets a `limit` line for that seat, with `until` its `resetAt`, or one hour from now when that is null.
+
+Evidence: `<ISO time>: <n> of <n> criteria proved. Tokens <n>, wall clock <n> s, human touches <n>. Levels: <task id> <model>/<effort>, <the same for each task>, reviewer <model>/<effort>.` Tokens are the four counts added up over the ledger's `session` lines of this plan and checkpoint. Wall clock runs from the `at` of the first of those lines to now, in whole seconds. Human touches are the plan's `touch` lines. The levels are the ones the tasks and the reviewer ended on.
+
+`src/cmd/run.ts`, `selfwind run [<plan>]`. The current directory is the repo root.
+
+- With a plan: a backslash in the path is read as a forward slash. A file that does not exist prints `cannot read <file>` to stderr and exits 2. Otherwise it calls `runPlan` with a `log` that prints each line to stdout. `done` prints `done <plan id>` and exits 0. Parked prints `parked <plan id> <checkpoint id>: <question>` and `recommendation: <recommendation>` and exits 1. A throw prints its message to stderr and exits 1.
+- With no plan: every `plans/*.md`, sorted by name, that `loadPlan` reads with no errors and that has an `open` checkpoint runs, side by side, each line with its plan id in front. A plan with errors is skipped with `skip <file>: <its first error>` on stderr. With nothing to run it prints `nothing to run` and exits 0. It exits 0 only when every plan it ran ends `done`.
+- `summary` is `run [<plan>]: carry a plan through its checkpoints`.
+
+`test/run.test.ts`:
+
+- A test makes its repo in a fresh temp directory and removes it at the end: `git init`, `git config user.name test`, `git config user.email test@example.invalid`, `git config core.autocrlf false`, a `.gitignore` that holds `.selfwind/`, a `package.json` that holds `{"type":"module"}`, a plan file under `plans/` that `check` accepts, and a first commit. The clean environment has no global git config, so the identity must be in the repo's own, and outside it the machine's config may turn `\n` into `\r\n` on checkout.
+- It passes a fake `start` that plays the sessions and keeps a list of the calls it got. For a builder it writes the task's files into `cwd` and replies with the pins in a `json` block. For a reviewer it replies with a verdict record. It passes `seats` and a `config` (`defaults()` with a shorter ladder where that helps) as well, so no test reads the home directory or starts a real session, and a fake `sleep`.
+- The proof inside a run is the real `selfwind prove`, so the fake builder writes a real module and a real test of it with `node:test`, and a pin that makes that test fail.
+- The tests of the four criteria carry `resume`, `secret refused`, `done after proof` and `seat rotation` in their names:
+  - `resume`: a plan with two checkpoints. In the first run `start` throws while the second checkpoint builds, which stands for a kill, and `runPlan` rejects. A second run ends `done`, and the task of the first checkpoint was built once in all. The fake of both runs throws when that task is built a second time, so a driver that starts at the first checkpoint again fails at once and never goes round.
+  - `secret refused`: the first builder writes a line with a secret shape, built at run time from parts. The task is built again one level up, with the finding in its prompt, and no commit of the plan's branch holds the secret (`git log -p`).
+  - `done after proof`: the reviewer fails once and names the task, then passes. After the first review the checkpoint is still `open`. At the end it is `done`, its `commit` is a commit of the branch, its evidence holds the numbers, the plan file passes `loadPlan` with no errors, and the builder ran on level 0 and then on level 1.
+  - `seat rotation`: two seats. The first build replies limited. The task is built again on the other seat, and the ledger holds a `limit` line for the first seat.
+- More tests hold the other paths of the driver, each with the fake `start`:
+  - A re-plan that is accepted: with a ladder of one level the first build is not `ok`, the lead replies with a plan that `acceptReplan` accepts, and the run ends `done`. The lead's prompt holds `# Re-plan brief` and the note `the build session ended with error`, and the branch has a commit `selfwind: <plan id> <checkpoint id> re-plan`.
+  - Every seat limited: one seat, and the first build replies limited with a `resetAt` after `now`. The driver sleeps until then and builds again on that seat. The test passes a `now` that reads a clock of its own and a `sleep` that moves that clock on and keeps what it was asked.
+  - A limited review: two seats, and the first review replies limited. The review runs again on the other seat, and the task is built once.
+  - Two tasks of one checkpoint, the second waiting for the first: the scratch of the second holds the file that the first one promoted. Two tasks that do not wait, with two seats: both builds start before either is promoted, on different seats.
+  - The reviewer's prompt holds the diff of the task's file and no diff of the plan file (no line `diff --git a/<planFile>`).
+  - After a failed review and its step-up, the second work commit of the task (`selfwind: <plan id> <task id>`) holds a plan file in which the criterion is `failed`: the reset took out the `passed` of the first proof.
+  - A file the builder wrote outside its owned files, and a change it made to the plan file in its scratch, do not arrive on the branch, and the run still ends `done` with one build.
+  - Who a failed review sends back, with two tasks in one checkpoint. A reason that starts with the id of a criterion sends only that criterion's task back. A reason that names nothing sends both back. A review session that is not `ok` sends both back, and their next prompts hold `the review session ended with error`.
+  - The review of a second checkpoint reads the diff from the first one's commit on: its prompt holds the diff of the second task's file and no diff of the first task's file.
+  - The re-plan goes up the ladder. With two levels the lead of the first level replies with no plan and the lead of the second with a plan that is accepted: the lead ran on both levels, in that order. With two seats, a lead that replies limited is asked again on the same level, on the other seat.
+  - A review with every seat limited: one seat, and the first review replies limited with a `resetAt` after `now`. The driver sleeps until then and reviews again on that seat.
+  - A failed proof: the next prompt of the task holds `not proved: <criterion id>` and the output of the proof, with its `FAIL <criterion id>` line.
+  - No scratch is left behind. Two tasks on a ladder of one level: the build of the first is not `ok` and the build of the second is. When the run parks, and also when a re-plan is accepted, no scratch directory of the second task is there and `git worktree list` in the repo shows the repo and the plan's worktree only.
+- One more test starts the real entry point as a child process: `selfwind run` on a file that does not exist exits 2, and on a plan whose checkpoints are all `done` it prints `done <plan id>` and exits 0. With no argument, a plan file with a rule error is skipped with `skip <file>: <its first error>` on stderr.
+
 ### t19
 
 `selfwind demo` makes a throwaway repo in the temp directory with a one-task plan (one function, one test), runs the loop on it and prints the ledger summary. `--adapter fake` runs it without a real session.
+
+`src/cmd/demo.ts`, `selfwind demo [--adapter fake] [--keep]`. It uses `runPlan` from `src/run.ts` and `ledgerFile`, `read` and `summary` from `src/ledger.ts`. Read `src/run.ts` (its exported types), `src/ledger.ts` and `src/cmd/session.ts` first.
+
+- It makes a fresh directory under `os.tmpdir()` with `mkdtempSync` and the prefix `selfwind-demo-`, and in it a git repo: `git init`, then `user.name` `selfwind-demo`, `user.email` `demo@example.invalid` and `core.autocrlf` `false` in the repo's own config, then one commit that holds three files:
+  - `.gitignore`: `.selfwind/` and `node_modules/`.
+  - `package.json`: `{"name":"demo","private":true,"type":"module"}`.
+  - `plans/0001-add.md`: a plan with the seven sections that `selfwind check` accepts. One checkpoint `c1` with the `use` command `["node","--test","test/add.test.ts"]`. One task `t1` that owns `src/add.ts` and `test/add.test.ts`. One criterion `add-sum` with the test `["node","--test","--test-name-pattern","adds","test/add.test.ts"]` and a mutation in `src/add.ts` with the intent `Subtract instead of add.` and an empty `find` and `replace`. Its `### t1` section asks for `export function add(a: number, b: number): number` in `src/add.ts` and for a test in `test/add.test.ts`, written with `node:test` and `node:assert/strict`, whose name contains `adds`. Its Read first gives the code rules a builder needs: TypeScript that Node 24 runs directly with no build step and no dependencies, and imports that carry the `.ts` extension.
+- It calls `runPlan({ root: <the directory>, planFile: 'plans/0001-add.md', log })`, where `log` prints each line to stdout.
+- `--adapter fake` also passes a `start` and `seats` of its own, so no real session starts and the home directory is not read. The seats are one seat, `demo`, with `dir: null`. A builder session writes `src/add.ts` and `test/add.test.ts` into its `cwd` and replies with the pin of `add-sum` in a `json` block. A reviewer session replies with a passing verdict. A lead session is not `ok`. Every reply carries the same four token counts, each greater than 0.
+- After the run it prints the ledger summary of the plan, `summary(read(ledgerFile(<the directory>)), '0001-add')`, as one line: `tokens <n> · in <n> out <n> cache read <n> cache write <n> · sessions <n> · session time <n> ms · human touches <n>`. The last line is `done 0001-add`, or the two parked lines as `selfwind run` prints them.
+- The directory is removed at the end, also after a throw: `rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })`. With `--keep` it stays and the command prints `kept <dir>` as one more line at the end.
+- It exits 0 when the plan ends `done`, else 1. An argument it does not know prints `usage: selfwind demo [--adapter fake] [--keep]` to stderr and exits 2. A throw prints its message to stderr and exits 1.
+- `summary` is `demo [--adapter fake] [--keep]: run the loop on a throwaway repo`.
+
+`test/demo.test.ts` starts the real entry point as a child process with `--adapter fake`. The test of the criterion carries `demo` in its name: exit code 0, a line for each kind of move a checkpoint goes through, in order (`start-tasks`, `promote`, `prove`, `review`, `use`, `commit`), the summary line with `sessions 2`, and `done 0001-add` as the last line. A second test passes `--keep` as well, reads the kept repo (the branch `selfwind/0001-add` holds `src/add.ts`, and the plan file there has `c1` as `done`) and removes it. A third holds an unknown argument to exit code 2.
+
+`README.md`: the status line says checkpoint 5 of 7 and no longer says that the loop is not built. The list of what works also names `selfwind run [<plan>]` and `selfwind demo`. Nothing else in it changes.
 
 ### t20
 
@@ -634,18 +870,24 @@ Every criterion starts as `failed`. `selfwind prove` is the only thing that sets
   {"id":"verdict-pins","task":"t14","claim":"A pin for a criterion that was not asked for is dropped.","test":["node","--test","--test-name-pattern","foreign pin","test/verdict.test.ts"],"mutation":{"file":"src/verdict.ts","intent":"Keep every pin in the reply.","find":"if (!known.has(id)) continue;","replace":"if (!true) continue;"},"status":"passed","evidence":"2026-11-29T20:29:21.612Z test 113 ms, changed run exit 1"},
   {"id":"pins-plan-safe","task":"t14","claim":"A pin the plan could not hold is dropped: an empty side, a line break, or a find equal to its replace.","test":["node","--test","--test-name-pattern","unsafe pin","test/verdict.test.ts"],"mutation":{"file":"src/verdict.ts","intent":"Keep a pin whose find holds a line break.","find":"if (/[\\r\\n]/.test(find) || /[\\r\\n]/.test(replace)) continue;","replace":"if (/[\\r\\n]/.test(replace)) continue;"},"status":"passed","evidence":"2026-11-29T20:29:21.850Z test 115 ms, changed run exit 1"},
   {"id":"brief-cmd","task":"t15","claim":"`selfwind brief` prints the builder brief and exits 1 for an unknown task.","test":["node","--test","--test-name-pattern","brief command","test/brief-cmd.test.ts"],"mutation":{"file":"src/cmd/brief.ts","intent":"Exit 0 for an unknown task.","find":"    return 1; // unknown task","replace":"    return 0; // unknown task"},"status":"passed","evidence":"2026-11-29T20:29:23.138Z test 613 ms, changed run exit 1"},
-  {"id":"moves-order","task":"t16","claim":"A checkpoint goes build, promote, prove, review, use, commit and skips none.","test":["node","--test","--test-name-pattern","order","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Go from prove straight to commit.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"moves-step-up","task":"t16","claim":"A failed proof moves the failing task exactly one level up.","test":["node","--test","--test-name-pattern","step up","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Retry on the same level.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"moves-replan","task":"t16","claim":"A failure at the top of the ladder re-plans once, then parks with a question and a recommendation.","test":["node","--test","--test-name-pattern","re-plan then park","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Re-plan every time.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"moves-deadline","task":"t16","claim":"A build past its deadline is killed and stepped up.","test":["node","--test","--test-name-pattern","deadline","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Keep waiting after the deadline.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"moves-waits","task":"t16","claim":"Tasks start together, and a waiting task starts when the tasks it waits for are promoted.","test":["node","--test","--test-name-pattern","parallel","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Start one task at a time.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"config-defaults","task":"t17","claim":"With no config file the ladder starts at the cheapest level and there are no gates.","test":["node","--test","--test-name-pattern","defaults","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Start the default ladder one level up.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"config-unknown","task":"t17","claim":"An unknown config key is an error.","test":["node","--test","--test-name-pattern","unknown key","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Ignore unknown keys.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-resume","task":"t18","claim":"A run killed in the middle of a checkpoint continues at the first open checkpoint.","test":["node","--test","--test-name-pattern","resume","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Start at the first checkpoint every time.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-secret","task":"t18","claim":"A task whose promoted files hold a secret shape is refused and never committed.","test":["node","--test","--test-name-pattern","secret refused","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Commit without scanning.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-commit","task":"t18","claim":"A checkpoint is set to done only after proof, review and use hold, with its commit and numbers.","test":["node","--test","--test-name-pattern","done after proof","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Set done before the review.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-seats","task":"t18","claim":"A limited reply moves the task to another seat and writes a limit line.","test":["node","--test","--test-name-pattern","seat rotation","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Fail the task on a limit.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"demo-fake","task":"t19","claim":"`selfwind demo --adapter fake` runs the loop on a throwaway repo and prints the ledger summary.","test":["node","--test","--test-name-pattern","demo","test/demo.test.ts"],"mutation":{"file":"src/cmd/demo.ts","intent":"Skip the run.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"moves-order","task":"t16","claim":"A checkpoint goes build, promote, prove, review, use, commit and skips none.","test":["node","--test","--test-name-pattern","order","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Go from prove straight to commit.","find":"  if (state.review === 'todo') {","replace":"  if (state.proof === 'passed') return { kind: 'commit' }; if (state.review === 'todo') {"},"status":"passed","evidence":"2026-11-29T21:52:28.672Z test 121 ms, changed run exit 1"},
+  {"id":"moves-step-up","task":"t16","claim":"A failed proof moves the failing task exactly one level up.","test":["node","--test","--test-name-pattern","step up","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Retry on the same level.","find":"level: t.level + 1 })) };","replace":"level: t.level })) };"},"status":"passed","evidence":"2026-11-29T21:52:28.917Z test 126 ms, changed run exit 1"},
+  {"id":"moves-replan","task":"t16","claim":"A failure at the top of the ladder re-plans once, then parks with a question and a recommendation.","test":["node","--test","--test-name-pattern","re-plan then park","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Re-plan every time.","find":"if (state.replans === 0) return","replace":"if (true) return"},"status":"passed","evidence":"2026-11-29T21:52:29.146Z test 111 ms, changed run exit 1"},
+  {"id":"moves-deadline","task":"t16","claim":"A build past its deadline is killed and stepped up.","test":["node","--test","--test-name-pattern","deadline","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Start the build with a deadline that never comes.","find":"deadlineMs: cfg.deadlines.build,","replace":"deadlineMs: Number.MAX_SAFE_INTEGER,"},"status":"passed","evidence":"2026-11-29T21:52:29.377Z test 109 ms, changed run exit 1"},
+  {"id":"moves-waits","task":"t16","claim":"Tasks start together, and a waiting task starts when the tasks it waits for are promoted.","test":["node","--test","--test-name-pattern","parallel","test/moves.test.ts"],"mutation":{"file":"src/moves.ts","intent":"Start one task at a time.","find":"tasks: startable.map((t) => ({ id: t.id, level: t.level })),","replace":"tasks: startable.slice(0, 1).map((t) => ({ id: t.id, level: t.level })),"},"status":"passed","evidence":"2026-11-29T21:52:29.609Z test 112 ms, changed run exit 1"},
+  {"id":"config-defaults","task":"t17","claim":"With no config file the ladder starts at the cheapest level and there are no gates.","test":["node","--test","--test-name-pattern","defaults","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Start the default ladder one level up.","find":"['haiku','low'],['haiku','high'],","replace":"['haiku','high'],"},"status":"passed","evidence":"2026-11-29T21:52:29.873Z test 115 ms, changed run exit 1"},
+  {"id":"config-unknown","task":"t17","claim":"An unknown config key is an error.","test":["node","--test","--test-name-pattern","unknown key","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Ignore unknown keys.","find":"errors.push(`unknown key ${key}`);","replace":"void key;"},"status":"passed","evidence":"2026-11-29T21:52:30.109Z test 113 ms, changed run exit 1"},
+  {"id":"tree-work","task":"t26","claim":"A later run finds the plan's worktree again and puts it back to its last commit.","test":["node","--test","--test-name-pattern","work again","test/tree.test.ts"],"mutation":{"file":"src/tree.ts","intent":"Leave a worktree that exists as it is.","find":"resetWork(work);","replace":"void work;"},"status":"passed","evidence":"2026-11-29T21:52:31.216Z test 548 ms, changed run exit 1"},
+  {"id":"tree-scratch","task":"t26","claim":"A scratch worktree is a fresh checkout of the head of the plan's branch, also when an old one is in the way.","test":["node","--test","--test-name-pattern","fresh scratch","test/tree.test.ts"],"mutation":{"file":"src/tree.ts","intent":"Keep an old scratch directory.","find":"dropScratch(root, dir);","replace":"void root;"},"status":"passed","evidence":"2026-11-29T21:52:32.564Z test 737 ms, changed run exit 1"},
+  {"id":"tree-stage","task":"t26","claim":"Only the named paths are staged: another changed file stays out of the commit.","test":["node","--test","--test-name-pattern","named paths","test/tree.test.ts"],"mutation":{"file":"src/tree.ts","intent":"Stage every changed file.","find":"for (const p of paths) {","replace":"git(work, ['add', '-A']); for (const p of paths) {"},"status":"passed","evidence":"2026-11-29T21:52:33.527Z test 544 ms, changed run exit 1"},
+  {"id":"replan-brief","task":"t27","claim":"The re-plan brief gives the plan and the failure to the lead as fenced data.","test":["node","--test","--test-name-pattern","re-plan brief","test/replan.test.ts"],"mutation":{"file":"src/replan.ts","intent":"Put the failure notes in without the fence.","find":"${fence(notes)}","replace":"${notes}"},"status":"passed","evidence":"2026-11-29T21:52:33.775Z test 120 ms, changed run exit 1"},
+  {"id":"replan-check","task":"t27","claim":"A re-plan that `check` rejects is refused with its errors.","test":["node","--test","--test-name-pattern","rejected re-plan","test/replan.test.ts"],"mutation":{"file":"src/replan.ts","intent":"Accept a plan with rule errors.","find":"if (next.plan === null || next.errors.length > 0) {","replace":"if (next.plan === null) {"},"status":"passed","evidence":"2026-11-29T21:52:34.043Z test 129 ms, changed run exit 1"},
+  {"id":"replan-done","task":"t27","claim":"A re-plan that changes a record of a done checkpoint is refused.","test":["node","--test","--test-name-pattern","done kept","test/replan.test.ts"],"mutation":{"file":"src/replan.ts","intent":"Accept a changed done checkpoint.","find":"errors.push('a done checkpoint changed');","replace":"void 0;"},"status":"passed","evidence":"2026-11-29T21:52:34.312Z test 134 ms, changed run exit 1"},
+  {"id":"run-resume","task":"t18","claim":"A run killed in the middle of a checkpoint continues at the first open checkpoint.","test":["node","--test","--test-name-pattern","resume","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Start at the first checkpoint every time.","find":"const cp = plan.checkpoints.find((c) => c.status === 'open');","replace":"const cp = plan.checkpoints[0];"},"status":"passed","evidence":"2026-11-29T23:22:58.648Z test 2114 ms, changed run exit 1"},
+  {"id":"run-secret","task":"t18","claim":"A task whose promoted files hold a secret shape is refused and never committed.","test":["node","--test","--test-name-pattern","secret refused","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Commit without scanning.","find":"if (findings.length > 0) {","replace":"if (findings.length > 0 && false) {"},"status":"passed","evidence":"2026-11-29T23:23:01.444Z test 1579 ms, changed run exit 1"},
+  {"id":"run-commit","task":"t18","claim":"A checkpoint is set to done only after proof, review and use hold, with its commit and numbers.","test":["node","--test","--test-name-pattern","done after proof","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Count a failed review as passed.","find":"if (verdict.pass) { st.review = 'passed'; return; }","replace":"if (true) { st.review = 'passed'; return; }"},"status":"passed","evidence":"2026-11-29T23:23:04.516Z test 1834 ms, changed run exit 1"},
+  {"id":"run-seats","task":"t18","claim":"A limited reply moves the task to another seat and writes a limit line.","test":["node","--test","--test-name-pattern","seat rotation","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Fail the task on a limit.","find":"if (outcome === 'limited') {","replace":"if (outcome === 'limited' && false) {"},"status":"passed","evidence":"2026-11-29T23:23:07.249Z test 1372 ms, changed run exit 1"},
+  {"id":"demo-fake","task":"t19","claim":"`selfwind demo --adapter fake` runs the loop on a throwaway repo and prints the ledger summary.","test":["node","--test","--test-name-pattern","demo","test/demo.test.ts"],"mutation":{"file":"src/cmd/demo.ts","intent":"Skip the run.","find":"const r = await runPlan({ root: dir, planFile: PLAN, log, ...extra });","replace":"const r: { state: 'done' } = { state: 'done' };"},"status":"passed","evidence":"2026-11-29T23:23:10.732Z test 2753 ms, changed run exit 1"},
   {"id":"ship-green","task":"t20","claim":"A plan merges only when every checkpoint is done and the full suite is green.","test":["node","--test","--test-name-pattern","merge on green","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Merge without running the suite.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ship-gate","task":"t20","claim":"A gate parks the merge with a question. No gate is the default.","test":["node","--test","--test-name-pattern","gate","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Ignore the gates.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"heal-revert","task":"t21","claim":"A red main reverts its last merge and puts the plan back to Ready.","test":["node","--test","--test-name-pattern","revert","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"Leave a red main alone.","find":"","replace":""},"status":"failed","evidence":null},
@@ -669,7 +911,7 @@ Hand over: the plan file and git are the whole state. A fresh session reads this
 Known gaps, by design:
 
 - The clean environment keeps secrets out of a session's variables. It does not stop a process from reading a credential file under the home directory. Since checkpoint 3 a session's tools are denied the seat's directory, `~/.claude` and `~/.selfwind`. A builder's shell command can still read them. An OS sandbox per session is later work.
-- Until the loop starts the sessions (checkpoint 5), tokens and wall clock are written into the evidence line by hand: the sub-agents of a hand-led checkpoint do not go through the ledger.
+- A hand-led checkpoint writes its tokens and wall clock into the evidence line by hand: its sub-agents do not go through the ledger. A checkpoint that `selfwind run` carries gets them from the ledger.
 - The mutation is one line in one file. A claim that needs more is split into two criteria.
 - Nothing checks the TypeScript types: Node strips them without checking. A type error shows only when a reviewer reads it.
 - Tests have run on Windows only. The process-tree test and the path rule are written for POSIX too, unverified.
@@ -693,9 +935,16 @@ Known gaps, by design:
 - A data fence makes text from outside recognisable and keeps it from closing its own fence. It does not stop a session from following what the data says: the read-only tools of a lead and a reviewer, promotion and the proof do that.
 - `parseVerdict` reads a reply with `JSON.parse`, which keeps the last of two fields with the same name.
 - A brief finds a task's section by its `### <task id>` line. A data block that stands after the task sections of Tasks would land in the last task's brief; the lead skill says the block comes first, and nothing checks it.
-- `leadBrief` knows a goal and its answers. A re-plan and a plan that `check` rejected have no brief yet: they come with the loop (checkpoint 5) and with `start` (checkpoint 7).
+- `leadBrief` knows a goal and its answers, and `replanBrief` a re-plan. A plan that `check` rejected has no brief yet: it comes with `start` (checkpoint 7).
 - `selfwind brief` prints the builder brief only. The reviewer brief and the lead brief are functions for the driver.
-- A skill does not reach a session by itself yet: the adapter starts a session with no setting sources, so the driver puts the skill's text in front of the brief (checkpoint 5).
+- A skill does not reach a session by itself: the adapter starts a session with no setting sources, so the driver puts the skill's text in front of the brief.
+- `selfwind prove` gives each test run its own deadline of 120 s. `deadlines.test` of the config only sets how long the driver waits for the whole proof (that deadline times twice the number of criteria, plus 60 s), and that sum has no test.
+- `selfwind run` cannot take a fake adapter, so the command's parked output and its side-by-side run of several plans have no test; `runPlan` is tested with a fake `start`. The git steps of two plans that run side by side in one repo are not kept apart.
+- The driver keeps the levels, the notes and the count of re-plans of a checkpoint in memory. A killed run starts its open checkpoint again at level 0 and may re-plan it once more.
+- A park writes nothing yet, so the next `selfwind run` picks a parked plan up again. The questions file comes with checkpoint 7.
+- A reviewer's reply that `parseVerdict` cannot read counts as a failed review and sends every task of the checkpoint one level up.
+- A file that `promote` drops or refuses is reported to no one: it stays in the scratch, and the scratch is dropped.
+- With real sessions the loop has run the demo only: one task, one seat, the lowest level. A real limit, a real step-up and a real re-plan have not happened yet; those paths are tested with a fake `start`.
 
 Learned in checkpoint 1: seven reviews cost 624,435 tokens against 364,191 for the three builders. Five low-effort reviews each found one or two new points; one high-effort review found the rest in one pass. Review once at the higher level, then verify the fixes.
 

@@ -1,0 +1,175 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { branchName, commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from '../src/tree.ts';
+
+const HASH = /^[0-9a-f]{40}$/;
+
+function removeDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+function repo(fn: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), 'selfwind-tree-'));
+  try {
+    git(root, ['init', '-q', '-b', 'master']);
+    git(root, ['config', 'user.name', 'test']);
+    git(root, ['config', 'user.email', 'test@example.invalid']);
+    git(root, ['config', 'core.autocrlf', 'false']);
+    writeFileSync(join(root, '.gitignore'), '.selfwind/\n');
+    writeFileSync(join(root, 'a.txt'), 'one\n');
+    git(root, ['add', '--', '.gitignore', 'a.txt']);
+    git(root, ['commit', '-q', '-m', 'first']);
+    fn(root);
+  } finally {
+    removeDir(root);
+  }
+}
+
+function addCommit(dir: string, name: string, text: string): void {
+  writeFileSync(join(dir, name), text);
+  stage(dir, [name]);
+  commit(dir, `add ${name}`);
+}
+
+function worktreeCount(root: string): number {
+  return git(root, ['worktree', 'list', '--porcelain']).split('\n').filter((l) => l.startsWith('worktree ')).length;
+}
+
+test('branchName is selfwind plus the plan id', () => {
+  assert.equal(branchName('p1'), 'selfwind/p1');
+});
+
+test('git returns stdout and throws git stderr on failure', () => repo((root) => {
+  assert.match(git(root, ['rev-parse', '--show-toplevel']), /\S/);
+  assert.throws(() => git(root, ['rev-parse', '--verify', 'no-such-ref-xyz']), /fatal/);
+}));
+
+test('ensureWork starts the plan branch at the root commit', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  assert.equal(work, resolve(root, '.selfwind', 'work', 'p1'));
+  assert.equal(git(work, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(), branchName('p1'));
+  assert.equal(git(work, ['rev-parse', 'HEAD']), git(root, ['rev-parse', 'HEAD']));
+}));
+
+test('ensureWork reuses an existing plan branch', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'b.txt', 'two\n');
+  const tip = git(work, ['rev-parse', 'HEAD']).trim();
+  git(root, ['worktree', 'remove', '--force', work]);
+  const again = ensureWork(root, 'p1');
+  assert.equal(git(again, ['rev-parse', 'HEAD']).trim(), tip);
+}));
+
+test('a later run finds the plan worktree and work again from its last commit', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'b.txt', 'two\n');
+  const tip = git(work, ['rev-parse', 'HEAD']);
+  writeFileSync(join(work, 'a.txt'), 'dirty\n');
+  writeFileSync(join(work, 'new.txt'), 'untracked\n');
+  assert.equal(ensureWork(root, 'p1'), work);
+  assert.equal(readFileSync(join(work, 'a.txt'), 'utf8'), 'one\n');
+  assert.equal(existsSync(join(work, 'new.txt')), false);
+  assert.equal(git(work, ['rev-parse', 'HEAD']), tip);
+  assert.equal(git(work, ['status', '--porcelain']), '');
+}));
+
+test('resetWork drops untracked files and keeps ignored ones', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  writeFileSync(join(work, 'new.txt'), 'x\n');
+  mkdirSync(join(work, '.selfwind'), { recursive: true });
+  writeFileSync(join(work, '.selfwind', 'keep.txt'), 'k\n');
+  resetWork(work);
+  assert.equal(existsSync(join(work, 'new.txt')), false);
+  assert.equal(existsSync(join(work, '.selfwind', 'keep.txt')), true);
+}));
+
+test('makeScratch gives a fresh scratch even when an old one is in the way', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'b.txt', 'two\n');
+  const first = makeScratch(root, 'p1', 't1');
+  assert.match(first.base, HASH);
+  assert.equal(first.base, git(work, ['rev-parse', 'HEAD']).trim());
+  assert.equal(readFileSync(join(first.dir, 'b.txt'), 'utf8'), 'two\n');
+  assert.equal(git(first.dir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(), 'HEAD');
+  writeFileSync(join(first.dir, 'old.txt'), 'left\n');
+  writeFileSync(join(first.dir, 'a.txt'), 'dirty\n');
+  const second = makeScratch(root, 'p1', 't1');
+  assert.equal(second.dir, first.dir);
+  assert.equal(second.base, first.base);
+  assert.equal(existsSync(join(second.dir, 'old.txt')), false);
+  assert.equal(readFileSync(join(second.dir, 'a.txt'), 'utf8'), 'one\n');
+  assert.equal(git(second.dir, ['status', '--porcelain']), '');
+}));
+
+test('makeScratch replaces a leftover directory that is not a worktree', () => repo((root) => {
+  ensureWork(root, 'p1');
+  const leftover = resolve(root, '.selfwind', 'scratch', 'p1-t2');
+  mkdirSync(leftover, { recursive: true });
+  writeFileSync(join(leftover, 'junk.txt'), 'x\n');
+  const s = makeScratch(root, 'p1', 't2');
+  assert.equal(s.dir, leftover);
+  assert.equal(existsSync(join(s.dir, 'junk.txt')), false);
+  assert.equal(readFileSync(join(s.dir, 'a.txt'), 'utf8'), 'one\n');
+}));
+
+test('dropScratch removes a scratch and never throws', () => repo((root) => {
+  ensureWork(root, 'p1');
+  const s = makeScratch(root, 'p1', 't1');
+  assert.equal(worktreeCount(root), 3);
+  dropScratch(root, s.dir);
+  assert.equal(existsSync(s.dir), false);
+  assert.equal(worktreeCount(root), 2);
+  assert.doesNotThrow(() => dropScratch(root, s.dir));
+  assert.doesNotThrow(() => dropScratch(root, join(root, '.selfwind', 'scratch', 'missing')));
+}));
+
+test('named paths only: another changed file stays out of the commit', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  writeFileSync(join(work, 'a.txt'), 'changed\n');
+  writeFileSync(join(work, 'c.txt'), 'new\n');
+  const diff = stage(work, ['c.txt']);
+  assert.match(diff, /diff --git a\/c\.txt b\/c\.txt/);
+  assert.doesNotMatch(diff, /a\.txt/);
+  const h = commit(work, 'only c');
+  assert.match(h, HASH);
+  assert.equal(h, git(work, ['rev-parse', 'HEAD']).trim());
+  assert.equal(git(work, ['show', '--name-only', '--format=', 'HEAD']).trim(), 'c.txt');
+  assert.equal(git(work, ['status', '--porcelain']), ' M a.txt\n');
+}));
+
+test('stage stages a deletion and ignores a path git never knew', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  rmSync(join(work, 'a.txt'));
+  const diff = stage(work, ['a.txt', 'never-known.txt']);
+  assert.match(diff, /deleted file mode/);
+  commit(work, 'drop a');
+  assert.equal(git(work, ['status', '--porcelain']), '');
+}));
+
+test('shell characters in a path are data, not syntax', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  const name = 'x & y;z.txt';
+  writeFileSync(join(work, name), 'q\n');
+  stage(work, [name]);
+  commit(work, 'odd name');
+  assert.equal(git(work, ['show', '--name-only', '--format=', 'HEAD']).trim(), name);
+}));
+
+test('commit makes an empty commit and returns its full hash', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  const h = commit(work, 'nothing');
+  assert.match(h, HASH);
+  assert.equal(h, git(work, ['rev-parse', 'HEAD']).trim());
+}));
+
+test('ensureWork recovers a plan worktree whose directory was removed by hand', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  rmSync(work, { recursive: true, force: true });
+  const again = ensureWork(root, 'p1');
+  assert.equal(again, work);
+  assert.equal(git(again, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(), branchName('p1'));
+  assert.equal(readFileSync(join(again, 'a.txt'), 'utf8'), 'one\n');
+}));
