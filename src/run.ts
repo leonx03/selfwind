@@ -279,6 +279,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       if (c) named.add(c.task);
     }
     const blamed = named.size > 0 ? [...named] : tasks.map((t) => t.id);
+    append(ledger, { kind: 'review', at: now(), plan: planId, checkpoint: cp.id, reasons: reasons.join('\n') });
     st.review = 'failed';
     st.blamed = blamed;
     for (const id of blamed) addNote(id, reasons.join('\n'));
