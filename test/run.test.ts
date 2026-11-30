@@ -621,6 +621,39 @@ test('failed review writes one review line with the plan, the checkpoint and the
   });
 });
 
+test('failed review of a session that timed out or errored writes a line with its synthetic reason', async () => {
+  const ends: [SessionResult, string][] = [
+    [reply('', { ok: false, timedOut: true }), 'the review session ended with timeout'],
+    [reply('boom', { ok: false }), 'the review session ended with error'],
+  ];
+  for (const [first, reason] of ends) {
+    await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+      const start = fakeStart([], (c) => (c.role === 'reviewer' && c.attempt === 0 ? first : normal(c)));
+      const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+      assert.deepEqual(r, { state: 'done' });
+      const lines = read(ledgerFile(root)).filter((e): e is ReviewFailed => e.kind === 'review');
+      assert.equal(lines.length, 1);
+      assert.equal(lines[0].plan, 'p1');
+      assert.equal(lines[0].checkpoint, 'c1');
+      assert.equal(lines[0].reasons, reason);
+    });
+  }
+});
+
+test('a limited review is not a failed review and writes no review line', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'reviewer' && c.attempt === 0) return reply('limited', { ok: false, limited: true });
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS), TWO_SEATS));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls.filter((c) => c.role === 'reviewer').length, 2);
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'review').length, 0);
+  });
+});
+
 test('the review of a second checkpoint holds the diff of its own task only', async () => {
   const calls: Call[] = [];
   await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
