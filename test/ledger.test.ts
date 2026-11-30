@@ -150,6 +150,18 @@ test('a review entry with plan, checkpoint and reasons is valid and reads back; 
   }
 });
 
+test('a review entry missing its plan, checkpoint or at is rejected', () => {
+  const full = { kind: 'review' as const, at: 5, plan: '0004', checkpoint: 'c2', reasons: 'missing test' };
+  assert.equal(valid(full), true);
+  const { plan: _plan, ...noPlan } = full;
+  const { checkpoint: _checkpoint, ...noCheckpoint } = full;
+  const { at: _at, ...noAt } = full;
+  assert.equal(valid(noPlan), false);
+  assert.equal(valid(noCheckpoint), false);
+  assert.equal(valid(noAt), false);
+  assert.equal(valid({ ...full, reasons: 7 }), false);
+});
+
 test('summary of a plan with no lines is all zeros', () => {
   assert.deepEqual(summary([], 'none'), {
     tokens: 0, in: 0, out: 0, cache_read: 0, cache_write: 0, wall_ms: 0, touches: 0, sessions: 0,
