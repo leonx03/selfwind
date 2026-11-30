@@ -570,13 +570,14 @@ test('held while it carries: a knock during a carry gets the plan and the pid', 
       const { child, done } = spawnCli(['queue'], root, home);
       try {
         const deadline = Date.now() + 20000;
+        const want = `${root} a pid ${child.pid}`;
         let answer: string | null = null;
         while (Date.now() < deadline) {
           answer = await knock(endpointName(home, 'worker'));
-          if (answer !== null && answer.endsWith(` a pid ${child.pid}`)) break;
+          if (answer === want) break;
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        assert.ok(answer !== null && answer.endsWith(` a pid ${child.pid}`), `answer: ${answer}`);
+        assert.equal(answer, want);
         const r = await done;
         assert.equal(r.code, 0, r.stderr);
       } finally {
