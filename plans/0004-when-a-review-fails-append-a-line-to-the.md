@@ -51,7 +51,7 @@ Both tasks write to `review-line`. `ledger-review-kind` goes first because `run-
 ```json
 [
   {"id":"ledger-review-kind-valid","task":"ledger-review-kind","claim":"A review entry with plan, checkpoint and reasons is valid and reads back; one without reasons is rejected.","test":["node","--test","--test-name-pattern=review entry","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Drop the reasons field from the review schema so an entry without reasons is accepted.","find":"checkpoint: 'str', reasons: 'str' }","replace":"checkpoint: 'str' }"},"status":"failed","evidence":null},
-  {"id":"run-review-append-failed","task":"run-review-append","claim":"A failed review appends one review line with the plan, the checkpoint and the joined reasons; a passed review appends none.","test":["node","--test","--test-name-pattern=failed review","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Remove the append call so a failed review writes no ledger line.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"run-review-append-failed","task":"run-review-append","claim":"A failed review appends one review line with the plan, the checkpoint and the joined reasons; a passed review appends none.","test":["node","--test","--test-name-pattern=failed review","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Remove the append call so a failed review writes no ledger line.","find":"append(ledger, { kind: 'review'","replace":"void 0 && append(ledger, { kind: 'review'"},"status":"failed","evidence":null}
 ]
 ```
 

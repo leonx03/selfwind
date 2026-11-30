@@ -9,6 +9,7 @@ import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
+import type { ReviewFailed } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 import { runPlan, skillBody } from '../src/run.ts';
 import type { Start } from '../src/run.ts';
@@ -594,6 +595,30 @@ test('a review that names a task sends back only that task', async () => {
   const calls = await reviewFirstGives(reply(verdict(false, ['t2: wrong'])));
   assert.equal(buildsOf(calls, 't1').length, 1);
   assert.equal(buildsOf(calls, 't2').length, 2);
+});
+
+test('failed review writes one review line with the plan, the checkpoint and the reasons; a passed review writes none', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart([], (c) => {
+      if (c.role === 'reviewer') {
+        if (c.attempt === 0) return reply(verdict(false, ['t1: the function is wrong', 'second reason']));
+        return reply(verdict(true, []));
+      }
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const lines = read(ledgerFile(root)).filter((e): e is ReviewFailed => e.kind === 'review');
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].plan, 'p1');
+    assert.equal(lines[0].checkpoint, 'c1');
+    assert.equal(lines[0].reasons, 't1: the function is wrong\nsecond reason');
+  });
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const r = await runPlan(runOpts(root, fakeStart([], normal), defaults()));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'review').length, 0);
+  });
 });
 
 test('the review of a second checkpoint holds the diff of its own task only', async () => {
