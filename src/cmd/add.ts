@@ -3,6 +3,7 @@ import { basename, join, resolve } from 'node:path';
 import { checkNewPlan } from '../align.ts';
 import { loadPlan } from '../plan.ts';
 import { git } from '../tree.ts';
+import { handOver, readyLine } from '../signal.ts';
 
 export const summary = 'add <plan file>: put a checked plan in the queue';
 
@@ -84,5 +85,6 @@ export async function main(args: string[]): Promise<number> {
     return 1;
   }
   process.stdout.write(`added ${r.id}: ${r.checkpoints} checkpoints, ${r.tasks} tasks, ${r.criteria} criteria\n`);
+  process.stdout.write(`${readyLine(r.id, await handOver(process.cwd()))}\n`);
   return 0;
 }

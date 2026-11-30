@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,11 +9,18 @@ import { checkNewPlan } from '../src/align.ts';
 import { loadPlan } from '../src/plan.ts';
 import { statusOf } from '../src/status.ts';
 import { addPlan, summary } from '../src/cmd/add.ts';
+import { claim, endpointName } from '../src/endpoint.ts';
+import { writeRepos } from '../src/repos.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
 const FENCE = '```';
 const DRAFT = '.selfwind/drafts/0001-a.md';
+const HOME = mkdtempSync(join(tmpdir(), 'selfwind-add-home-'));
+
+after(() => {
+  rmSync(HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
 
 function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -77,7 +84,33 @@ function draft(root: string, rel: string, text: string): void {
 }
 
 function cli(root: string, args: string[]) {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 100000 });
+  return spawnSync(process.execPath, [CLI, ...args], {
+    cwd: root, encoding: 'utf8', windowsHide: true, timeout: 100000,
+    env: { ...process.env, HOME, USERPROFILE: HOME },
+  });
+}
+
+interface Run { code: number | null; stdout: string; stderr: string }
+
+// Starts the command without blocking the event loop, so a daemon held by the test can answer.
+function runAdd(root: string, args: string[], home: string): Promise<Run> {
+  const child = spawn(process.execPath, [CLI, ...args], {
+    cwd: root, windowsHide: true, timeout: 30000, env: { ...process.env, HOME: home, USERPROFILE: home },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stdout?.on('data', (d: string) => { stdout += d; });
+  child.stderr?.on('data', (d: string) => { stderr += d; });
+  return new Promise<Run>((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+function removeDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 test('add: a checked plan lands in plans/, is committed and is Ready', () => {
@@ -229,9 +262,97 @@ test('the add command prints the added line and exits 0', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(
       r.stdout,
-      `added 0001-a: ${plan.checkpoints.length} checkpoints, ${plan.tasks.length} tasks, ${plan.criteria.length} criteria\n`,
+      `added 0001-a: ${plan.checkpoints.length} checkpoints, ${plan.tasks.length} tasks, ${plan.criteria.length} criteria\n`
+        + 'ready 0001-a: selfwind queue carries it on\n',
     );
   });
+});
+
+test('add tells the daemon: the plan is committed and the daemon is knocked on and named', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-add-daemon-home-'));
+  const root = makeRepo({});
+  try {
+    writeRepos([{ path: root, branch: git(root, ['branch', '--show-current']).trim() }], home);
+    let knocks = 0;
+    const holder = await claim(endpointName(home, 'daemon'), {
+      info: () => `pid ${process.pid}`,
+      onKnock: () => { knocks += 1; },
+    });
+    assert.ok(holder, 'the test holds the daemon endpoint');
+    try {
+      draft(root, DRAFT, planOne());
+      const r = await runAdd(root, ['add', DRAFT], home);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(r.stdout.split('\n')[1], 'ready 0001-a: the daemon carries it on');
+      assert.equal(git(root, ['log', '-1', '--format=%s']).trim(), 'selfwind: plan 0001-a');
+      assert.equal(knocks, 1);
+    } finally {
+      await holder.close();
+    }
+  } finally {
+    removeDir(root);
+    removeDir(home);
+  }
+});
+
+test('add unlisted: a daemon that does not know this repo is said', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-add-unlisted-home-'));
+  const root = makeRepo({});
+  try {
+    let knocks = 0;
+    const holder = await claim(endpointName(home, 'daemon'), {
+      info: () => `pid ${process.pid}`,
+      onKnock: () => { knocks += 1; },
+    });
+    assert.ok(holder, 'the test holds the daemon endpoint');
+    try {
+      draft(root, DRAFT, planOne());
+      const r = await runAdd(root, ['add', DRAFT], home);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(
+        r.stdout.split('\n')[1],
+        'ready 0001-a: a daemon runs, but this repo is not on its list: selfwind repos add',
+      );
+      assert.equal(knocks, 1);
+    } finally {
+      await holder.close();
+    }
+  } finally {
+    removeDir(root);
+    removeDir(home);
+  }
+});
+
+test('add refused: a refusal knocks on nobody', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-add-refused-home-'));
+  const root = makeRepo({});
+  try {
+    let knocks = 0;
+    const holder = await claim(endpointName(home, 'daemon'), {
+      info: () => `pid ${process.pid}`,
+      onKnock: () => { knocks += 1; },
+    });
+    assert.ok(holder, 'the test holds the daemon endpoint');
+    try {
+      draft(root, DRAFT, planOne().replace('## How it runs', '## How it works'));
+      const refused = await runAdd(root, ['add', DRAFT], home);
+      assert.equal(refused.code, 1);
+      assert.equal(refused.stdout, '');
+      assert.equal(knocks, 0);
+
+      for (const args of [['add'], ['add', 'a', 'b']]) {
+        const r = await runAdd(root, args, home);
+        assert.equal(r.code, 2, args.join(' '));
+        assert.equal(r.stdout, '', args.join(' '));
+      }
+      assert.equal(knocks, 0);
+    } finally {
+      await holder.close();
+    }
+  } finally {
+    removeDir(root);
+    removeDir(home);
+  }
 });
 
 test('the add command prints the errors of a refusal and exits 1', () => {

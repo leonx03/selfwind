@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,7 +9,9 @@ import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { approvals, checkNewPlan, goalFile, parkAnswers, questionsFile, readQuestions } from '../src/align.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
+import { claim, endpointName } from '../src/endpoint.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
+import { writeRepos } from '../src/repos.ts';
 import { loadPlan } from '../src/plan.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
@@ -775,6 +777,44 @@ test('the start command exits 1 for a goal of spaces', async () => {
   });
 });
 
+test('start tells the daemon: the goal is written down and the daemon is knocked on and named', async () => {
+  await withDir(async (dir) => {
+    await withHome(async (home) => {
+      writeRepos([{ path: dir, branch: 'main' }], home);
+      let knocks = 0;
+      const holder = await claim(endpointName(home, 'daemon'), { info: () => `pid ${process.pid}`, onKnock: () => { knocks++; } });
+      assert.ok(holder, 'the test holds the daemon endpoint');
+      try {
+        const r = await spawnStart(['start', 'Add a thing'], dir, home);
+        assert.equal(r.code, 0, r.stderr);
+        assert.equal(r.stdout, 'plan 0001-add-a-thing\nready 0001-add-a-thing: the daemon carries it on\n');
+        assert.equal(existsSync(join(dir, 'plans/0001-add-a-thing.goal.txt')), true);
+        assert.equal(knocks, 1);
+      } finally {
+        await holder.close();
+      }
+    });
+  });
+});
+
+test('start unlisted: a daemon that does not know this directory is said', async () => {
+  await withDir(async (dir) => {
+    await withHome(async (home) => {
+      let knocks = 0;
+      const holder = await claim(endpointName(home, 'daemon'), { info: () => `pid ${process.pid}`, onKnock: () => { knocks++; } });
+      assert.ok(holder, 'the test holds the daemon endpoint');
+      try {
+        const r = await spawnStart(['start', 'Add a thing'], dir, home);
+        assert.equal(r.code, 0, r.stderr);
+        assert.equal(r.stdout.split('\n')[1], 'ready 0001-add-a-thing: a daemon runs, but this repo is not on its list: selfwind repos add');
+        assert.equal(knocks, 1);
+      } finally {
+        await holder.close();
+      }
+    });
+  });
+});
+
 test('selfwind with no arguments lists the new summary of start', () => {
   const home = mkdtempSync(join(tmpdir(), 'selfwind-t25-home-'));
   try {
@@ -941,6 +981,23 @@ test('the answer command through the real entry point parks, writes, and refuses
 function cliAt(cwd: string, home: string, args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: home, USERPROFILE: home },
+  });
+}
+
+// Starts the real entry point with spawn, so the test can answer a knock while the command runs.
+function spawnStart(args: string[], cwd: string, home: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, ...args], {
+      cwd, windowsHide: true, timeout: 30000, env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (c: string) => { stdout += c; });
+    child.stderr.on('data', (c: string) => { stderr += c; });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
 }
 

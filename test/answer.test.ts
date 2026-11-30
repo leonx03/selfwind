@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,6 +9,8 @@ import { questionsFile } from '../src/align.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
 import { statusOf } from '../src/status.ts';
 import { answer, summary as answerSummary } from '../src/cmd/answer.ts';
+import { claim, endpointName } from '../src/endpoint.ts';
+import { writeRepos } from '../src/repos.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -235,4 +237,82 @@ test('selfwind with no arguments lists the summary of answer', () => {
     assert.ok(r.stderr.includes('answer <plan> <question id> <text> | --accept: write an answer down for the queue'));
     assert.equal(answerSummary, 'answer <plan> <question id> <text> | --accept: write an answer down for the queue');
   });
+});
+
+// Runs the real entry point with spawn, so the test can answer the knock of the daemon it holds.
+function spawnAt(cwd: string, home: string, args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, ...args], {
+      cwd, windowsHide: true, env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => { stdout += d; });
+    child.stderr.on('data', (d: string) => { stderr += d; });
+    const timer = setTimeout(() => child.kill(), 30000);
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+  });
+}
+
+// Holds the daemon endpoint of a home and counts the knocks it gets.
+async function holdDaemon(home: string): Promise<{ knocks: () => number; close: () => Promise<void> }> {
+  let count = 0;
+  const held = await claim(endpointName(home, 'daemon'), { info: () => 'pid 1', onKnock: () => { count += 1; } });
+  assert.ok(held, 'the daemon endpoint is free');
+  return { knocks: () => count, close: () => held.close() };
+}
+
+test('answer tells the daemon: after the last open question the daemon is knocked on and named', async () => {
+  const root = makeRepo({ 'plans/p1.md': planOne(), [questionsFile('p1')]: JSON.stringify([open('q1')]) });
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-answer-home-'));
+  const daemon = await holdDaemon(home);
+  try {
+    writeRepos([{ path: root, branch: 'main' }], home);
+    const r = await spawnAt(root, home, ['answer', 'p1', 'q1', 'yes']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, 'answered p1 q1\nready p1: the daemon carries it on\n');
+    assert.equal(daemon.knocks(), 1);
+  } finally {
+    await daemon.close();
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('answer unlisted: a daemon that does not know this repo is said', async () => {
+  const root = makeRepo({ 'plans/p1.md': planOne(), [questionsFile('p1')]: JSON.stringify([open('q1')]) });
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-answer-home-'));
+  const daemon = await holdDaemon(home);
+  try {
+    const r = await spawnAt(root, home, ['answer', 'p1', 'q1', 'yes']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(
+      r.stdout,
+      'answered p1 q1\nready p1: a daemon runs, but this repo is not on its list: selfwind repos add\n',
+    );
+  } finally {
+    await daemon.close();
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('answer still open: no knock while another question is open', async () => {
+  const root = makeRepo({ 'plans/p1.md': planOne(), [questionsFile('p1')]: JSON.stringify([open('q1'), open('q2')]) });
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-answer-home-'));
+  const daemon = await holdDaemon(home);
+  try {
+    writeRepos([{ path: root, branch: 'main' }], home);
+    const r = await spawnAt(root, home, ['answer', 'p1', 'q1', 'yes']);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout.split('\n').some((line) => line.startsWith('ready ')), false);
+    assert.equal(daemon.knocks(), 0);
+  } finally {
+    await daemon.close();
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });

@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addRepo, inspect, loadRepos, readRepos, removeRepo, reposFile, sameRepo, writeRepos } from '../src/repos.ts';
 import type { Repo } from '../src/repos.ts';
+import { claim, endpointName } from '../src/endpoint.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -195,7 +196,7 @@ test('the repos command adds the repo you are in with its branch', () => {
   try {
     const added = cli(['repos', 'add'], a, home);
     assert.equal(added.code, 0, added.stderr);
-    const line = added.stdout.trimEnd();
+    const line = added.stdout.split('\n')[0];
     const suffix = ': ships to trunk';
     assert.ok(line.startsWith('added ') && line.endsWith(suffix), line);
     assert.equal(sameRepo(line.slice('added '.length, -suffix.length), a), true);
@@ -333,6 +334,132 @@ test('the repos command exits 2 with its usage', () => {
     }
   } finally {
     removeDir(home);
+  }
+});
+
+// Starts the real entry point without blocking this process; resolves when it has ended.
+function runAsync(args: string[], cwd: string, home: string): Promise<Run> {
+  const child = spawn(process.execPath, [CLI, ...args], {
+    cwd,
+    windowsHide: true,
+    timeout: 30000,
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stdout?.on('data', (d: string) => { stdout += d; });
+  child.stderr?.on('data', (d: string) => { stderr += d; });
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test('repos add tells the daemon: after a repo was added the daemon is knocked on', async () => {
+  const home = homeDir();
+  const a = makeRepo('trunk');
+  let knocks = 0;
+  try {
+    const holder = await claim(endpointName(home, 'daemon'), {
+      info: () => `pid ${process.pid}`,
+      onKnock: () => { knocks += 1; },
+    });
+    if (holder === null) throw new Error('the daemon endpoint is taken');
+    try {
+      const r = await runAsync(['repos', 'add'], a, home);
+      assert.equal(r.code, 0, r.stderr);
+      const lines = r.stdout.trimEnd().split('\n');
+      assert.equal(lines[lines.length - 1], 'the daemon looks at it now');
+      assert.equal(knocks, 1);
+    } finally {
+      await holder.close();
+    }
+  } finally {
+    removeDir(home);
+    removeDir(a);
+  }
+});
+
+test('repos add without a daemon says how to start one', () => {
+  const home = homeDir();
+  const a = makeRepo('trunk');
+  try {
+    const r = cli(['repos', 'add'], a, home);
+    assert.equal(r.code, 0, r.stderr);
+    const lines = r.stdout.trimEnd().split('\n');
+    assert.equal(lines[lines.length - 1], 'no daemon runs: start one with selfwind daemon');
+  } finally {
+    removeDir(home);
+    removeDir(a);
+  }
+});
+
+test('repos add that adds nothing knocks on nobody', async () => {
+  const home = homeDir();
+  const plain = homeDir();
+  let knocks = 0;
+  try {
+    const holder = await claim(endpointName(home, 'daemon'), {
+      info: () => `pid ${process.pid}`,
+      onKnock: () => { knocks += 1; },
+    });
+    if (holder === null) throw new Error('the daemon endpoint is taken');
+    try {
+      const r = await runAsync(['repos', 'add'], plain, home);
+      assert.equal(r.code, 1);
+      assert.equal(knocks, 0);
+      assert.equal(r.stdout.split('\n').some((l) => l.includes('daemon')), false, r.stdout);
+    } finally {
+      await holder.close();
+    }
+  } finally {
+    removeDir(home);
+    removeDir(plain);
+  }
+});
+
+test('repos and repos remove knock on nobody', async () => {
+  const home = homeDir();
+  const a = makeRepo('trunk');
+  let knocks = 0;
+  try {
+    writeRepos([{ path: resolve(a), branch: 'trunk' }], home);
+    const holder = await claim(endpointName(home, 'daemon'), {
+      info: () => `pid ${process.pid}`,
+      onKnock: () => { knocks += 1; },
+    });
+    if (holder === null) throw new Error('the daemon endpoint is taken');
+    try {
+      const shown = await runAsync(['repos'], a, home);
+      assert.equal(shown.code, 0, shown.stderr);
+      const removed = await runAsync(['repos', 'remove', a], a, home);
+      assert.equal(removed.code, 0, removed.stderr);
+      assert.equal(knocks, 0);
+    } finally {
+      await holder.close();
+    }
+  } finally {
+    removeDir(home);
+    removeDir(a);
+  }
+});
+
+test('repos add prints only the message of a list that cannot be read', () => {
+  const home = homeDir();
+  const a = makeRepo('trunk');
+  try {
+    mkdirSync(join(home, '.selfwind'));
+    writeFileSync(reposFile(home), '{');
+    const r = cli(['repos', 'add'], a, home);
+    assert.equal(r.code, 1);
+    const lines = r.stderr.trimEnd().split('\n');
+    assert.equal(lines.length, 1, r.stderr);
+    assert.ok(lines[0].startsWith('cannot read '), r.stderr);
+  } finally {
+    removeDir(home);
+    removeDir(a);
   }
 });
 
