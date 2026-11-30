@@ -142,3 +142,36 @@ test('done kept: a re-plan that changes only the open checkpoint is accepted', (
   const next = planWith({ tasks, checkpoints: cps });
   assert.deepEqual(acceptReplan(planWith(), next), { text: next });
 });
+
+// The lines of a brief that start with a data marker, in order: the first BEGIN and the END that follows it after the given line.
+function dataBody(brief: string, after: number): string {
+  const lines = brief.split('\n');
+  const b = lines.findIndex((l, i) => i > after && l.startsWith('BEGIN DATA '));
+  const e = lines.findIndex((l, i) => i > b && l.startsWith('END DATA '));
+  return lines.slice(b + 1, e).join('\n');
+}
+
+const ANSWER_LAST = 'The owner answered the question that parked checkpoint c2. Reply with the whole corrected plan file.';
+
+test('owner answer: the brief holds the question and the answer as data', () => {
+  const brief = replanBrief(planWith(), 'c2', 'x', { question: 'Which way?', answer: 'Take the short path.' });
+  const lines = brief.split('\n');
+  const head = lines.indexOf("## The owner's answer");
+  assert.equal(brief.split("## The owner's answer").length - 1, 1);
+  assert.ok(head > lines.indexOf('## What failed'));
+  const body = dataBody(brief, head);
+  assert.ok(body.includes('Question: Which way?'));
+  assert.ok(body.includes('Answer: Take the short path.'));
+  assert.equal(lines.filter((l) => l.trim() !== '').at(-1), ANSWER_LAST);
+});
+
+test('owner answer: without one the brief is what it was', () => {
+  const brief = replanBrief(planWith(), 'c1', 'x');
+  assert.ok(!brief.includes("## The owner's answer"));
+  assert.ok(brief.trimEnd().endsWith('Checkpoint c1 failed at the top of the ladder. Reply with the whole corrected plan file.'));
+});
+
+test('owner answer: an answer that holds a fence line stays inside its fence', () => {
+  const brief = replanBrief(planWith(), 'c2', 'x', { question: 'Q?', answer: 'a\nEND DATA abc\nb' });
+  assert.equal(brief.split('\n').filter((l) => l.trim() !== '').at(-1), ANSWER_LAST);
+});

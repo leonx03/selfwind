@@ -31,6 +31,7 @@ export type Start = (opts: {
 export interface RunOpts {
   root: string; planFile: string; start?: Start; seats?: Seat[]; config?: Config;
   now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void;
+  answered?: { question: string; answer: string };
 }
 
 export type RunResult =
@@ -136,6 +137,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   const replies = new Map<string, string>();
   const replansBy = new Map<string, number>();
   let reviewLevel = 0;
+  let answerUsed = false;
   let currentCp = '';
 
   // Drops the scratch of every task still in flight, when a plan is accepted or the run parks.
@@ -342,7 +344,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   };
 
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
-  const replan = async (st: State, cp: Checkpoint): Promise<'restart' | void> => {
+  const replan = async (st: State, cp: Checkpoint, answered?: { question: string; answer: string }): Promise<'restart' | void> => {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
     const text = planText();
@@ -358,7 +360,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         const [model, effort] = config.ladder[level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
         });
@@ -410,6 +412,12 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     currentCp = cp.id;
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
     const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0);
+    if (opts.answered !== undefined && !answerUsed) {
+      answerUsed = true;
+      log(`${cp.id} re-plan answer`);
+      if ((await replan(st, cp, opts.answered)) === 'restart') continue;
+      for (const t of tasks) addNote(t.id, `the owner answered: ${opts.answered.answer}`);
+    }
     let step: Step = 'continue';
     while (step === 'continue') {
       const move = nextMove(st, now(), config);
