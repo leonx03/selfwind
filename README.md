@@ -6,11 +6,11 @@ It is measured on three things: usage, time and autonomy.
 
 **Status: the loop works and has shipped three plans on this repo.** Selfwind built and merged the last two itself, the first of them from a one-line goal. It has run on Windows only, and only on this repo. What works today:
 
-- `selfwind start "<goal>"` takes a goal to a shipped change: it plans, builds, merges and releases. `selfwind start --plan <plan id>` carries a plan on from where it stands.
-- `selfwind queue` carries every plan that is ready, one after the other. A plan that needs an answer keeps its question and the next plan starts; a plan that stops for another reason gets the reason written down as a question.
+- `selfwind start "<goal>"` writes a goal down for the queue and starts nothing itself. `selfwind queue` plans the goal, builds it, merges it and releases it.
+- `selfwind queue` carries every plan that is ready, one after the other, and plans a goal that has no plan yet. `selfwind start` and `selfwind answer` leave the building to it. A plan that needs an answer keeps its question and the next plan starts; a plan that stops for another reason gets the reason written down as a question.
 - `selfwind plan "<idea>" [--print]` opens a plan session for an idea: an ordinary session of your harness that follows the plan skill. It gets the intent right and waits for your yes, checks the size, splits an idea that is too big, and writes one small plan. It starts on the model and effort of `plan` in `selfwind.config.json`, `claude-fable-5-2` at `xhigh` by default. `--print` prints the session's first message and starts nothing.
 - `selfwind add <plan file>` puts a checked plan in the queue: it copies the file to `plans/` and commits it. A plan that the check rejects, or whose number is taken, is refused.
-- `selfwind answer <plan> <question id> <text> | --accept` answers a parked question and carries the plan on. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.
+- `selfwind answer <plan> <question id> <text> | --accept` writes the answer to a parked question down and starts nothing itself. `selfwind queue` carries the plan on with it: an accepted merge or release question approves that step, and the answer to a parked checkpoint goes to the lead. `--accept` takes the recommendation as the answer. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.
 - `selfwind status` lists the plans by their four states.
 - `selfwind check <plan>` validates a plan file.
 - `selfwind run [<plan>]` carries a plan through its checkpoints. With no plan it runs each plan in `plans/`. A plan with an open question is left alone, and a run that parks writes its question down.
