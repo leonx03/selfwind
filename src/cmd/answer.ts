@@ -1,6 +1,7 @@
 import { answerQuestion, openQuestions, readQuestions, writeQuestions } from '../align.ts';
 import type { Question } from '../align.ts';
 import { append, ledgerFile } from '../ledger.ts';
+import { handOver, readyLine } from '../signal.ts';
 
 export const summary = 'answer <plan> <question id> <text> | --accept: write an answer down for the queue';
 
@@ -48,7 +49,7 @@ export async function main(args: string[]): Promise<number> {
     }
     log(`answered ${planId} ${questionId}`);
     if (r.open.length === 0) {
-      log(`ready ${planId}: selfwind queue carries it on`);
+      log(readyLine(planId, await handOver(process.cwd())));
       return 0;
     }
     for (const q of r.open) {
