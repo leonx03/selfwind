@@ -15,8 +15,8 @@ When a reviewer rejects a checkpoint, the run appends one line to the ledger at 
 
 ```json
 [
-  {"id": "ledger-review-kind", "checkpoint": "review-line", "title": "Add a review entry kind to the ledger", "owns": ["src/ledger.ts", "test/ledger.test.ts"], "waits": [], "why": "Owns the new entry type that the run step writes."},
-  {"id": "run-review-append", "checkpoint": "review-line", "title": "Append the review line when a review fails", "owns": ["src/run.ts", "test/run.test.ts"], "waits": ["ledger-review-kind"], "why": "Calls append with the review entry type, which only exists after ledger-review-kind lands."}
+  {"id":"ledger-review-kind","checkpoint":"review-line","title":"Add a review entry kind to the ledger","owns":["src/ledger.ts","test/ledger.test.ts"],"waits":[],"why":"Owns the new entry type that the run step writes."},
+  {"id":"run-review-append","checkpoint":"review-line","title":"Append the review line when a review fails","owns":["src/run.ts","test/run.test.ts"],"waits":["ledger-review-kind"],"why":"Calls append with the review entry type, which only exists after ledger-review-kind lands."}
 ]
 ```
 
@@ -38,7 +38,7 @@ When a reviewer rejects a checkpoint, the run appends one line to the ledger at 
 
 ```json
 [
-  {"id": "review-line", "title": "A failed review leaves a ledger line", "delivers": "After a rejected review, .selfwind/ledger.jsonl gains one review line with the plan, the checkpoint and the reasons.", "use": ["node", "bin/selfwind.ts", "status"], "status": "open", "commit": null, "evidence": null}
+  {"id":"review-line","title":"A failed review leaves a ledger line","delivers":"After a rejected review, .selfwind/ledger.jsonl gains one review line with the plan, the checkpoint and the reasons.","use":["node","bin/selfwind.ts","status"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -50,8 +50,8 @@ Both tasks write to `review-line`. `ledger-review-kind` goes first because `run-
 
 ```json
 [
-  {"id": "ledger-review-kind-valid", "task": "ledger-review-kind", "claim": "A review entry with plan, checkpoint and reasons is valid and reads back; one without reasons is rejected.", "test": ["node", "--test", "--test-name-pattern=review entry", "test/ledger.test.ts"], "mutation": {"file": "src/ledger.ts", "intent": "Drop the reasons field from the review schema so an entry without reasons is accepted.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "run-review-append-failed", "task": "run-review-append", "claim": "A failed review appends one review line with the plan, the checkpoint and the joined reasons; a passed review appends none.", "test": ["node", "--test", "--test-name-pattern=failed review", "test/run.test.ts"], "mutation": {"file": "src/run.ts", "intent": "Remove the append call so a failed review writes no ledger line.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+  {"id":"ledger-review-kind-valid","task":"ledger-review-kind","claim":"A review entry with plan, checkpoint and reasons is valid and reads back; one without reasons is rejected.","test":["node","--test","--test-name-pattern=review entry","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Drop the reasons field from the review schema so an entry without reasons is accepted.","find":"checkpoint: 'str', reasons: 'str' }","replace":"checkpoint: 'str' }"},"status":"failed","evidence":null},
+  {"id":"run-review-append-failed","task":"run-review-append","claim":"A failed review appends one review line with the plan, the checkpoint and the joined reasons; a passed review appends none.","test":["node","--test","--test-name-pattern=failed review","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Remove the append call so a failed review writes no ledger line.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
 
