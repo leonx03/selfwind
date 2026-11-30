@@ -1,5 +1,7 @@
+import os from 'node:os';
 import { resolve } from 'node:path';
 import { addRepo, inspect, readRepos, removeRepo, writeRepos } from '../repos.ts';
+import { tellDaemon } from '../signal.ts';
 
 export const summary = 'repos | repos add [<path>...] | repos remove [<path>...]: the repos the daemon looks at';
 
@@ -17,7 +19,7 @@ function show(): number {
   return 0;
 }
 
-function add(paths: string[]): number {
+async function add(paths: string[]): Promise<number> {
   let list = readRepos();
   const targets = paths.length > 0 ? paths.map((p) => resolve(p)) : [process.cwd()];
   const notes: string[] = [];
@@ -40,6 +42,10 @@ function add(paths: string[]): number {
   }
   if (notes.length > 0) writeRepos(list);
   for (const note of notes) process.stdout.write(`${note}\n`);
+  if (notes.length > 0) {
+    const told = await tellDaemon(os.homedir());
+    process.stdout.write(told ? 'the daemon looks at it now\n' : 'no daemon runs: start one with selfwind daemon\n');
+  }
   return failed ? 1 : 0;
 }
 
@@ -69,9 +75,9 @@ function remove(paths: string[]): number {
   return failed ? 1 : 0;
 }
 
-function guard(body: () => number): number {
+async function guard(body: () => number | Promise<number>): Promise<number> {
   try {
-    return body();
+    return await body();
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err), 1);
   }
