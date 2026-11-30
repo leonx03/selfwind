@@ -99,7 +99,7 @@ Tests, in the new file `test/queue.test.ts`. Each line is one test; its name sta
 
 ```json
 [
-  {"id":"c1","title":"A line that keeps moving","delivers":"`selfwind queue` carries every ready plan in turn; a plan that parks or stops is written down as a question and the next plan starts.","use":["node","bin/selfwind.ts","demo","--adapter","fake"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"A line that keeps moving","delivers":"`selfwind queue` carries every ready plan in turn; a plan that parks or stops is written down as a question and the next plan starts.","use":["node","bin/selfwind.ts","demo","--adapter","fake"],"status":"done","commit":"6d36a44b6ca9c94cdba8822a1648450acf1facda","evidence":"2026-11-30T18:23:51.642Z: 4 of 4 criteria proved. Tokens 3202196, wall clock 1218 s, human touches 0. Levels: t1 opus/high, reviewer opus/high."}
 ]
 ```
 
@@ -114,10 +114,10 @@ Tests, in the new file `test/queue.test.ts`. Each line is one test; its name sta
 
 ```json
 [
-  {"id":"queue-order","task":"t1","claim":"The queue carries the ready plans one at a time, in the order of their ids.","test":["node","--test","--test-name-pattern","in order: two ready plans","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Take the last plan that can be carried instead of the first.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"queue-park-next","task":"t1","claim":"A plan that parks keeps its question, and the queue goes on with the next plan.","test":["node","--test","--test-name-pattern","park and go on","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"End the queue at the first plan that does not ship.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"queue-stop-written","task":"t1","claim":"A plan that stops without a question gets its reason written down as a question.","test":["node","--test","--test-name-pattern","stop written: a red suite","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Write nothing down for a plan that stopped.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"queue-once","task":"t1","claim":"A plan is carried at most once in one queue.","test":["node","--test","--test-name-pattern","once: a plan whose ship is reverted","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Forget which plans this queue carried already.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"queue-order","task":"t1","claim":"The queue carries the ready plans one at a time, in the order of their ids.","test":["node","--test","--test-name-pattern","in order: two ready plans","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Take the last plan that can be carried instead of the first.","find":"const next = statusOf(root).find((p) =>","replace":"const next = statusOf(root).reverse().find((p) =>"},"status":"passed","evidence":"2026-11-30T18:23:02.364Z test 3713 ms, changed run exit 1"},
+  {"id":"queue-park-next","task":"t1","claim":"A plan that parks keeps its question, and the queue goes on with the next plan.","test":["node","--test","--test-name-pattern","park and go on","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"End the queue at the first plan that does not ship.","find":"lines.push({ plan: next.id, state: 'parked' });","replace":"lines.push({ plan: next.id, state: 'parked' }); break;"},"status":"passed","evidence":"2026-11-30T18:23:05.224Z test 2224 ms, changed run exit 1"},
+  {"id":"queue-stop-written","task":"t1","claim":"A plan that stops without a question gets its reason written down as a question.","test":["node","--test","--test-name-pattern","stop written: a red suite","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Write nothing down for a plan that stopped.","find":"writeQuestions(root, next.id, addQuestions(readQuestions(root, next.id), [stop], now()));","replace":"void [root, stop];"},"status":"passed","evidence":"2026-11-30T18:23:11.727Z test 3190 ms, changed run exit 1"},
+  {"id":"queue-once","task":"t1","claim":"A plan is carried at most once in one queue.","test":["node","--test","--test-name-pattern","once: a plan whose ship is reverted","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Forget which plans this queue carried already.","find":"seen.add(next.id);","replace":"seen.delete(next.id);"},"status":"passed","evidence":"2026-11-30T18:23:20.961Z test 4615 ms, changed run exit 1"}
 ]
 ```
 
