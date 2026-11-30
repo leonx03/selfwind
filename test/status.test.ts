@@ -410,7 +410,7 @@ test('status all with a daemon and a builder: both are named', async () => {
   const home = scratch('status-home-');
   const other = scratch('status-other-');
   const daemon = await claim(endpointName(home, 'daemon'), { info: () => 'pid 1' });
-  const worker = await claim(endpointName(home, 'worker'), { info: () => 'C:\r p1 pid 2' });
+  const worker = await claim(endpointName(home, 'worker'), { info: () => 'C:\\r p1 pid 2' });
   try {
     assert.notEqual(daemon, null);
     assert.notEqual(worker, null);
@@ -418,7 +418,7 @@ test('status all with a daemon and a builder: both are named', async () => {
     assert.equal(r.code, 0, r.stderr);
     const lines = r.stdout.split('\n');
     assert.equal(lines[0], 'daemon: running, pid 1');
-    assert.equal(lines[1], 'builder: building, C:\r p1 pid 2');
+    assert.equal(lines[1], 'builder: building, C:\\r p1 pid 2');
   } finally {
     await worker?.close();
     await daemon?.close();
