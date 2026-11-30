@@ -241,6 +241,47 @@ test('ship command parks at the merge gate, and merges once a human approves it'
   });
 });
 
+test('ship command runs the parked release once its gate is approved', () => {
+  const outDir = mkdtempSync(join(tmpdir(), 'selfwind-t29-'));
+  const target = join(outDir, 'released.txt');
+  const release = ['node', '-e', "require('node:fs').writeFileSync(process.argv[1], 'v2')", target];
+  try {
+    withRepo({ ...GREEN, gates: ['release'], release }, 'done', (root, main) => {
+      const parked = cli(root, ['ship', PLAN]);
+      assert.equal(parked.status, 1, parked.stdout + parked.stderr);
+      const first = parked.stdout.split('\n');
+      assert.ok(first.some((l) => l.startsWith('shipped p1 ')), parked.stdout);
+      assert.ok(first.some((l) => l.startsWith('parked p1: ')), parked.stdout);
+      assert.equal(existsSync(target), false);
+
+      const approved = cli(root, ['ship', PLAN, '--approve', 'release']);
+      assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+      const lines = approved.stdout.trim().split('\n');
+      const shipped = lineIndex(lines, 'shipped p1 ');
+      assert.ok(lines[shipped]?.endsWith(' (already)'), approved.stdout);
+      const green = lineIndex(lines, `green ${main}`);
+      const released = lineIndex(lines, 'released');
+      assert.ok(green > shipped && released > green, approved.stdout);
+      assert.equal(readFileSync(target, 'utf8'), 'v2');
+      const touches = readFileSync(join(root, '.selfwind', 'ledger.jsonl'), 'utf8')
+        .split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l))
+        .filter((e) => e.kind === 'touch');
+      assert.equal(touches.length, 1);
+      assert.equal(touches[0].what, 'approve release');
+
+      rmSync(target, { force: true });
+      const again = cli(root, ['ship', PLAN]);
+      assert.equal(again.status, 0, again.stdout + again.stderr);
+      const againLines = again.stdout.trim().split('\n');
+      assert.ok(againLines[0]?.startsWith('shipped p1 ') && againLines[0].endsWith(' (already)'), again.stdout);
+      assert.equal(againLines.some((l) => l === 'released'), false, again.stdout);
+      assert.equal(existsSync(target), false);
+    });
+  } finally {
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
 test('ship command stops on a red suite on the plan branch', () => {
   withRepo({ suite: ['node', '-e', 'process.exit(1)'] }, 'done', (root) => {
     const r = cli(root, ['ship', PLAN]);

@@ -25,7 +25,7 @@ export async function shipPlan(opts: { root: string; planFile: string; approved?
   const s = await ship({ root, planFile, approved, log: out });
   if (s.state === 'shipped') {
     out(`shipped ${id} ${short(s.commit)} on ${s.main}${s.pushed ? ', pushed' : ''}${s.already ? ' (already)' : ''}`);
-    if (s.already) return 0;
+    if (s.already && !approved.includes('release')) return 0;
   } else if (s.state === 'not-ready') {
     out(`not ready ${id}: ${s.detail}`);
     return 1;
