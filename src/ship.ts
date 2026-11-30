@@ -55,6 +55,17 @@ function gitCapture(cwd: string, args: string[]): { code: number; output: string
   return { code: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 }
 
+// The hash of the ship of this plan on main, or null when main does not hold it or a newer commit reverts it.
+function shipOn(root: string, mainRef: string, subject: string): string | null {
+  const log = gitOut(root, ['log', '--first-parent', '--format=%H%x09%s', mainRef]) ?? '';
+  const found = log.split('\n').map((l) => l.split('\t')).find((p) => p[1] === subject);
+  if (found === undefined) return null;
+  const hash = found[0] ?? '';
+  const after = gitOut(root, ['log', '--first-parent', '--format=%B', `${hash}..${mainRef}`]) ?? '';
+  if (after.includes(`This reverts commit ${hash}`)) return null;
+  return hash;
+}
+
 function readCfg(root: string): Config {
   const { config, errors } = readConfig(root);
   if (config === null || errors.length > 0) throw new Error(errors.join('; ') || 'the config cannot be read');
@@ -82,9 +93,10 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
   const body = `Plan: ${planFile}`;
   const mainRef = `refs/heads/${main}`;
 
-  // 1. No branch.
+  // 1. No branch: a ship that main holds is already done, a tidy run may have removed the branch.
   if (!succeeds(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) {
-    return { state: 'not-ready', detail: `no branch ${branch}` };
+    if (shipOn(root, mainRef, subject) === null) return { state: 'not-ready', detail: `no branch ${branch}` };
+    return { state: 'shipped', main, commit: gitOut(root, ['rev-parse', mainRef]) ?? '', already: true, pushed: false };
   }
 
   // 2. The plan on the branch must have every checkpoint done.
@@ -158,6 +170,7 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
     if (pull.code !== 0 || !succeeds(root, ['merge-base', '--is-ancestor', branch, main])) {
       return { state: 'failed', step: 'pull', detail: pull.output || `${branch} is not in ${main}` };
     }
+    gitCapture(root, ['push', 'origin', '--delete', `refs/heads/${branch}`]);
     pushed = true;
   } else {
     const m = gitCapture(root, ['merge', '--no-ff', '-m', subject, '-m', body, branch]);

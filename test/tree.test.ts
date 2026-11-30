@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { branchName, commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from '../src/tree.ts';
+import { branchName, commit, dropScratch, dropWork, ensureWork, git, makeScratch, resetWork, stage } from '../src/tree.ts';
 
 const HASH = /^[0-9a-f]{40}$/;
 
@@ -163,6 +163,38 @@ test('commit makes an empty commit and returns its full hash', () => repo((root)
   const h = commit(work, 'nothing');
   assert.match(h, HASH);
   assert.equal(h, git(work, ['rev-parse', 'HEAD']).trim());
+}));
+
+test('drop work: the merged branch and its worktree are gone', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'b.txt', 'two\n');
+  git(root, ['merge', '--no-ff', '-q', '-m', 'merge p1', branchName('p1')]);
+  dropWork(root, 'p1');
+  assert.equal(existsSync(work), false);
+  assert.equal(worktreeCount(root), 1);
+  assert.equal(git(root, ['branch', '--list', branchName('p1')]).trim(), '');
+}));
+
+test('drop work: a branch that main does not hold stays', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'b.txt', 'two\n');
+  const tip = git(work, ['rev-parse', 'HEAD']).trim();
+  dropWork(root, 'p1');
+  assert.equal(existsSync(work), false);
+  assert.equal(git(root, ['rev-parse', branchName('p1')]).trim(), tip);
+}));
+
+test('drop work: nothing to drop does not throw', () => repo((root) => {
+  assert.doesNotThrow(() => dropWork(root, 'p1'));
+  assert.equal(worktreeCount(root), 1);
+}));
+
+test('drop work: a second call does not throw', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'b.txt', 'two\n');
+  git(root, ['merge', '--no-ff', '-q', '-m', 'merge p1', branchName('p1')]);
+  dropWork(root, 'p1');
+  assert.doesNotThrow(() => dropWork(root, 'p1'));
 }));
 
 test('ensureWork recovers a plan worktree whose directory was removed by hand', () => repo((root) => {

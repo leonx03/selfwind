@@ -3,6 +3,7 @@ import { GATES, readConfig } from '../config.ts';
 import { heal, release } from '../heal.ts';
 import { append, ledgerFile } from '../ledger.ts';
 import { ship } from '../ship.ts';
+import { dropWork } from '../tree.ts';
 
 export const summary = 'ship <plan> [--approve <gate>]: merge a done plan, check main, release';
 
@@ -18,6 +19,12 @@ function planIdOf(planFile: string): string {
 
 // Ship, then check main, then release. Returns the exit code.
 export async function shipPlan(opts: { root: string; planFile: string; approved?: string[]; out: (line: string) => void }): Promise<number> {
+  const code = await shipSteps(opts);
+  if (code === 0) dropWork(opts.root, planIdOf(opts.planFile));
+  return code;
+}
+
+async function shipSteps(opts: { root: string; planFile: string; approved?: string[]; out: (line: string) => void }): Promise<number> {
   const { root, planFile, out } = opts;
   const approved = opts.approved ?? [];
   const id = planIdOf(planFile);
