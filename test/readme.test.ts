@@ -12,6 +12,7 @@ const ANSWER = '- `selfwind answer <plan> <question id> <text> | --accept` write
 const ADD_PREFIX = '- `selfwind add <plan file>`';
 const PLAN_PREFIX = '- `selfwind plan "<idea>" [--print]`';
 const DAEMON = '- `selfwind daemon` keeps the line moving on this PC: start it once in a terminal and leave it open. It goes through the repos on its list in turn and lets `selfwind queue --one` carry one plan per repo and turn, as a process of its own. It looks when it starts, every five minutes, and at once when `selfwind add`, `selfwind answer`, `selfwind start` or `selfwind repos add` tells it. A repo whose root is on another branch than the one it ships to is skipped, and the daemon says so. It prints what it does and keeps it in `~/.selfwind/daemon.log`. Ctrl+C stops it cleanly: the running build ends with it, and the next start goes on from where the plan stood. Only one daemon runs at a time. `selfwind daemon --once` does one round and stops.';
+const STATUS = '- `selfwind status` lists the plans of the repo you are in by their four states. `selfwind status --all` shows every repo on the daemon\'s list in one place: whether a daemon runs, what is being built right now, and per repo the plans that are not shipped, with every open question, its recommendation and the command that answers it.';
 const REPOS = '- `selfwind repos` lists the repos the daemon looks at, each with the branch it ships to. `selfwind repos add [<path>...]` puts a repo on the list with the branch that is checked out in it at that moment, and `selfwind repos remove [<path>...]` takes one off. Without a path both mean the repo you are in. The list is kept per user, in `~/.selfwind/repos.json`.';
 
 test('readme start line: start writes a goal down and the queue builds it', () => {
@@ -65,6 +66,12 @@ test('readme signal: the daemon line names the four commands that tell it', () =
   for (const cmd of ['`selfwind add`', '`selfwind answer`', '`selfwind start`', '`selfwind repos add`']) {
     assert.ok(hits[0].includes(cmd), cmd);
   }
+});
+
+test('readme status line: status and status --all', () => {
+  const hits = readme.filter((l) => l.startsWith('- `selfwind status`'));
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0], STATUS);
 });
 
 test('readme repos line: the repo list and its branch', () => {
