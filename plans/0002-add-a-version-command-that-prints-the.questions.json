@@ -1,0 +1,10 @@
+[
+  {
+    "id": "ship-merge",
+    "question": "Merge plan 0002-add-a-version-command-that-prints-the into main?",
+    "recommendation": "Yes: the suite is green and every checkpoint is done.",
+    "answer": "Yes: the suite is green and every checkpoint is done.",
+    "asked_at": 1796030486911,
+    "answered_at": 1796031307417
+  }
+]

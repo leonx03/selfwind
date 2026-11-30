@@ -1,0 +1,10 @@
+[
+  {
+    "id": "ship-merge",
+    "question": "Merge plan 0003-loose-ends into main?",
+    "recommendation": "Yes: the suite is green and every checkpoint is done.",
+    "answer": "Yes: the suite is green and every checkpoint is done.",
+    "asked_at": 1796036260912,
+    "answered_at": 1796038925248
+  }
+]
