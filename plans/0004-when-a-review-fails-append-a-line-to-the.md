@@ -38,7 +38,7 @@ When a reviewer rejects a checkpoint, the run appends one line to the ledger at 
 
 ```json
 [
-  {"id":"review-line","title":"A failed review leaves a ledger line","delivers":"After a rejected review, .selfwind/ledger.jsonl gains one review line with the plan, the checkpoint and the reasons.","use":["node","bin/selfwind.ts","status"],"status":"open","commit":null,"evidence":null}
+  {"id":"review-line","title":"A failed review leaves a ledger line","delivers":"After a rejected review, .selfwind/ledger.jsonl gains one review line with the plan, the checkpoint and the reasons.","use":["node","bin/selfwind.ts","status"],"status":"done","commit":"cac7f62d332036a18c285639370c904dc2a9bc49","evidence":"2026-11-30T13:01:05.436Z: 2 of 2 criteria proved. Tokens 946737, wall clock 317 s, human touches 0. Levels: ledger-review-kind haiku/high, run-review-append haiku/high, reviewer sonnet/medium."}
 ]
 ```
 
@@ -50,8 +50,8 @@ Both tasks write to `review-line`. `ledger-review-kind` goes first because `run-
 
 ```json
 [
-  {"id":"ledger-review-kind-valid","task":"ledger-review-kind","claim":"A review entry with plan, checkpoint and reasons is valid and reads back; one without reasons is rejected.","test":["node","--test","--test-name-pattern=review entry","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Drop the reasons field from the review schema so an entry without reasons is accepted.","find":"checkpoint: 'str', reasons: 'str' }","replace":"checkpoint: 'str' }"},"status":"failed","evidence":null},
-  {"id":"run-review-append-failed","task":"run-review-append","claim":"A failed review appends one review line with the plan, the checkpoint and the joined reasons; a passed review appends none.","test":["node","--test","--test-name-pattern=failed review","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Remove the append call so a failed review writes no ledger line.","find":"append(ledger, { kind: 'review'","replace":"void 0 && append(ledger, { kind: 'review'"},"status":"failed","evidence":null}
+  {"id":"ledger-review-kind-valid","task":"ledger-review-kind","claim":"A review entry with plan, checkpoint and reasons is valid and reads back; one without reasons is rejected.","test":["node","--test","--test-name-pattern=review entry","test/ledger.test.ts"],"mutation":{"file":"src/ledger.ts","intent":"Drop the reasons field from the review schema so an entry without reasons is accepted.","find":"checkpoint: 'str', reasons: 'str' }","replace":"checkpoint: 'str' }"},"status":"passed","evidence":"2026-11-30T13:00:37.660Z test 115 ms, changed run exit 1"},
+  {"id":"run-review-append-failed","task":"run-review-append","claim":"A failed review appends one review line with the plan, the checkpoint and the joined reasons; a passed review appends none.","test":["node","--test","--test-name-pattern=failed review","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Remove the append call so a failed review writes no ledger line.","find":"append(ledger, { kind: 'review'","replace":"void 0 && append(ledger, { kind: 'review'"},"status":"passed","evidence":"2026-11-30T13:00:59.048Z test 12301 ms, changed run exit 1"}
 ]
 ```
 
