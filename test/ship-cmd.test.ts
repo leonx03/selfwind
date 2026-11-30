@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shipPlan } from '../src/cmd/ship.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -312,6 +313,18 @@ test('tidy: a red suite keeps the branch and the worktree', () => {
     assert.notEqual(git(root, ['branch', '--list', 'selfwind/p1']), '');
     assert.equal(existsSync(join(root, '.selfwind', 'work', 'p1')), true);
   });
+});
+
+test('tidy: prints nothing after the last line of the ship', async () => {
+  const { root } = makeRepo(GREEN, 'done');
+  try {
+    const lines: string[] = [];
+    const code = await shipPlan({ root, planFile: PLAN, out: (line) => { lines.push(line); } });
+    assert.equal(code, 0);
+    assert.equal(lines.at(-1), 'no release');
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });
 
 test('ship command stops on a red suite on the plan branch', () => {

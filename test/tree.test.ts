@@ -197,6 +197,16 @@ test('drop work: a second call does not throw', () => repo((root) => {
   assert.doesNotThrow(() => dropWork(root, 'p1'));
 }));
 
+test('drop work: a branch a worktree holds stays and does not throw', () => repo((root) => {
+  git(root, ['branch', branchName('p1')]);
+  const other = join(root, '.selfwind', 'other');
+  git(root, ['worktree', 'add', other, branchName('p1')]);
+  const tip = git(root, ['rev-parse', branchName('p1')]).trim();
+  assert.doesNotThrow(() => dropWork(root, 'p1'));
+  assert.equal(git(root, ['rev-parse', branchName('p1')]).trim(), tip);
+  assert.equal(worktreeCount(root), 2);
+}));
+
 test('ensureWork recovers a plan worktree whose directory was removed by hand', () => repo((root) => {
   const work = ensureWork(root, 'p1');
   rmSync(work, { recursive: true, force: true });
