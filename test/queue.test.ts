@@ -250,6 +250,25 @@ test('once: a plan whose ship is reverted is not carried a second time', async (
   });
 });
 
+test('read each round: a plan that needs an answer by the time its turn comes is not carried', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1'), 'plans/b.md': planFor('b1') }, async (root) => {
+    // While a is built, b gets an open question, so b is Needs answer when its turn comes.
+    const h = harness([], (c) => {
+      if (c.task === 'a1') {
+        writeQuestions(root, 'b', [{ id: 'q1', question: 'Which?', recommendation: 'A', answer: null, asked_at: 1, answered_at: null }]);
+      }
+      if (c.task === 'b1') throw new Error('plan b is carried while it needs an answer');
+      return buildOk(c);
+    });
+    const lines: string[] = [];
+    const result = await queueAll({ root, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, [{ plan: 'a', state: 'shipped' }]);
+    assert.deepEqual(builderCalls(h).map((c) => c.task), ['a1']);
+    assert.equal(statusOf(root).find((p) => p.id === 'b')?.state, 'Needs answer');
+  });
+});
+
 test('left alone: a shipped plan and a plan that needs an answer are not carried', async () => {
   const s = settings();
   await withRepo({ ...s.files, 'plans/b.md': planFor('b1') }, async (root) => {
