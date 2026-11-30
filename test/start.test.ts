@@ -482,6 +482,103 @@ test('a park of the loop: a builder that is not ok parks the plan on park-c1', a
   });
 });
 
+// Like harness, but a re-plan that carries the owner's answer gets the plan as it stands.
+function answeringLead(h: Harness): Harness {
+  const start: Start = async (o) => {
+    if (o.role === 'lead' && o.prompt.includes("## The owner's answer")) {
+      h.calls.push({ role: o.role, task: '', cwd: o.cwd, prompt: o.prompt, model: o.model, effort: o.effort, seat: o.seat.name, deadlineMs: o.deadlineMs });
+      return reply(planOne());
+    }
+    return h.start(o);
+  };
+  return { calls: h.calls, start };
+}
+
+test('park answer: the answer to a park question reaches the lead before any build', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = answeringLead(harness([planOne()], (c) => (++n === 1 ? reply('no', { ok: false }) : buildOk(c))));
+    const lines: string[] = [];
+    const { plan: id, result } = await startGoal({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+    assert.equal(result.state, 'parked');
+    const asked = readQuestions(root, id).find((q) => q.id === 'park-c1');
+    assert.ok(asked);
+    const before = h.calls.length;
+    await answer({ root, planId: id, questionId: 'park-c1', text: 'split t1 in two', ...depsOf(h, s.config, lines) });
+    const after = h.calls.slice(before);
+    assert.equal(after[0].role, 'lead');
+    assert.ok(after[0].prompt.includes("## The owner's answer"));
+    assert.ok(after[0].prompt.includes(asked.question));
+    assert.ok(after[0].prompt.includes('split t1 in two'));
+    assert.ok(after.some((c) => c.role === 'builder'));
+  });
+});
+
+test('park answer: accept sends the recommendation as the answer', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = answeringLead(harness([planOne()], (c) => (++n === 1 ? reply('no', { ok: false }) : buildOk(c))));
+    const lines: string[] = [];
+    const { plan: id, result } = await startGoal({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+    assert.equal(result.state, 'parked');
+    const asked = readQuestions(root, id).find((q) => q.id === 'park-c1');
+    assert.ok(asked);
+    const before = h.calls.length;
+    await answer({ root, planId: id, questionId: 'park-c1', text: null, ...depsOf(h, s.config, lines) });
+    const after = h.calls.slice(before);
+    assert.equal(after[0].role, 'lead');
+    assert.ok(after[0].prompt.includes("## The owner's answer"));
+    assert.ok(after[0].prompt.includes(asked.recommendation));
+  });
+});
+
+test('other answers: an answer to a lead\'s question starts no re-plan', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const h = harness([questionJson('q1'), planOne()]);
+    const lines: string[] = [];
+    const { plan: id } = await startGoal({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+    const r = await answer({ root, planId: id, questionId: 'q1', text: 'yes', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(r, { state: 'shipped' });
+    assert.equal(h.calls.some((c) => c.prompt.includes('# Re-plan brief')), false);
+  });
+});
+
+test('other answers: an accepted gate starts no re-plan', async () => {
+  const outDir = mkdtempSync(join(tmpdir(), 'selfwind-t25-out-'));
+  const target = join(outDir, 'released.txt');
+  try {
+    const release = [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(target)}, 'released')`];
+    const s = settings({ gates: ['release'], release });
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()]);
+      const lines: string[] = [];
+      const { plan: id, result } = await startGoal({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+      assert.equal(result.state, 'parked');
+      const r = await answer({ root, planId: id, questionId: 'ship-release', text: null, ...depsOf(h, s.config, lines) });
+      assert.deepEqual(r, { state: 'shipped' });
+      assert.equal(existsSync(target), true);
+      assert.equal(h.calls.some((c) => c.prompt.includes('# Re-plan brief')), false);
+    });
+  } finally {
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('carry hands its answer to the run', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    const h = answeringLead(harness([], buildOk));
+    const lines: string[] = [];
+    await carry({ root, planId: 'p1', answered: { question: 'Which?', answer: 'split t1' }, ...depsOf(h, s.config, lines) });
+    const first = h.calls[0];
+    assert.equal(first.role, 'lead');
+    assert.ok(first.prompt.includes("## The owner's answer"));
+  });
+});
+
 test('no suite parks the plan on ship-suite and main stays where it was', async () => {
   const s = settings({ suite: null });
   await withRepo(s.files, async (root) => {

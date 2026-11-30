@@ -199,7 +199,7 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string,
 }
 
 // Takes one plan as far as it goes, from where it stands.
-export async function carry(opts: { root: string; planId: string; approved?: string[] } & Deps): Promise<CarryResult> {
+export async function carry(opts: { root: string; planId: string; approved?: string[]; answered?: { question: string; answer: string } } & Deps): Promise<CarryResult> {
   const { root, planId } = opts;
   if (!PLAN_ID.test(planId)) throw new Error(`invalid plan id: ${planId}`);
   const d = resolveDeps(root, opts);
@@ -211,7 +211,7 @@ export async function carry(opts: { root: string; planId: string; approved?: str
     if ((await align(root, planId, d, ledger)) === 'parked') return parkedState(root, planId, d.log);
   }
 
-  const run = await runPlan({ root, planFile, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log });
+  const run = await runPlan({ root, planFile, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log, answered: opts.answered });
   if (run.state === 'parked') {
     const asked: Asked = { id: `park-${run.checkpoint}`, question: run.question, recommendation: run.recommendation };
     writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [asked], d.now()));
