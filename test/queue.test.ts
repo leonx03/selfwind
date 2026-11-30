@@ -230,7 +230,13 @@ test('once: a plan whose ship is reverted is not carried a second time', async (
   await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
     const h = harness([]);
     const lines: string[] = [];
-    const result = await queueAll({ root, ...depsOf(h, s.config, lines) });
+    const deps = depsOf(h, s.config, lines);
+    let rounds = 0;
+    const log = (line: string): void => {
+      if (line === 'queue a' && ++rounds > 1) throw new Error('plan a carried a second time');
+      deps.log?.(line);
+    };
+    const result = await queueAll({ root, ...deps, log });
     assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }]);
     assert.equal(builderCalls(h).filter((c) => c.task === 'a1').length, 1);
   });
