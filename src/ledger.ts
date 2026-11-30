@@ -48,7 +48,13 @@ export interface ReviewFailed {
   reasons: string;
 }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed;
+export interface Released {
+  kind: 'released';
+  at: number;
+  plan: string;
+}
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released;
 
 type Field = 'str' | 'num' | 'outcome';
 
@@ -64,6 +70,7 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   touch: { at: 'num', plan: 'str', what: 'str' },
   shipped: { at: 'num', plan: 'str', started_at: 'num' },
   review: { at: 'num', plan: 'str', checkpoint: 'str', reasons: 'str' },
+  released: { at: 'num', plan: 'str' },
 };
 
 export function ledgerFile(root: string): string {
@@ -74,7 +81,7 @@ export function valid(value: unknown): value is Entry {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
   const kind = rec.kind;
-  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review') return false;
+  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'released') return false;
   const fields = SCHEMA[kind];
   for (const name of Object.keys(fields)) {
     const want = fields[name];
@@ -124,6 +131,15 @@ export function read(file: string): Entry[] {
     if (valid(parsed)) entries.push(parsed);
   }
   return entries;
+}
+
+// True when the newest line of the plan among `shipped` and `released` is a `released` line.
+export function released(entries: Entry[], plan: string): boolean {
+  let last = '';
+  for (const e of entries) {
+    if ((e.kind === 'shipped' || e.kind === 'released') && e.plan === plan) last = e.kind;
+  }
+  return last === 'released';
 }
 
 export function summary(entries: Entry[], plan: string): {
