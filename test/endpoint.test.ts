@@ -12,6 +12,9 @@ import type { Held } from '../src/endpoint.ts';
 
 const ENDPOINT_URL = pathToFileURL(join(import.meta.dirname, '..', 'src', 'endpoint.ts')).href;
 
+// Every child process a test starts gets this timeout; a test kills its children before it ends.
+const CHILD_TIMEOUT_MS = 30000;
+
 function withDir(body: (dir: string) => Promise<void>): () => Promise<void> {
   return async () => {
     const dir = mkdtempSync(join(tmpdir(), 'selfwind-endpoint-'));
@@ -23,13 +26,15 @@ function withDir(body: (dir: string) => Promise<void>): () => Promise<void> {
   };
 }
 
-// A holder in another process: claims the name, prints `held` or `null`, then stays alive.
+// A holder in another process. It gets the home directory as its first argument and derives the
+// name from it, because a name on Linux starts with a NUL character, which argv cannot carry.
+// It claims the name with the info `child`, prints `held` or `null`, and then stays alive.
 function writeHolder(dir: string): string {
   const file = join(dir, 'holder.mjs');
   writeFileSync(file, [
-    `import { claim } from ${JSON.stringify(ENDPOINT_URL)};`,
-    `const [path, mode] = process.argv.slice(2);`,
-    `const h = await claim(path, { info: () => 'child' });`,
+    `import { claim, endpointName } from ${JSON.stringify(ENDPOINT_URL)};`,
+    `const [home, mode] = process.argv.slice(2);`,
+    `const h = await claim(endpointName(home, 'test'), { info: () => 'child' });`,
     `console.log(h ? 'held' : 'null');`,
     `if (mode === 'block') setTimeout(() => { const end = Date.now() + 2000; while (Date.now() < end) {} }, 200);`,
     `setTimeout(() => {}, 20000);`,
@@ -38,14 +43,14 @@ function writeHolder(dir: string): string {
   return file;
 }
 
-// A script that knocks on two names with a time of 60 s and prints both results as JSON.
+// A script that knocks on the names of two home directories with a time of 60 s and prints both results as JSON.
 function writeKnocker(dir: string): string {
   const file = join(dir, 'knocker.mjs');
   writeFileSync(file, [
-    `import { knock } from ${JSON.stringify(ENDPOINT_URL)};`,
+    `import { endpointName, knock } from ${JSON.stringify(ENDPOINT_URL)};`,
     `const [a, b] = process.argv.slice(2);`,
-    `const x = await knock(a, 60000);`,
-    `const y = await knock(b, 60000);`,
+    `const x = await knock(endpointName(a, 'test'), 60000);`,
+    `const y = await knock(endpointName(b, 'test'), 60000);`,
     `console.log(JSON.stringify([x, y]));`,
     '',
   ].join('\n'));
@@ -57,7 +62,11 @@ interface Started { proc: ChildProcess; first: string; at: number }
 // Starts a script with node and resolves with its first printed line.
 function start(file: string, args: string[]): Promise<Started> {
   return new Promise((resolve, reject) => {
-    const proc = spawn(process.execPath, [file, ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(process.execPath, [file, ...args], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: CHILD_TIMEOUT_MS,
+    });
     let out = '';
     proc.stdout!.setEncoding('utf8');
     proc.stdout!.on('data', (chunk: string) => {
@@ -70,9 +79,9 @@ function start(file: string, args: string[]): Promise<Started> {
   });
 }
 
-function holder(dir: string, path: string, mode?: string): Promise<Started> {
+function holder(dir: string, mode?: string): Promise<Started> {
   const file = writeHolder(dir);
-  return start(file, mode ? [path, mode] : [path]);
+  return start(file, mode ? [dir, mode] : [dir]);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -111,7 +120,7 @@ test('claim one holder: a second claim gets null while the first holds', withDir
 
 test('claim other process: a claim gets null while another process holds', withDir(async (dir) => {
   const name = endpointName(dir, 'test');
-  const h = await holder(dir, name);
+  const h = await holder(dir);
   try {
     assert.equal(h.first, 'held');
     assert.equal(await claim(name, { info: () => 'b' }), null);
@@ -133,7 +142,7 @@ test('claim after close: the endpoint is free again, and close twice is fine', w
 
 test('claim after a kill: the endpoint of a killed holder is free', withDir(async (dir) => {
   const name = endpointName(dir, 'test');
-  const h = await holder(dir, name);
+  const h = await holder(dir);
   assert.equal(h.first, 'held');
   const exited = new Promise<void>((resolve) => h.proc.on('exit', () => resolve()));
   h.proc.kill();
@@ -176,7 +185,7 @@ test('knock nobody: an endpoint nobody holds gives null', withDir(async (dir) =>
 
 test('knock silent: a holder that gives no line in time counts as held', withDir(async (dir) => {
   const name = endpointName(dir, 'test');
-  const h = await holder(dir, name, 'block');
+  const h = await holder(dir, 'block');
   try {
     assert.equal(h.first, 'held');
     await sleep(Math.max(0, h.at + 250 - Date.now()));
@@ -188,8 +197,14 @@ test('knock silent: a holder that gives no line in time counts as held', withDir
 
 test('knock closed: a holder that ends the connection without a line gives an empty text', withDir(async (dir) => {
   const name = endpointName(dir, 'test');
-  const server = net.createServer((socket) => { socket.end(); });
-  await new Promise<void>((resolve) => server.listen(name, () => resolve()));
+  const server = net.createServer((socket) => {
+    socket.on('error', () => {});
+    socket.end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(name, () => resolve());
+  });
   try {
     assert.equal(await knock(name), '');
   } finally {
@@ -205,18 +220,22 @@ test('knock on a plain file: an error that does not mean nobody gives an empty t
 
 test('knock leaves nothing behind: a process that knocked ends by itself', withDir(async (dir) => {
   const name = endpointName(dir, 'test');
-  const free = endpointName(join(dir, 'free'), 'test');
   const one = await claim(name, { info: () => 'holder' });
   assert.ok(one);
   try {
     const file = writeKnocker(dir);
-    const proc = spawn(process.execPath, [file, name, free], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(process.execPath, [file, dir, join(dir, 'free')], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: CHILD_TIMEOUT_MS,
+    });
     let out = '';
     proc.stdout!.setEncoding('utf8');
     proc.stdout!.on('data', (chunk: string) => { out += chunk; });
+    // 'close' comes after the output is read in full, unlike 'exit'.
     const code = await new Promise<number | null>((resolve) => {
       const timer = setTimeout(() => { proc.kill(); resolve(null); }, 10000);
-      proc.on('exit', (c) => { clearTimeout(timer); resolve(c); });
+      proc.on('close', (c) => { clearTimeout(timer); resolve(c); });
     });
     assert.equal(code, 0);
     assert.equal(out.trim(), JSON.stringify(['holder', null]));
@@ -227,7 +246,7 @@ test('knock leaves nothing behind: a process that knocked ends by itself', withD
 
 test('early leaver: the holder outlives a knock that left before the answer', withDir(async (dir) => {
   const name = endpointName(dir, 'test');
-  const h = await holder(dir, name, 'block');
+  const h = await holder(dir, 'block');
   try {
     assert.equal(h.first, 'held');
     await sleep(Math.max(0, h.at + 250 - Date.now()));
@@ -256,7 +275,9 @@ test('close with a guest: close resolves while a connection is still open', with
   const name = endpointName(dir, 'test');
   const h = await claim(name, { info: () => 'a' });
   assert.ok(h);
-  const guest = net.connect(name);
+  // allowHalfOpen keeps the guest connected after the holder ends its side, so the connection stays open.
+  const guest = net.connect({ path: name, allowHalfOpen: true });
+  guest.on('error', () => {});
   try {
     await new Promise<void>((resolve, reject) => {
       guest.once('connect', () => resolve());
@@ -269,5 +290,6 @@ test('close with a guest: close resolves while a connection is still open', with
     assert.equal(outcome, 'closed');
   } finally {
     guest.destroy();
+    await h.close();
   }
 }));

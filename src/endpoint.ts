@@ -18,6 +18,9 @@ export function claim(path: string, opts: { info: () => string; onKnock?: () => 
       socket.on('error', () => {});
       socket.end(`${opts.info()}\n`);
       opts.onKnock?.();
+    });
+    // Tracks every open connection, so that close() can destroy the ones that are still open.
+    server.on('connection', (socket: net.Socket) => {
       sockets.add(socket);
       socket.on('close', () => { sockets.delete(socket); });
     });
