@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shipPlan } from '../src/cmd/ship.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -279,6 +280,50 @@ test('ship command runs the parked release once its gate is approved', () => {
     });
   } finally {
     rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('tidy: a finished ship leaves no worktree and no branch', () => {
+  withRepo(GREEN, 'done', (root) => {
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(existsSync(join(root, '.selfwind', 'work', 'p1')), false);
+    assert.equal(git(root, ['branch', '--list', 'selfwind/p1']), '');
+    assert.equal(git(root, ['worktree', 'list']).split('\n').length, 1);
+  });
+});
+
+test('tidy: a ship parked at its release gate keeps the branch', () => {
+  const release = ['node', '-e', 'process.exit(0)'];
+  withRepo({ ...GREEN, gates: ['release'], release }, 'done', (root) => {
+    const parked = cli(root, ['ship', PLAN]);
+    assert.equal(parked.status, 1, parked.stdout + parked.stderr);
+    assert.notEqual(git(root, ['branch', '--list', 'selfwind/p1']), '');
+
+    const approved = cli(root, ['ship', PLAN, '--approve', 'release']);
+    assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+    assert.equal(git(root, ['branch', '--list', 'selfwind/p1']), '');
+  });
+});
+
+test('tidy: a red suite keeps the branch and the worktree', () => {
+  withRepo({ suite: ['node', '-e', 'process.exit(1)'] }, 'done', (root) => {
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.notEqual(git(root, ['branch', '--list', 'selfwind/p1']), '');
+    assert.equal(existsSync(join(root, '.selfwind', 'work', 'p1')), true);
+  });
+});
+
+test('tidy: prints nothing after the last line of the ship', async () => {
+  const { root } = makeRepo(GREEN, 'done');
+  try {
+    const lines: string[] = [];
+    const code = await shipPlan({ root, planFile: PLAN, out: (line) => { lines.push(line); } });
+    assert.equal(code, 0);
+    assert.equal(lines.at(-1), 'no release');
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
 

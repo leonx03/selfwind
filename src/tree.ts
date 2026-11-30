@@ -73,6 +73,19 @@ export function dropScratch(root: string, dir: string): void {
   }
 }
 
+// Removes the plan's worktree, and its branch when the branch checked out in the root holds it. Never throws.
+export function dropWork(root: string, planId: string): void {
+  const work = resolve(root, '.selfwind', 'work', planId);
+  dropScratch(root, work);
+  const branch = branchName(planId);
+  if (!succeeds(root, ['merge-base', '--is-ancestor', branch, 'HEAD'])) return;
+  try {
+    git(root, ['branch', '-D', branch]);
+  } catch {
+    // a branch that a worktree still holds stays
+  }
+}
+
 export function stage(work: string, paths: string[]): string {
   for (const p of paths) {
     if (existsSync(join(work, p))) git(work, ['add', '--', p]);

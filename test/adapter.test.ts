@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSession, parseReset } from '../src/adapters/claude-code.ts';
+import { removeDir } from './fixtures/rm.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
 const PROMPT = 'PROMPT-TEXT-ONLY-ON-STDIN';
@@ -20,7 +21,7 @@ async function inDir(fn: (dir: string) => Promise<void>): Promise<void> {
   try {
     await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 }
 

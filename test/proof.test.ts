@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prove, recover, run } from '../src/proof.ts';
+import { removeDir } from './fixtures/rm.ts';
 
 const CHECK = ['node', 'check.mjs'];
 const MUT = { file: 'value.mjs', find: 'value = 1;', replace: 'value = 2;' };
@@ -25,7 +26,7 @@ test('proof holds when the test passes, the change fails it and the file is back
     assert.deepEqual(readFileSync(join(dir, 'value.mjs')), before);
     assert.equal(existsSync(join(dir, '.selfwind', 'mutation.json')), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -41,7 +42,7 @@ test('failing test on the unchanged code is refused', async () => {
     assert.equal(missing.ok, false);
     assert.equal(missing.step, 'test');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -54,7 +55,7 @@ test('weak test: a test that still passes with the change is refused', async () 
     assert.equal(r.step, 'mutant');
     assert.equal(readFileSync(join(dir, 'value.mjs'), 'utf8'), 'export const value = 1;\n');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -74,7 +75,7 @@ test('not unique: a find text that occurs twice, overlapping or not at all is re
       assert.equal(readFileSync(join(dir, 'value.mjs'), 'utf8'), c.text);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -88,7 +89,7 @@ test('a file that is not UTF-8 is refused untouched', async () => {
     assert.equal(r.step, 'mutation');
     assert.deepEqual(readFileSync(join(dir, 'value.mjs')), bytes);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -102,7 +103,7 @@ test('a setup error is a failed proof, not a crash', async () => {
     assert.equal(r.step, 'mutation');
     assert.deepEqual(readFileSync(join(dir, 'value.mjs')), before);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -120,7 +121,7 @@ test('recover drops a journal whose file is in a missing directory', () => {
     assert.equal(recover(dir), null);
     assert.equal(existsSync(journal), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -137,7 +138,7 @@ test('prove stops with a restore failure when recover cannot read, and keeps the
     assert.equal(r.testMs, 0);
     assert.equal(existsSync(journal), true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -152,7 +153,7 @@ test('recover leaves a file alone that was edited after the run', () => {
     assert.equal(readFileSync(join(dir, 'value.mjs'), 'utf8'), 'export const value = 5;\n');
     assert.equal(existsSync(journal), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -165,7 +166,7 @@ test('proof holds for a file with a BOM, CRLF line ends and a non-ASCII comment'
     assert.equal(r.ok, true, r.detail);
     assert.deepEqual(readFileSync(join(dir, 'value.mjs')), bytes);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -181,7 +182,7 @@ test('recover runs first in prove: a killed run leaves a proof that holds', asyn
     assert.equal(readFileSync(join(dir, 'value.mjs'), 'utf8'), 'export const value = 1;\n');
     assert.equal(existsSync(journal), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -197,7 +198,7 @@ test('recover restores a file left changed by a killed run and removes the journ
     assert.equal(existsSync(journal), false);
     assert.equal(recover(dir), null);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -217,7 +218,7 @@ test('recover ignores a journal it cannot trust', () => {
     assert.equal(existsSync(join(dir, 'outside.txt')), false);
     assert.equal(readFileSync(join(dir, 'value.mjs'), 'utf8'), 'export const value = 1;\n');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -230,7 +231,7 @@ test('no shell: arguments with shell characters arrive unchanged', async () => {
     assert.equal(injected.code, null);
     assert.equal(injected.output.split(/\r?\n/).includes('x'), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -255,7 +256,7 @@ test('deadline: a child that hangs is stopped, is dead, and is reported as timed
     }
     assert.equal(gone, true, `process ${pid} is still running`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -274,7 +275,7 @@ test('a file outside the working directory is refused', async () => {
     assert.equal(spaced.step, 'mutation');
     assert.equal(readFileSync(join(dir, 'victim.txt'), 'utf8'), 'value = 1;\n');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -300,7 +301,7 @@ test('deadline: a timed-out run stops the whole process tree, grandchild include
       assert.equal(gone, true, `${name} process ${pid} is still running`);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -311,7 +312,7 @@ test('deadline: a test command that hangs fails the proof at its deadline', asyn
     assert.equal(r.ok, false);
     assert.equal(r.step, 'test');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -324,7 +325,7 @@ test('deadline: a changed run that hangs counts as failing, so the proof holds',
     assert.equal(r.step, 'done');
     assert.equal(readFileSync(join(dir, 'value.mjs'), 'utf8'), 'export const value = 1;\n');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -335,7 +336,7 @@ test('prove never rejects: an undefined criterion is a failed proof', async () =
     assert.equal(r.ok, false);
     assert.equal(r.step, 'mutation');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -350,6 +351,6 @@ test('a malformed criterion is a failed proof, not a crash', async () => {
       assert.deepEqual(m, { ok: false, step: 'mutation', detail: 'malformed criterion', testMs: 0, mutantCode: null });
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });

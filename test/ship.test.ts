@@ -17,6 +17,8 @@ const SUITE_RED = [process.execPath, '-e', "console.log('boom'); process.exit(1)
 const SUBJECT = 'selfwind: ship p1';
 const BODY = 'Plan: plans/p1.md';
 const GITHUB_URL = 'https://github.com/acme/demo';
+// A pre-receive hook that writes every ref a push sends, so a test sees a delete even when the remote refuses it.
+const RECORD_REFS = '#!/bin/sh\nwhile read old new ref; do echo "$ref" >> received.txt; done\nexit 0\n';
 
 interface Fixture { dir: string; root: string; main: string; bare: string }
 
@@ -322,7 +324,7 @@ test('GitHub: pr create, then pr merge, then the pull; pushed is true', () => wi
   assert.equal(create[create.indexOf('--base') + 1], f.main);
   assert.equal(create[create.indexOf('--head') + 1], 'selfwind/p1');
   assert.ok(calls[1].includes('--merge'));
-  assert.ok(gitOk(f.bare, ['rev-parse', '--verify', '--quiet', 'refs/heads/selfwind/p1']));
+  assert.equal(gitOk(f.bare, ['rev-parse', '--verify', '--quiet', 'refs/heads/selfwind/p1']), false);
   assert.equal(git(f.root, ['log', '-1', '--format=%s', `refs/heads/${f.main}`]).trim(), SUBJECT);
   assert.equal(git(f.root, ['rev-list', '--parents', '-n', '1', `refs/heads/${f.main}`]).trim().split(' ').length, 3);
 }));
@@ -404,6 +406,113 @@ test('started_at: with no line of the plan it equals the at of the line', () => 
 test('no branch: not-ready with its name', () => withRepo(async (f) => {
   const r = await ship(opts(f));
   assert.deepEqual(r, { state: 'not-ready', detail: 'no branch selfwind/p1' });
+}));
+
+test('no branch: main holds the ship, so it is shipped already', () => withRepo(async (f) => {
+  makeBranch(f);
+  const first = await ship(opts(f));
+  assert.equal(first.state, 'shipped');
+  git(f.root, ['worktree', 'remove', '--force', join(f.root, '.selfwind', 'work', 'p1')]);
+  git(f.root, ['branch', '-D', 'selfwind/p1']);
+  const head = mainHead(f);
+  const second = await ship(opts(f));
+  assert.deepEqual(second, { state: 'shipped', main: f.main, commit: head, already: true, pushed: false });
+  assert.equal(shippedLines(f).length, 1);
+  assert.equal(existsSync(join(f.root, '.selfwind', 'work', 'p1')), false);
+}));
+
+test('no branch: a reverted ship is not ready', () => withRepo(async (f) => {
+  makeBranch(f);
+  const first = await ship(opts(f));
+  assert.equal(first.state, 'shipped');
+  const merge = mainHead(f);
+  git(f.root, ['revert', '-m', '1', '--no-edit', merge]);
+  git(f.root, ['worktree', 'remove', '--force', join(f.root, '.selfwind', 'work', 'p1')]);
+  git(f.root, ['branch', '-D', 'selfwind/p1']);
+  const r = await ship(opts(f));
+  assert.deepEqual(r, { state: 'not-ready', detail: 'no branch selfwind/p1' });
+}));
+
+test('no branch: a ship of another plan does not count', () => withRepo(async (f) => {
+  git(f.root, ['checkout', '-q', '-b', 'other']);
+  write(f.root, 'other.txt', 'o\n');
+  git(f.root, ['add', '-A']);
+  git(f.root, ['commit', '-q', '-m', 'other']);
+  git(f.root, ['checkout', '-q', f.main]);
+  git(f.root, ['merge', '--no-ff', '-q', '-m', 'selfwind: ship p2', 'other']);
+  const r = await ship(opts(f));
+  assert.deepEqual(r, { state: 'not-ready', detail: 'no branch selfwind/p1' });
+}));
+
+test('no branch: the newest ship on main counts after an older one is reverted', () => withRepo(async (f) => {
+  git(f.root, ['commit', '--allow-empty', '-q', '-m', SUBJECT]);
+  const older = mainHead(f);
+  git(f.root, ['commit', '--allow-empty', '-q', '-m', `Revert "${SUBJECT}"`, '-m', `This reverts commit ${older}.`]);
+  git(f.root, ['commit', '--allow-empty', '-q', '-m', SUBJECT]);
+  const head = mainHead(f);
+  const r = await ship(opts(f));
+  assert.deepEqual(r, { state: 'shipped', main: f.main, commit: head, already: true, pushed: false });
+}));
+
+test('remote branch: GitHub loses the plan branch after the pull', () => withRepo(async (f) => {
+  makeBranch(f);
+  githubRemote(f);
+  const hub: Hub = (args) => {
+    if (args[0] === 'pr' && args[1] === 'merge') playGitHubMerge(f);
+    return { code: 0, output: '' };
+  };
+  const r = await ship(opts(f, { hub }));
+  assert.equal(r.state, 'shipped');
+  assert.equal(gitOk(f.bare, ['rev-parse', '--verify', '--quiet', 'refs/heads/selfwind/p1']), false);
+}));
+
+test('remote branch: a remote that refuses the delete still ships', () => withRepo(async (f) => {
+  makeBranch(f);
+  githubRemote(f);
+  git(f.bare, ['config', 'receive.denyDeletes', 'true']);
+  const hub: Hub = (args) => {
+    if (args[0] === 'pr' && args[1] === 'merge') playGitHubMerge(f);
+    return { code: 0, output: '' };
+  };
+  const r = await ship(opts(f, { hub }));
+  assert.equal(r.state, 'shipped');
+  if (r.state !== 'shipped') return;
+  assert.equal(r.pushed, true);
+  assert.ok(gitOk(f.bare, ['rev-parse', '--verify', '--quiet', 'refs/heads/selfwind/p1']));
+}));
+
+test('remote branch: a plain remote is asked for no delete', () => withRepo(async (f) => {
+  makeBranch(f);
+  addBare(f);
+  git(f.bare, ['config', 'receive.denyDeletes', 'true']);
+  git(f.root, ['remote', 'add', 'origin', f.bare]);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+  assert.equal(gitOk(f.bare, ['rev-parse', '--verify', '--quiet', 'refs/heads/selfwind/p1']), false);
+}));
+
+test('remote branch: a plain remote is never sent a delete', () => withRepo(async (f) => {
+  makeBranch(f);
+  addBare(f);
+  writeFileSync(join(f.bare, 'hooks', 'pre-receive'), RECORD_REFS);
+  git(f.bare, ['config', 'receive.denyDeletes', 'true']);
+  git(f.root, ['remote', 'add', 'origin', f.bare]);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+  assert.equal(readFileSync(join(f.bare, 'received.txt'), 'utf8'), `refs/heads/${f.main}\n`);
+}));
+
+test('remote branch: the delete after the pull logs no line', () => withRepo(async (f) => {
+  makeBranch(f);
+  githubRemote(f);
+  const hub: Hub = (args) => {
+    if (args[0] === 'pr' && args[1] === 'merge') playGitHubMerge(f);
+    return { code: 0, output: '' };
+  };
+  const lines: string[] = [];
+  const r = await ship(opts(f, { hub, log: (line) => lines.push(line) }));
+  assert.equal(r.state, 'shipped');
+  assert.deepEqual(lines, ['ship p1 suite', 'ship p1 merge', 'ship p1 push']);
 }));
 
 test('the argument checks throw before git runs, in a directory that is no repo', async () => {
