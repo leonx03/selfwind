@@ -8,6 +8,8 @@ It is measured on three things: usage, time and autonomy.
 
 - `selfwind start "<goal>"` takes a goal to a shipped change: it plans, builds, merges and releases. `selfwind start --plan <plan id>` carries a plan on from where it stands.
 - `selfwind queue` carries every plan that is ready, one after the other. A plan that needs an answer keeps its question and the next plan starts; a plan that stops for another reason gets the reason written down as a question.
+- `selfwind plan "<idea>" [--print]` opens a plan session for an idea: an ordinary session of your harness that follows the plan skill. It gets the intent right and waits for your yes, checks the size, splits an idea that is too big, and writes one small plan. It starts on the model and effort of `plan` in `selfwind.config.json`, `claude-fable-5-2` at `xhigh` by default. `--print` prints the session's first message and starts nothing.
+- `selfwind add <plan file>` puts a checked plan in the queue: it copies the file to `plans/` and commits it. A plan that the check rejects, or whose number is taken, is refused.
 - `selfwind answer <plan> <question id> <text> | --accept` answers a parked question and carries the plan on. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.
 - `selfwind status` lists the plans by their four states.
 - `selfwind check <plan>` validates a plan file.
@@ -20,7 +22,7 @@ It is measured on three things: usage, time and autonomy.
 - `selfwind seats` lists the seats and their use in the last five hours. `selfwind seats add <name>` adds one.
 - `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the seat with the least use, and logs it to `.selfwind/ledger.jsonl`.
 - `selfwind brief <plan> <task>` prints the builder brief of a task.
-- The three role skills in `skills/` (`lead`, `builder`, `reviewer`) are the instructions each role starts from.
+- The three role skills in `skills/` (`lead`, `builder`, `reviewer`) are the instructions each role starts from. The plan skill (`plan`) is what a plan session with a human follows.
 
 ## Seats
 
