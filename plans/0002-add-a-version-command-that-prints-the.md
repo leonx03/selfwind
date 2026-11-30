@@ -40,7 +40,7 @@ Edge rules:
 
 ```json
 [
-  {"id":"c1","title":"Version command","delivers":"selfwind version prints the version from package.json and exits 0","use":["node","bin/selfwind.ts","version"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"Version command","delivers":"selfwind version prints the version from package.json and exits 0","use":["node","bin/selfwind.ts","version"],"status":"done","commit":"aea3fb81a87f864aaefc16d88e783502bd3d9bbc","evidence":"2026-11-30T09:20:26.509Z: 1 of 1 criteria proved. Tokens 434931, wall clock 138 s, human touches 0. Levels: t1 haiku/high, reviewer sonnet/medium."}
 ]
 ```
 
@@ -55,7 +55,7 @@ Edge rules:
 
 ```json
 [
-  {"id":"version-prints","task":"t1","claim":"selfwind version prints the version from package.json and exits 0.","test":["node","--test","test/version.test.ts"],"mutation":{"file":"src/cmd/version.ts","intent":"Print the package name instead of the version.","find":"${pkg.version}","replace":"${pkg.name}"},"status":"failed","evidence":null}
+  {"id":"version-prints","task":"t1","claim":"selfwind version prints the version from package.json and exits 0.","test":["node","--test","test/version.test.ts"],"mutation":{"file":"src/cmd/version.ts","intent":"Print the package name instead of the version.","find":"${pkg.version}","replace":"${pkg.name}"},"status":"passed","evidence":"2026-11-30T09:20:22.145Z test 351 ms, changed run exit 1"}
 ]
 ```
 
