@@ -1,0 +1,4 @@
+{
+  "suite": ["node", "--test", "test/*.test.ts"],
+  "gates": ["merge"]
+}
