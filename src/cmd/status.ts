@@ -1,10 +1,12 @@
 import { statusOf } from '../status.ts';
+import { gather, overviewLines } from '../overview.ts';
 
-export const summary = 'status: show every plan in one of the four states, with its open questions';
+export const summary = 'status [--all]: show the plans of this repo in their four states, or with --all what is open in every repo on the list';
 
 export async function main(args: string[]): Promise<number> {
+  if (args.length === 1 && args[0] === '--all') return overview();
   if (args.length > 0) {
-    process.stderr.write('usage: selfwind status\n');
+    process.stderr.write('usage: selfwind status [--all]\n');
     return 2;
   }
   try {
@@ -22,6 +24,18 @@ export async function main(args: string[]): Promise<number> {
         lines.push(`    recommendation: ${q.recommendation}`);
       }
     }
+    process.stdout.write(`${lines.join('\n')}\n`);
+    return 0;
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    return 1;
+  }
+}
+
+// The overview of every repo on the list of this home.
+async function overview(): Promise<number> {
+  try {
+    const lines = overviewLines(await gather());
     process.stdout.write(`${lines.join('\n')}\n`);
     return 0;
   } catch (e) {

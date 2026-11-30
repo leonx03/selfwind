@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATES, statusOf } from '../src/status.ts';
+import { claim, endpointName } from '../src/endpoint.ts';
+import { reposFile, writeRepos } from '../src/repos.ts';
+import type { Held } from '../src/endpoint.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -325,4 +328,174 @@ test('a read that throws makes the command exit 1 with the message on stderr', (
     assert.equal(r.status, 1);
     assert.notEqual(r.stderr.trim(), '');
   });
+});
+
+// The environment of a child that runs the real entry point with a home of its own.
+function envFor(home: string): NodeJS.ProcessEnv {
+  return { ...process.env, HOME: home, USERPROFILE: home };
+}
+
+function scratch(prefix: string): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function drop(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+function runSync(args: string[], cwd: string, home: string): { status: number | null; stdout: string; stderr: string } {
+  const r = spawnSync(process.execPath, [CLI, ...args], { cwd, env: envFor(home), encoding: 'utf8', timeout: 30_000 });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+// Starts the real entry point with spawn and waits for its close event.
+function runAsync(args: string[], cwd: string, home: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const child = spawn(process.execPath, [CLI, ...args], { cwd, env: envFor(home), timeout: 30_000 });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (c: string) => { stdout += c; });
+  child.stderr.on('data', (c: string) => { stderr += c; });
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test('status all: the overview of a home with one repo', () => {
+  withRepo((dir) => {
+    fourPlans(dir);
+    const branch = git(dir, ['symbolic-ref', '--short', 'HEAD']);
+    const home = scratch('status-home-');
+    const other = scratch('status-other-');
+    try {
+      writeRepos([{ path: dir, branch }], home);
+      const r = runSync(['status', '--all'], other, home);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, [
+        'daemon: not running',
+        'builder: idle',
+        '',
+        `${dir}  ${branch}`,
+        '  Needs answer p-asked',
+        '    q1: Which one?',
+        '      recommendation: A',
+        `      answer in ${dir}: selfwind answer p-asked q1 <text> | --accept`,
+        '  Building     p-building',
+        '  Ready        p-ready',
+        '',
+      ].join('\n'));
+    } finally {
+      drop(home);
+      drop(other);
+    }
+  });
+});
+
+test('status all no repos: a home with no list says how to add a repo', () => {
+  const home = scratch('status-home-');
+  const other = scratch('status-other-');
+  try {
+    const r = runSync(['status', '--all'], other, home);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'daemon: not running\nbuilder: idle\n\nno repos on the list: add one with selfwind repos add\n');
+  } finally {
+    drop(home);
+    drop(other);
+  }
+});
+
+test('status all with a daemon and a builder: both are named', async () => {
+  const home = scratch('status-home-');
+  const other = scratch('status-other-');
+  const daemon = await claim(endpointName(home, 'daemon'), { info: () => 'pid 1' });
+  const worker = await claim(endpointName(home, 'worker'), { info: () => 'C:\r p1 pid 2' });
+  try {
+    assert.notEqual(daemon, null);
+    assert.notEqual(worker, null);
+    const r = await runAsync(['status', '--all'], other, home);
+    assert.equal(r.code, 0, r.stderr);
+    const lines = r.stdout.split('\n');
+    assert.equal(lines[0], 'daemon: running, pid 1');
+    assert.equal(lines[1], 'builder: building, C:\r p1 pid 2');
+  } finally {
+    await worker?.close();
+    await daemon?.close();
+    drop(home);
+    drop(other);
+  }
+});
+
+test('status all list fails: a list that cannot be read is an error', () => {
+  const home = scratch('status-home-');
+  const other = scratch('status-other-');
+  try {
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(reposFile(home), '{');
+    const r = runSync(['status', '--all'], other, home);
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.includes('cannot read '), r.stderr);
+    assert.equal(r.stdout, '');
+  } finally {
+    drop(home);
+    drop(other);
+  }
+});
+
+test('status usage: an argument it does not know', () => {
+  const home = scratch('status-home-');
+  const other = scratch('status-other-');
+  try {
+    for (const args of [['status', '--all', 'x'], ['status', '--every'], ['status', 'x', '--all']]) {
+      const r = runSync(args, other, home);
+      assert.equal(r.status, 2, args.join(' '));
+      assert.ok(r.stderr.includes('usage: selfwind status [--all]'), r.stderr);
+    }
+  } finally {
+    drop(home);
+    drop(other);
+  }
+});
+
+test('status alone is as before: no home is read and nobody is knocked on', async () => {
+  const home = scratch('status-home-');
+  const repo = makeRepo();
+  let knocks = 0;
+  const daemon = await claim(endpointName(home, 'daemon'), { info: () => 'pid 1', onKnock: () => { knocks += 1; } });
+  try {
+    assert.notEqual(daemon, null);
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(reposFile(home), '{');
+    fourPlans(repo);
+    const r = await runAsync(['status'], repo, home);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(knocks, 0);
+    assert.equal(r.stdout, [
+      'Needs answer p-asked',
+      '  q1: Which one?',
+      '    recommendation: A',
+      'Building     p-building',
+      'Ready        p-ready',
+      'Shipped      p-shipped',
+      '',
+    ].join('\n'));
+  } finally {
+    await daemon?.close();
+    drop(home);
+    drop(repo);
+  }
+});
+
+test('selfwind with no arguments lists the new summary of status', () => {
+  const home = scratch('status-home-');
+  const other = scratch('status-other-');
+  try {
+    const r = runSync([], other, home);
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes('status [--all]: show the plans of this repo in their four states, or with --all what is open in every repo on the list'), r.stderr);
+  } finally {
+    drop(home);
+    drop(other);
+  }
 });
