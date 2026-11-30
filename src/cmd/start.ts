@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { startSession } from '../adapters/claude-code.ts';
 import type { SessionResult } from '../adapters/claude-code.ts';
-import { addQuestions, checkNewPlan, goalFile, openQuestions, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions } from '../align.ts';
+import { addQuestions, approvals, checkNewPlan, goalFile, markUsed, openQuestions, parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions } from '../align.ts';
 import type { Asked, Question } from '../align.ts';
 import { fence, leadBrief } from '../brief.ts';
 import { readConfig } from '../config.ts';
@@ -16,9 +16,9 @@ import type { Seat } from '../seats.ts';
 import { git } from '../tree.ts';
 import { shipPlan } from './ship.ts';
 
-export const summary = 'start "<goal>" | --plan <plan id>: plan a goal, build it and ship it';
+export const summary = 'start "<goal>": write a goal down for the queue';
 
-const USAGE = 'usage: selfwind start "<goal>" | --plan <plan id>';
+const USAGE = 'usage: selfwind start "<goal>"';
 const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
 const HOUR_MS = 60 * 60 * 1000;
 const SLUG_MAX = 40;
@@ -168,8 +168,10 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
   return 'parked';
 }
 
-async function shipIt(root: string, planId: string, d: Resolved, ledger: string, approved: string[]): Promise<CarryResult> {
+async function shipIt(root: string, planId: string, d: Resolved, ledger: string): Promise<CarryResult> {
   const planFile = `plans/${planId}.md`;
+  const given = approvals(readQuestions(root, planId));
+  const approved = given.map((a) => a.gate);
   const seen = { shipped: false, question: null as string | null, recommendation: null as string | null };
   const prefix = `parked ${planId}: `;
   const out = (line: string): void => {
@@ -179,6 +181,8 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string,
     else if (line.startsWith('recommendation: ')) seen.recommendation = line.slice('recommendation: '.length);
   };
   const code = await shipPlan({ root, planFile, approved, out });
+  const spent = seen.shipped ? given.map((a) => a.id) : [];
+  if (spent.length > 0) writeQuestions(root, planId, markUsed(readQuestions(root, planId), spent, d.now()));
   if (code === 0) {
     const entries = read(ledger);
     const s = ledgerSummary(entries, planId);
@@ -199,7 +203,7 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string,
 }
 
 // Takes one plan as far as it goes, from where it stands.
-export async function carry(opts: { root: string; planId: string; approved?: string[]; answered?: { question: string; answer: string } } & Deps): Promise<CarryResult> {
+export async function carry(opts: { root: string; planId: string } & Deps): Promise<CarryResult> {
   const { root, planId } = opts;
   if (!PLAN_ID.test(planId)) throw new Error(`invalid plan id: ${planId}`);
   const d = resolveDeps(root, opts);
@@ -211,31 +215,28 @@ export async function carry(opts: { root: string; planId: string; approved?: str
     if ((await align(root, planId, d, ledger)) === 'parked') return parkedState(root, planId, d.log);
   }
 
-  const run = await runPlan({ root, planFile, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log, answered: opts.answered });
+  const parks = parkAnswers(readQuestions(root, planId));
+  const last = parks[parks.length - 1];
+  const answered = last === undefined ? undefined : { question: last.question, answer: last.answer as string };
+  const run = await runPlan({ root, planFile, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log, answered });
+  if (parks.length > 0) writeQuestions(root, planId, markUsed(readQuestions(root, planId), parks.map((q) => q.id), d.now()));
   if (run.state === 'parked') {
     const asked: Asked = { id: `park-${run.checkpoint}`, question: run.question, recommendation: run.recommendation };
     writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [asked], d.now()));
     return parkedState(root, planId, d.log);
   }
-  return shipIt(root, planId, d, ledger, opts.approved ?? []);
+  return shipIt(root, planId, d, ledger);
 }
 
-export async function startGoal(opts: { root: string; goal: string } & Deps): Promise<{ plan: string; result: CarryResult }> {
-  const { root, goal: raw, ...deps } = opts;
-  const goal = raw.trim();
+// Writes the goal down and starts nothing: the queue carries the plan on.
+export async function startGoal(opts: { root: string; goal: string; log?: (line: string) => void }): Promise<{ plan: string }> {
+  const goal = opts.goal.trim();
   if (goal === '') throw new Error('a goal is needed');
-  const planId = planIdFor(root, goal);
-  resolveDeps(root, deps).log(`plan ${planId}`);
-  mkdirSync(join(root, 'plans'), { recursive: true });
-  writeFileSync(join(root, goalFile(planId)), `${goal}\n`);
-  const result = await carry({ ...deps, root, planId });
-  return { plan: planId, result };
-}
-
-// Prints the result as the command's lines and returns its exit code.
-export function printResult(planId: string, result: CarryResult, log: (line: string) => void): number {
-  if (result.state === 'parked') log(`answer: selfwind answer ${planId} <question id> <text> | --accept`);
-  return result.state === 'shipped' ? 0 : 1;
+  const planId = planIdFor(opts.root, goal);
+  mkdirSync(join(opts.root, 'plans'), { recursive: true });
+  writeFileSync(join(opts.root, goalFile(planId)), `${goal}\n`);
+  (opts.log ?? (() => {}))(`plan ${planId}`);
+  return { plan: planId };
 }
 
 export async function main(args: string[]): Promise<number> {
@@ -243,19 +244,13 @@ export async function main(args: string[]): Promise<number> {
     process.stderr.write(`${USAGE}\n`);
     return 2;
   };
-  const goalArg = args.length === 1 && !args[0].startsWith('--');
-  const planArg = args.length === 2 && args[0] === '--plan' && PLAN_ID.test(args[1]);
-  if (!goalArg && !planArg) return usage();
+  if (args.length !== 1 || args[0].startsWith('--')) return usage();
 
-  const root = process.cwd();
   const log = (line: string): void => { process.stdout.write(`${line}\n`); };
   try {
-    if (goalArg) {
-      const { plan, result } = await startGoal({ root, goal: args[0], log });
-      return printResult(plan, result, log);
-    }
-    const result = await carry({ root, planId: args[1], log });
-    return printResult(args[1], result, log);
+    const { plan } = await startGoal({ root: process.cwd(), goal: args[0], log });
+    log(`ready ${plan}: selfwind queue carries it on`);
+    return 0;
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n`);
     return 1;
