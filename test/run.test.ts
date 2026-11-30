@@ -772,3 +772,82 @@ test('an accepted re-plan leaves no scratch behind when the checkpoint starts ag
   assert.equal(starts, 2);
   assert.equal(scratchAtRestart, false);
 });
+
+function firstLead(calls: Call[], plan: string): string {
+  return calls.filter((x) => x.role === "lead").length === 1 ? plan : "no plan here";
+}
+
+const ANSWER = { question: 'Which way?', answer: 'Take the short path.' };
+
+test('answer first: a run with an answer asks the lead before any build', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const logs: string[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : normal(c)));
+    const r = await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER, log: (l) => logs.push(l) });
+    assert.deepEqual(r, { state: 'done' });
+    const first = calls[0];
+    assert.equal(first.role, 'lead');
+    assert.ok(first.prompt.includes('# Re-plan brief'));
+    assert.ok(first.prompt.includes("## The owner's answer"));
+    assert.ok(first.prompt.includes('Question: Which way?'));
+    assert.ok(first.prompt.includes('Answer: Take the short path.'));
+    assert.ok(calls.some((c) => c.role === 'builder'));
+    assert.ok(logs.includes('c1 re-plan answer'));
+    assert.ok(git(root, ['log', '--format=%s', 'selfwind/p1']).includes('selfwind: p1 c1 re-plan'));
+  });
+});
+
+test('answer note: with no accepted re-plan the builders get the answer', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply('no plan here') : normal(c)));
+    const r = await runPlan({ ...runOpts(root, start, ladderCfg(TWO_LEVELS)), answered: ANSWER });
+    assert.deepEqual(r, { state: 'done' });
+    const build = calls.find((c) => c.role === 'builder');
+    assert.ok(build?.prompt.includes('## Last attempt'));
+    assert.ok(build?.prompt.includes('the owner answered: Take the short path.'));
+  });
+});
+
+test('answer once: a second checkpoint gets no re-plan', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(TWO_CPS))) : normal(c)));
+    const r = await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER });
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    const second = calls.find((c) => c.role === 'builder' && c.task === 't2');
+    assert.ok(second !== undefined);
+    assert.ok(!second.prompt.includes('## Last attempt'));
+  });
+});
+
+test('answer spent: tasks that fail at the top after the answer\'s re-plan park', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : reply('boom', { ok: false })));
+    const r = await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER });
+    assert.equal(r.state, 'parked');
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+  });
+});
+
+test('no answer: a run without one starts with a build', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const r = await runPlan(runOpts(root, fakeStart(calls, normal), defaults()));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls[0].role, 'builder');
+  });
+});
+
+test('a finished plan ignores the answer', async () => {
+  const spec: Spec = { cps: [{ id: 'c1', status: 'done' }], tasks: [{ id: 't1', cp: 'c1' }] };
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const calls: Call[] = [];
+    const r = await runPlan({ ...runOpts(root, fakeStart(calls, normal), defaults()), answered: ANSWER });
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls.length, 0);
+  });
+});

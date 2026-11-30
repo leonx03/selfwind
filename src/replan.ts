@@ -4,14 +4,18 @@ import type { Plan } from './plan.ts';
 
 const CHECKPOINT_ID = /^[a-z0-9][a-z0-9.-]*$/;
 
-export function replanBrief(planText: string, checkpointId: string, notes: string): string {
+export function replanBrief(planText: string, checkpointId: string, notes: string, answered?: { question: string; answer: string }): string {
   if (!CHECKPOINT_ID.test(checkpointId)) throw new Error(`invalid checkpoint id ${checkpointId}`);
   const parts = [
     '# Re-plan brief',
     `## Plan\n\n${fence(planText)}`,
     `## What failed\n\n${fence(notes)}`,
-    `Checkpoint ${checkpointId} failed at the top of the ladder. Reply with the whole corrected plan file.`,
   ];
+  const said = answered === undefined ? '' : `Question: ${answered.question}\nAnswer: ${answered.answer}`;
+  if (answered !== undefined) parts.push(`## The owner's answer\n\n${fence(said)}`);
+  parts.push(answered === undefined
+    ? `Checkpoint ${checkpointId} failed at the top of the ladder. Reply with the whole corrected plan file.`
+    : `The owner answered the question that parked checkpoint ${checkpointId}. Reply with the whole corrected plan file.`);
   return parts.join('\n\n') + '\n';
 }
 

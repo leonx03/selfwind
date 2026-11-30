@@ -18,7 +18,9 @@ export async function answer(opts: { root: string; planId: string; questionId: s
   append(ledgerFile(root), { kind: 'touch', at: now(), plan: planId, what: `answer ${questionId}` });
   const m = text === null ? GATE.exec(questionId) : null;
   const approved = m === null ? [] : [m[1]];
-  return carry({ ...deps, root, planId, approved });
+  const q = r.questions.find((x) => x.id === questionId);
+  const answered = questionId.startsWith('park-') && q !== undefined && q.answer !== null ? { question: q.question, answer: q.answer } : undefined;
+  return carry({ ...deps, root, planId, approved, answered });
 }
 
 export async function main(args: string[]): Promise<number> {
