@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  addQuestions, answerQuestion, checkNewPlan, goalFile, loadQuestions, openQuestions, parkedPlans,
-  questionsFile, readQuestions, readReply, writeQuestions,
+  addQuestions, answerQuestion, approvals, checkNewPlan, goalFile, loadQuestions, markUsed, openQuestions,
+  parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions,
 } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
 import { loadPlan } from '../src/plan.ts';
@@ -384,4 +384,100 @@ test('parkedPlans: no plans directory gives an empty list', () => {
   withDir((root) => {
     assert.deepEqual(parkedPlans(root), []);
   });
+});
+
+// used_at
+
+test('used_at: a file with a used answer is read as it is', () => {
+  const qs = [asQ({ id: 'q1', answer: 'Yes.', answered_at: 5, used_at: 7 })];
+  assert.deepEqual(loadQuestions(JSON.stringify(qs)), { questions: qs, errors: [] });
+  assert.equal(loadQuestions(JSON.stringify(qs)).questions[0].used_at, 7);
+});
+
+test('used_at: a wrong value is refused', () => {
+  for (const v of [-1, 'x', null]) {
+    const text = JSON.stringify([{ ...asQ({ answer: 'Yes.', answered_at: 5 }), used_at: v }]);
+    const r = loadQuestions(text);
+    assert.deepEqual(r, { questions: [], errors: ['q1: used_at must be a number of 0 or more'] }, JSON.stringify(v));
+  }
+});
+
+test('used_at: an open question cannot be used', () => {
+  const r = loadQuestions(JSON.stringify([{ ...asQ(), used_at: 3 }]));
+  assert.deepEqual(r, { questions: [], errors: ['q1: used_at needs an answer'] });
+});
+
+test('used_at: another extra field is refused as before', () => {
+  const r = loadQuestions(JSON.stringify([{ ...asQ({ answer: 'Yes.', answered_at: 5 }), used_at: 7, extra: 1 }]));
+  assert.deepEqual(r, { questions: [], errors: ['q1: unknown field extra'] });
+});
+
+test('used_at: written and read back', () => {
+  withDir((root) => {
+    const qs = [asQ({ id: 'a', answer: 'Yes.', answered_at: 5, used_at: 7 })];
+    writeQuestions(root, '0002-add', qs);
+    assert.deepEqual(readQuestions(root, '0002-add'), qs);
+    assert.equal(readQuestions(root, '0002-add')[0].used_at, 7);
+  });
+});
+
+// approvals
+
+test('approvals: an accepted gate answer approves its gate', () => {
+  const qs = [
+    asQ({ id: 'ship-merge', answer: 'R.', answered_at: 2 }),
+    asQ({ id: 'ship-release-2', answer: 'R.', answered_at: 3 }),
+  ];
+  assert.deepEqual(approvals(qs), [{ id: 'ship-merge', gate: 'merge' }, { id: 'ship-release-2', gate: 'release' }]);
+});
+
+test('approvals: an answer in words approves nothing', () => {
+  const qs = [asQ({ id: 'ship-merge', recommendation: 'Merge it.', answer: 'yes', answered_at: 2 })];
+  assert.deepEqual(approvals(qs), []);
+});
+
+test('approvals: a used answer approves nothing', () => {
+  const qs = [asQ({ id: 'ship-merge', answer: 'R.', answered_at: 2, used_at: 5 })];
+  assert.deepEqual(approvals(qs), []);
+});
+
+test('approvals: only an answered gate question counts', () => {
+  const qs = [
+    asQ({ id: 'ship-suite', answer: 'R.', answered_at: 2 }),
+    asQ({ id: 'park-c1', answer: 'R.', answered_at: 2 }),
+    asQ({ id: 'q1', answer: 'R.', answered_at: 2 }),
+    asQ({ id: 'stopped', answer: 'R.', answered_at: 2 }),
+    asQ({ id: 'ship-merge-x', answer: 'R.', answered_at: 2 }),
+    asQ({ id: 'ship-merge' }),
+  ];
+  assert.deepEqual(approvals(qs), []);
+});
+
+// park answers
+
+test('park answers: the unused answers to park questions, in file order', () => {
+  const qs = [
+    asQ({ id: 'park-c1', answer: 'R.', answered_at: 2, used_at: 2 }),
+    asQ({ id: 'park-c1-2', answer: 'R.', answered_at: 3 }),
+    asQ({ id: 'q1', answer: 'R.', answered_at: 3 }),
+    asQ({ id: 'park-c2' }),
+    asQ({ id: 'park-c2-2', answer: 'R.', answered_at: 4 }),
+  ];
+  assert.deepEqual(parkAnswers(qs).map((q) => q.id), ['park-c1-2', 'park-c2-2']);
+});
+
+// mark used
+
+test('mark used: the named unused answers get used_at, and nothing else changes', () => {
+  const a = asQ({ id: 'a', answer: 'R.', answered_at: 1 });
+  const b = asQ({ id: 'b', answer: 'R.', answered_at: 1, used_at: 3 });
+  const c = asQ({ id: 'c' });
+  const d = asQ({ id: 'd', answer: 'R.', answered_at: 1 });
+  const qs = [a, b, c, d];
+  const snapshot = JSON.stringify(qs);
+  const out = markUsed(qs, ['a', 'b', 'c', 'zz'], 9);
+  assert.deepEqual(out, [{ ...a, used_at: 9 }, b, c, d]);
+  assert.equal('used_at' in out[2], false);
+  assert.equal('used_at' in out[3], false);
+  assert.equal(JSON.stringify(qs), snapshot);
 });

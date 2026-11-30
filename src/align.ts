@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFile
 import { join } from 'node:path';
 import { loadPlan } from './plan.ts';
 
-export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null }
+export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number }
 export interface Asked { id: string; question: string; recommendation: string }
 export type Reply =
   | { kind: 'questions'; questions: Asked[] }
@@ -55,7 +55,7 @@ export function loadQuestions(text: string | null): { questions: Question[]; err
     }
     const label = isStr(item.id) && ID.test(item.id) ? item.id : `question ${n}`;
     const missing = QUESTION_KEYS.filter((k) => !(k in item));
-    const extra = Object.keys(item).filter((k) => !QUESTION_KEYS.includes(k));
+    const extra = Object.keys(item).filter((k) => !QUESTION_KEYS.includes(k) && k !== 'used_at');
     if (missing.length > 0 || extra.length > 0) {
       for (const k of missing) errors.push(`${label}: missing field ${k}`);
       for (const k of extra) errors.push(`${label}: unknown field ${k}`);
@@ -76,6 +76,10 @@ export function loadQuestions(text: string | null): { questions: Question[]; err
       if (item.answered_at !== null) errors.push(`${label}: answered_at must be null when there is no answer`);
     } else if (nonBlank(item.answer) && !num0(item.answered_at)) {
       errors.push(`${label}: answered_at must be a number of 0 or more when there is an answer`);
+    }
+    if ('used_at' in item) {
+      if (!num0(item.used_at)) errors.push(`${label}: used_at must be a number of 0 or more`);
+      else if (item.answer === null) errors.push(`${label}: used_at needs an answer`);
     }
   });
 
@@ -102,6 +106,37 @@ export function writeQuestions(root: string, planId: string, questions: Question
 
 export function openQuestions(questions: Question[]): Question[] {
   return questions.filter((q) => q.answer === null);
+}
+
+export interface Approval { id: string; gate: string }
+
+const GATE = /^ship-(merge|release)(-[0-9]+)?$/;
+
+// An answer that no run and no ship has used yet.
+function unused(q: Question): boolean {
+  return q.answer !== null && q.used_at === undefined;
+}
+
+// The gates the owner approved: each unused answer to a gate question that is that question's recommendation.
+export function approvals(questions: Question[]): Approval[] {
+  const out: Approval[] = [];
+  for (const q of questions) {
+    const m = GATE.exec(q.id);
+    if (m === null || !unused(q)) continue;
+    if (q.answer !== q.recommendation) continue;
+    out.push({ id: q.id, gate: m[1] });
+  }
+  return out;
+}
+
+// The unused answers to park questions, in the order of the file.
+export function parkAnswers(questions: Question[]): Question[] {
+  return questions.filter((q) => q.id.startsWith('park-') && unused(q));
+}
+
+// A copy in which each unused answer named in `ids` is used at `now`. The input is not changed.
+export function markUsed(questions: Question[], ids: string[], now: number): Question[] {
+  return questions.map((q) => (ids.includes(q.id) && unused(q) ? { ...q, used_at: now } : q));
 }
 
 export function addQuestions(questions: Question[], asked: Asked[], now: number): Question[] {
