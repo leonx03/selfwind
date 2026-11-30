@@ -55,6 +55,14 @@ function gitCapture(cwd: string, args: string[]): { code: number; output: string
   return { code: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 }
 
+// Writes the shipped line of a merge that was found in place, when the ledger has none of the plan.
+function lineFor(ledgerPath: string, planId: string, at: number): void {
+  const entries = read(ledgerPath);
+  if (entries.some((e) => e.kind === 'shipped' && e.plan === planId)) return;
+  const mine = entries.filter((e) => 'plan' in e && e.plan === planId).map((e) => e.at);
+  append(ledgerPath, { kind: 'shipped', at, plan: planId, started_at: mine.length > 0 ? Math.min(...mine) : at });
+}
+
 // The hash of the ship of this plan on main, or null when main does not hold it or a newer commit reverts it.
 function shipOn(root: string, mainRef: string, subject: string): string | null {
   const log = gitOut(root, ['log', '--first-parent', '--format=%H%x09%s', mainRef]) ?? '';
@@ -121,6 +129,7 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
       if (p.code !== 0) return { state: 'failed', step: 'push', detail: p.output };
       pushed = true;
     }
+    lineFor(ledgerFile(root), planId, now());
     return { state: 'shipped', main, commit: gitOut(root, ['rev-parse', mainRef]) ?? '', already: true, pushed };
   }
 

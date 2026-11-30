@@ -616,3 +616,61 @@ test('log: a ship to a plain remote logs suite, merge and push in order', () => 
   assert.equal(r.state, 'shipped');
   assert.deepEqual(lines, ['ship p1 suite', 'ship p1 merge', 'ship p1 push']);
 }));
+
+test('found in place: a merge with no shipped line gets its line once', () => withRepo(async (f) => {
+  makeBranch(f);
+  git(f.root, ['merge', '--no-ff', '-m', SUBJECT, '-m', BODY, 'selfwind/p1']);
+  const r = await ship(opts(f, { now: () => 7000 }));
+  assert.equal(r.state, 'shipped');
+  if (r.state !== 'shipped') return;
+  assert.equal(r.already, true);
+  const lines = shippedLines(f);
+  assert.equal(lines.length, 1);
+  const line = lines[0];
+  assert.ok(line.kind === 'shipped');
+  assert.equal(line.plan, 'p1');
+  assert.equal(line.at, 7000);
+  assert.equal(line.started_at, line.at);
+  const again = await ship(opts(f, { now: () => 8000 }));
+  assert.equal(again.state, 'shipped');
+  assert.equal(shippedLines(f).length, 1);
+}));
+
+test('found in place: started_at is the earliest line of the plan', () => withRepo(async (f) => {
+  makeBranch(f);
+  git(f.root, ['merge', '--no-ff', '-m', SUBJECT, '-m', BODY, 'selfwind/p1']);
+  append(ledgerFile(f.root), session('p1', 1000));
+  const r = await ship(opts(f, { now: () => 5000 }));
+  assert.equal(r.state, 'shipped');
+  const line = shippedLines(f)[0];
+  assert.ok(line.kind === 'shipped');
+  assert.equal(line.at, 5000);
+  assert.equal(line.started_at, 1000);
+}));
+
+test('no branch: a ship that main holds writes no ledger line', () => withRepo(async (f) => {
+  makeBranch(f);
+  git(f.root, ['merge', '--no-ff', '-m', SUBJECT, '-m', BODY, 'selfwind/p1']);
+  git(f.root, ['branch', '-D', 'selfwind/p1']);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+  if (r.state !== 'shipped') return;
+  assert.equal(r.already, true);
+  assert.deepEqual(read(ledgerFile(f.root)), []);
+}));
+
+test('in place, push refused: failed at push, no shipped line, and the next call writes it', () => withRepo(async (f) => {
+  makeBranch(f);
+  git(f.root, ['merge', '--no-ff', '-m', SUBJECT, '-m', BODY, 'selfwind/p1']);
+  addBare(f);
+  git(f.root, ['remote', 'add', 'origin', join(f.dir, 'missing.git')]);
+  const failed = await ship(opts(f));
+  assert.equal(failed.state, 'failed');
+  if (failed.state !== 'failed') return;
+  assert.equal(failed.step, 'push');
+  assert.deepEqual(shippedLines(f), []);
+  git(f.root, ['remote', 'set-url', 'origin', f.bare]);
+  const again = await ship(opts(f));
+  assert.equal(again.state, 'shipped');
+  assert.equal(shippedLines(f).length, 1);
+}));

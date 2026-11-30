@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { append, ledgerFile, read, summary, valid } from '../src/ledger.ts';
+import { append, ledgerFile, read, released, summary, valid } from '../src/ledger.ts';
 import type { Entry, Session } from '../src/ledger.ts';
 
 function fixture(): string {
@@ -160,6 +160,68 @@ test('a review entry missing its plan, checkpoint or at is rejected', () => {
   assert.equal(valid(noCheckpoint), false);
   assert.equal(valid(noAt), false);
   assert.equal(valid({ ...full, reasons: 7 }), false);
+});
+
+test('released line: valid with at and plan, and it reads back', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    const line = { kind: 'released' as const, at: 9, plan: '0006' };
+    assert.equal(valid(line), true);
+    append(file, line);
+    assert.deepEqual(read(file), [line]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('released line: without plan or without at it is not valid, and append throws', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    assert.equal(valid({ kind: 'released', at: 9 }), false);
+    assert.equal(valid({ kind: 'released', plan: '0006' }), false);
+    assert.throws(() => append(file, { kind: 'released', at: 9 } as unknown as Entry));
+    assert.deepEqual(read(file), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('released state: true when the released line is the newest of the plan', () => {
+  const entries: Entry[] = [
+    { kind: 'shipped', at: 1, plan: '0006', started_at: 0 },
+    { kind: 'released', at: 2, plan: '0006' },
+  ];
+  assert.equal(released(entries, '0006'), true);
+});
+
+test('released state: false when a shipped line follows the released line', () => {
+  const entries: Entry[] = [
+    { kind: 'shipped', at: 1, plan: '0006', started_at: 0 },
+    { kind: 'released', at: 2, plan: '0006' },
+    { kind: 'shipped', at: 3, plan: '0006', started_at: 2 },
+  ];
+  assert.equal(released(entries, '0006'), false);
+});
+
+test('released state: false with no line, and the lines of another plan do not count', () => {
+  assert.equal(released([], '0006'), false);
+  const entries: Entry[] = [
+    { kind: 'shipped', at: 1, plan: '0005', started_at: 0 },
+    { kind: 'released', at: 2, plan: '0005' },
+    { kind: 'released', at: 3, plan: '0004' },
+  ];
+  assert.equal(released(entries, '0006'), false);
+});
+
+test('summary is the same with a released line in the ledger', () => {
+  const base: Entry[] = [
+    session({ in: 1, out: 2, cache_read: 3, cache_write: 4, wall_ms: 100 }),
+    { kind: 'touch', at: 1, plan: '0001', what: 'a' },
+  ];
+  const withReleased: Entry[] = [...base, { kind: 'released', at: 5, plan: '0001' }];
+  assert.deepEqual(summary(withReleased, '0001'), summary(base, '0001'));
 });
 
 test('summary of a plan with no lines is all zeros', () => {

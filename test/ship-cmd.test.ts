@@ -428,3 +428,122 @@ test('ship command prints a config it cannot read and exits 1', () => {
     assert.match(r.stderr, /unknown key bogus/);
   });
 });
+
+// A release that leaves one 'x' in the trace file for each run.
+function traceRelease(file: string): string[] {
+  return ['node', '-e', "require('node:fs').appendFileSync(process.argv[1], 'x')", file];
+}
+
+// The shipped and released lines of the ledger, as "kind plan".
+function shipKinds(root: string): string[] {
+  return readFileSync(join(root, '.selfwind', 'ledger.jsonl'), 'utf8')
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .map((l) => JSON.parse(l) as { kind: string; plan: string })
+    .filter((e) => e.kind === 'shipped' || e.kind === 'released')
+    .map((e) => `${e.kind} ${e.plan}`);
+}
+
+function withTrace(body: (trace: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-t2t-'));
+  try {
+    body(join(dir, 'trace.txt'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+test('cut off: a merge in place with no ledger line is checked, released and written down', () => withTrace((trace) => {
+  withRepo({ ...GREEN, release: traceRelease(trace) }, 'done', (root, main) => {
+    shipByHand(root);
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const lines = r.stdout.trim().split('\n');
+    const shipped = lineIndex(lines, 'shipped p1 ');
+    const green = lineIndex(lines, `green ${main}`);
+    const released = lines.indexOf('released');
+    assert.ok(lines[shipped]?.endsWith(' (already)'), r.stdout);
+    assert.ok(shipped >= 0 && green > shipped && released > green, r.stdout);
+    assert.equal(readFileSync(trace, 'utf8'), 'x');
+    assert.deepEqual(shipKinds(root), ['shipped p1', 'released p1']);
+  });
+}));
+
+test('cut off: a red main after the cut-off merge is reverted', () => withTrace((trace) => {
+  withRepo({ suite: ['node', '-e', 'process.exit(1)'], release: traceRelease(trace) }, 'done', (root) => {
+    shipByHand(root);
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.stdout.split('\n').some((l) => l.startsWith('reverted p1 ')), r.stdout);
+    assert.equal(shipKinds(root).includes('released p1'), false);
+  });
+}));
+
+test('released once: a second call with the gate approved releases nothing again', () => withTrace((trace) => {
+  withRepo({ ...GREEN, release: traceRelease(trace) }, 'done', (root) => {
+    const first = cli(root, ['ship', PLAN]);
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    const again = cli(root, ['ship', PLAN, '--approve', 'release']);
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    const lines = again.stdout.trim().split('\n');
+    assert.ok(lines[0]?.startsWith('shipped p1 ') && lines[0].endsWith(' (already)'), again.stdout);
+    assert.equal(lines.includes('released'), false, again.stdout);
+    assert.equal(readFileSync(trace, 'utf8'), 'x');
+    assert.deepEqual(shipKinds(root), ['shipped p1', 'released p1']);
+  });
+}));
+
+test('released once: a ship that parks at the release gate writes no released line', () => withTrace((trace) => {
+  withRepo({ ...GREEN, gates: ['release'], release: traceRelease(trace) }, 'done', (root) => {
+    const parked = cli(root, ['ship', PLAN]);
+    assert.equal(parked.status, 1, parked.stdout + parked.stderr);
+    assert.deepEqual(shipKinds(root), ['shipped p1']);
+    const approved = cli(root, ['ship', PLAN, '--approve', 'release']);
+    assert.equal(approved.status, 0, approved.stdout + approved.stderr);
+    assert.deepEqual(shipKinds(root), ['shipped p1', 'released p1']);
+    assert.equal(readFileSync(trace, 'utf8'), 'x');
+  });
+}));
+
+test('released once: a rollback writes no released line', () => withTrace((trace) => {
+  withRepo({ ...GREEN, health: ['node', '-e', 'process.exit(1)'], release: traceRelease(trace) }, 'done', (root) => {
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.stdout.split('\n').some((l) => l.startsWith('rolled back after health: ')), r.stdout);
+    assert.equal(shipKinds(root).includes('released p1'), false);
+  });
+}));
+
+test('a plain call at the release gate parks again', () => withTrace((trace) => {
+  withRepo({ ...GREEN, gates: ['release'], release: traceRelease(trace) }, 'done', (root) => {
+    const first = cli(root, ['ship', PLAN]);
+    assert.equal(first.status, 1, first.stdout + first.stderr);
+    const second = cli(root, ['ship', PLAN]);
+    assert.equal(second.status, 1, second.stdout + second.stderr);
+    assert.ok(second.stdout.split('\n').some((l) => l.startsWith('parked p1: ')), second.stdout);
+    assert.equal(existsSync(trace), false);
+  });
+}));
+
+test('a repo with no release writes the released line after no release', () => {
+  withRepo(GREEN, 'done', (root) => {
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(r.stdout.split('\n').includes('no release'), r.stdout);
+    assert.deepEqual(shipKinds(root), ['shipped p1', 'released p1']);
+  });
+});
+
+test('shipped before the released line: the next call checks main, releases and writes it', () => withTrace((trace) => {
+  withRepo({ ...GREEN, release: traceRelease(trace) }, 'done', (root) => {
+    shipByHand(root);
+    git(root, ['branch', '-D', 'selfwind/p1']);
+    mkdirSync(join(root, '.selfwind'), { recursive: true });
+    writeFileSync(join(root, '.selfwind', 'ledger.jsonl'), `${JSON.stringify({ kind: 'shipped', at: 1, plan: 'p1', started_at: 1 })}\n`);
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(r.stdout.split('\n').includes('released'), r.stdout);
+    assert.equal(readFileSync(trace, 'utf8'), 'x');
+    assert.deepEqual(shipKinds(root), ['shipped p1', 'released p1']);
+  });
+}));

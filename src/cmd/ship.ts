@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { GATES, readConfig } from '../config.ts';
 import { heal, release } from '../heal.ts';
-import { append, ledgerFile } from '../ledger.ts';
+import { append, ledgerFile, read, released } from '../ledger.ts';
 import { ship } from '../ship.ts';
 import { dropWork } from '../tree.ts';
 
@@ -32,7 +32,7 @@ async function shipSteps(opts: { root: string; planFile: string; approved?: stri
   const s = await ship({ root, planFile, approved, log: out });
   if (s.state === 'shipped') {
     out(`shipped ${id} ${short(s.commit)} on ${s.main}${s.pushed ? ', pushed' : ''}${s.already ? ' (already)' : ''}`);
-    if (s.already && !approved.includes('release')) return 0;
+    if (s.already && released(read(ledgerFile(root)), id)) return 0;
   } else if (s.state === 'not-ready') {
     out(`not ready ${id}: ${s.detail}`);
     return 1;
@@ -73,6 +73,7 @@ async function shipSteps(opts: { root: string; planFile: string; approved?: stri
     out(`rolled back after ${rel.step}: rollback ${rel.rollback}${rel.merge === null ? '' : `, reverted ${short(rel.merge)}`}`);
     return 1;
   }
+  append(ledgerFile(root), { kind: 'released', at: Date.now(), plan: id });
   return 0;
 }
 
