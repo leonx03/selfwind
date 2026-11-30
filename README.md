@@ -4,18 +4,18 @@ An open-source software factory you attach to an existing repo. It keeps a board
 
 It is measured on three things: usage, time and autonomy.
 
-**Status: checkpoint 7 of 7.** What works today:
+**Status: the loop works and has shipped three plans on this repo.** Selfwind built and merged the last two itself, the first of them from a one-line goal. It has run on Windows only, and only on this repo. What works today:
 
 - `selfwind start "<goal>"` takes a goal to a shipped change: it plans, builds, merges and releases. `selfwind start --plan <plan id>` carries a plan on from where it stands.
 - `selfwind answer <plan> <question id> <text> | --accept` answers a parked question and carries the plan on. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.
 - `selfwind status` lists the plans by their four states.
 - `selfwind check <plan>` validates a plan file.
-- `selfwind run [<plan>]` carries a plan through its checkpoints. With no plan it runs each plan in `plans/`.
+- `selfwind run [<plan>]` carries a plan through its checkpoints. With no plan it runs each plan in `plans/`. A plan with an open question is left alone, and a run that parks writes its question down.
 - `selfwind demo [--adapter fake] [--keep] [--ship]` runs the loop on a throwaway repo and prints the ledger summary. `--adapter fake` runs it without a real session; `--keep` keeps the repo; `--ship` also ships the plan to a local bare remote.
-- `selfwind ship <plan> [--approve <gate>]` merges a done plan into main, runs the suite on main, and releases. It needs a `suite` command in `selfwind.config.json`.
+- `selfwind ship <plan> [--approve <gate>]` merges a done plan into main, runs the suite on main, and releases. It needs a `suite` command in `selfwind.config.json`. After a finished ship it removes the plan's worktree and its branch.
 - `selfwind heal` runs the suite on main and reverts the last ship if main is red.
 - `selfwind prove <plan> [checkpoint]` decides a plan's criteria. For each one it runs the test, applies a pinned one-line change that must make the test fail, and puts the file back.
-- `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind` with no arguments prints each command's summary.
+- `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind version` prints the version from `package.json`. `selfwind` with no arguments prints each command's summary.
 - `selfwind seats` lists the seats and their use in the last five hours. `selfwind seats add <name>` adds one.
 - `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the seat with the least use, and logs it to `.selfwind/ledger.jsonl`.
 - `selfwind brief <plan> <task>` prints the builder brief of a task.
@@ -29,15 +29,17 @@ To add a seat, run `selfwind seats add <name>` and then the login command it pri
 
 Check your own plan's terms first, before you run several seats, and keep what Anthropic told you.
 
-The charter in [`AGENTS.md`](AGENTS.md) says what Selfwind is and the rules it is built by. The plan in [`plans/0001-the-loop.md`](plans/0001-the-loop.md) says what is built next.
+The charter in [`AGENTS.md`](AGENTS.md) says what Selfwind is and the rules it is built by. The plans in [`plans/`](plans/) say what was built and how each claim was proved. `selfwind status` lists them.
 
 ## Try it
 
 Needs Node 24 or newer. There is nothing to install.
 
 ```
+node bin/selfwind.ts status
 node bin/selfwind.ts check plans/0001-the-loop.md
 node bin/selfwind.ts prove plans/0001-the-loop.md c1
+node bin/selfwind.ts demo --adapter fake
 npm test
 ```
 
