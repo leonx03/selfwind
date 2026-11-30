@@ -11,6 +11,8 @@ const QUEUE = '- `selfwind queue` carries every plan that is ready, one after th
 const ANSWER = '- `selfwind answer <plan> <question id> <text> | --accept` writes the answer to a parked question down and starts nothing itself. `selfwind queue` carries the plan on with it: an accepted merge or release question approves that step, and the answer to a parked checkpoint goes to the lead. `--accept` takes the recommendation as the answer. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.';
 const ADD_PREFIX = '- `selfwind add <plan file>`';
 const PLAN_PREFIX = '- `selfwind plan "<idea>" [--print]`';
+const DAEMON = '- `selfwind daemon` keeps the line moving on this PC: start it once in a terminal and leave it open. It goes through the repos on its list in turn and lets `selfwind queue --one` carry one plan per repo and turn, as a process of its own. It looks when it starts and every five minutes. A repo whose root is on another branch than the one it ships to is skipped, and the daemon says so. It prints what it does and keeps it in `~/.selfwind/daemon.log`. Ctrl+C stops it cleanly: the running build ends with it, and the next start goes on from where the plan stood. Only one daemon runs at a time. `selfwind daemon --once` does one round and stops.';
+const REPOS = '- `selfwind repos` lists the repos the daemon looks at, each with the branch it ships to. `selfwind repos add [<path>...]` puts a repo on the list with the branch that is checked out in it at that moment, and `selfwind repos remove [<path>...]` takes one off. Without a path both mean the repo you are in. The list is kept per user, in `~/.selfwind/repos.json`.';
 
 test('readme start line: start writes a goal down and the queue builds it', () => {
   const hits = readme.filter((l) => l.startsWith('- `selfwind start "<goal>"`'));
@@ -46,4 +48,20 @@ test('readme one builder: the queue line names the lock, its exit code and --one
 
 test('readme: start --plan is named nowhere', () => {
   assert.equal(readme.some((l) => l.includes('start --plan')), false);
+});
+
+test('readme daemon line: the daemon keeps the line moving', () => {
+  const hits = readme.filter((l) => l.startsWith('- `selfwind daemon`'));
+  assert.equal(hits.length, 1);
+  const i = readme.indexOf(hits[0]);
+  assert.equal(hits[0], DAEMON);
+  assert.equal(readme[i + 1], REPOS);
+});
+
+test('readme repos line: the repo list and its branch', () => {
+  const hits = readme.filter((l) => l.startsWith('- `selfwind repos`'));
+  assert.equal(hits.length, 1);
+  const i = readme.indexOf(hits[0]);
+  assert.equal(hits[0], REPOS);
+  assert.ok(readme[i + 1].startsWith('- `selfwind start "<goal>"`'));
 });
