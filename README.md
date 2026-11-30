@@ -4,8 +4,11 @@ An open-source software factory you attach to an existing repo. It keeps a board
 
 It is measured on three things: usage, time and autonomy.
 
-**Status: checkpoint 6 of 7.** What works today:
+**Status: checkpoint 7 of 7.** What works today:
 
+- `selfwind start "<goal>"` takes a goal to a shipped change: it plans, builds, merges and releases. `selfwind start --plan <plan id>` carries a plan on from where it stands.
+- `selfwind answer <plan> <question id> <text> | --accept` answers a parked question and carries the plan on. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.
+- `selfwind status` lists the plans by their four states.
 - `selfwind check <plan>` validates a plan file.
 - `selfwind run [<plan>]` carries a plan through its checkpoints. With no plan it runs each plan in `plans/`.
 - `selfwind demo [--adapter fake] [--keep] [--ship]` runs the loop on a throwaway repo and prints the ledger summary. `--adapter fake` runs it without a real session; `--keep` keeps the repo; `--ship` also ships the plan to a local bare remote.
