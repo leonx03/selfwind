@@ -4,11 +4,13 @@ An open-source software factory you attach to an existing repo. It keeps a board
 
 It is measured on three things: usage, time and autonomy.
 
-**Status: checkpoint 5 of 7.** What works today:
+**Status: checkpoint 6 of 7.** What works today:
 
 - `selfwind check <plan>` validates a plan file.
 - `selfwind run [<plan>]` carries a plan through its checkpoints. With no plan it runs each plan in `plans/`.
-- `selfwind demo [--adapter fake] [--keep]` runs the loop on a throwaway repo and prints the ledger summary. `--adapter fake` runs it without a real session; `--keep` keeps the repo.
+- `selfwind demo [--adapter fake] [--keep] [--ship]` runs the loop on a throwaway repo and prints the ledger summary. `--adapter fake` runs it without a real session; `--keep` keeps the repo; `--ship` also ships the plan to a local bare remote.
+- `selfwind ship <plan> [--approve <gate>]` merges a done plan into main, runs the suite on main, and releases. It needs a `suite` command in `selfwind.config.json`.
+- `selfwind heal` runs the suite on main and reverts the last ship if main is red.
 - `selfwind prove <plan> [checkpoint]` decides a plan's criteria. For each one it runs the test, applies a pinned one-line change that must make the test fail, and puts the file back.
 - `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind` with no arguments prints each command's summary.
 - `selfwind seats` lists the seats and their use in the last five hours. `selfwind seats add <name>` adds one.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaults, loadConfig, readConfig } from '../src/config.ts';
+import { defaults, GATES, loadConfig, readConfig } from '../src/config.ts';
 
 const DEFAULT_LADDER = [['haiku', 'low'], ['haiku', 'high'], ['sonnet', 'medium'], ['sonnet', 'high'], ['opus', 'high']];
 
@@ -12,7 +12,8 @@ test('defaults: no config file gives the default ladder, deadlines and no gates'
   assert.deepEqual(errors, []);
   assert.deepEqual(config, defaults());
   assert.deepEqual(config?.ladder, DEFAULT_LADDER);
-  assert.deepEqual(config?.deadlines, { build: 1200000, test: 120000, review: 600000, use: 300000 });
+  assert.deepEqual(config?.deadlines, { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000 });
+  assert.equal(config?.suite, null);
   assert.equal(config?.window_ms, 18000000);
   assert.deepEqual(config?.gates, []);
   assert.deepEqual(config?.protected, ['.git/', '.selfwind/', '.claude/', 'selfwind.config.json']);
@@ -33,13 +34,13 @@ test('defaults: each call returns a new object that changes nothing else', () =>
 });
 
 test('defaults: a given key replaces its default and other deadlines keep theirs', () => {
-  const { config, errors } = loadConfig('{"deadlines":{"build":5},"gates":["npm test"]}');
+  const { config, errors } = loadConfig('{"deadlines":{"build":5},"gates":["merge"]}');
   assert.deepEqual(errors, []);
   assert.equal(config?.deadlines.build, 5);
   assert.equal(config?.deadlines.test, 120000);
   assert.equal(config?.deadlines.review, 600000);
   assert.equal(config?.deadlines.use, 300000);
-  assert.deepEqual(config?.gates, ['npm test']);
+  assert.deepEqual(config?.gates, ['merge']);
   assert.deepEqual(config?.ladder, DEFAULT_LADDER);
 });
 
@@ -86,17 +87,49 @@ test('deadlines and window_ms must be whole numbers from 1 to 2147483647', () =>
   assert.equal(edge.config?.deadlines.use, 1);
 });
 
-test('gates and protected must be lists of non-empty strings', () => {
-  for (const key of ['gates', 'protected']) {
-    for (const v of ['"x"', '[""]', '[1]', 'null', '{}']) {
-      const { config, errors } = loadConfig(`{"${key}":${v}}`);
-      assert.equal(config, null, `${key} ${v}`);
-      assert.deepEqual(errors, [`${key} must be a list of non-empty strings`], `${key} ${v}`);
-    }
-    const ok = loadConfig(`{"${key}":["a","b"]}`);
-    assert.deepEqual(ok.errors, []);
-    assert.deepEqual(ok.config?.[key as 'gates' | 'protected'], ['a', 'b']);
+test('protected must be a list of non-empty strings', () => {
+  for (const v of ['"x"', '[""]', '[1]', 'null', '{}']) {
+    const { config, errors } = loadConfig(`{"protected":${v}}`);
+    assert.equal(config, null, `protected ${v}`);
+    assert.deepEqual(errors, ['protected must be a list of non-empty strings'], `protected ${v}`);
   }
+  const ok = loadConfig('{"protected":["a","b"]}');
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.config?.protected, ['a', 'b']);
+});
+
+test('unknown gate is an error: gates is a list of merge and release only', () => {
+  const ok = loadConfig('{"gates":["merge","release"]}');
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.config?.gates, ['merge', 'release']);
+  assert.deepEqual(GATES, ['merge', 'release']);
+  for (const v of ['["deploy"]', '["merge","deploy"]', '"merge"', '[""]', '[1]', 'null']) {
+    const { config, errors } = loadConfig(`{"gates":${v}}`);
+    assert.equal(config, null, v);
+    assert.deepEqual(errors, ['gates must be a list of "merge" or "release"'], v);
+  }
+  assert.deepEqual(loadConfig('{"gates":["merge","merge"]}').config?.gates, ['merge', 'merge']);
+});
+
+test('suite: null with no file and with a file that does not give it, else a non-empty argv list', () => {
+  assert.equal(loadConfig(null).config?.suite, null);
+  assert.equal(loadConfig('{"window_ms":7}').config?.suite, null);
+  const ok = loadConfig('{"suite":["npm","test"]}');
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.config?.suite, ['npm', 'test']);
+  for (const v of ['[]', '"npm test"', '[""]']) {
+    const { config, errors } = loadConfig(`{"suite":${v}}`);
+    assert.equal(config, null, v);
+    assert.deepEqual(errors, ['suite must be null or a non-empty list of non-empty strings'], v);
+  }
+});
+
+test('suite deadline: deadlines.suite defaults to 600000 and must be a whole number from 1 to 2147483647', () => {
+  assert.equal(loadConfig(null).config?.deadlines.suite, 600000);
+  assert.equal(loadConfig('{"deadlines":{"suite":900000}}').config?.deadlines.suite, 900000);
+  const zero = loadConfig('{"deadlines":{"suite":0}}');
+  assert.equal(zero.config, null);
+  assert.deepEqual(zero.errors, ['deadlines.suite must be a whole number from 1 to 2147483647']);
 });
 
 test('release, health and rollback are null or a non-empty argv list', () => {

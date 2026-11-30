@@ -3,19 +3,21 @@ import { join } from 'node:path';
 
 export interface Config {
   ladder: [string, string][];
-  deadlines: { build: number; test: number; review: number; use: number };
+  deadlines: { build: number; test: number; review: number; use: number; suite: number };
   window_ms: number;
   gates: string[];
   protected: string[];
   release: string[] | null;
   health: string[] | null;
   rollback: string[] | null;
+  suite: string[] | null;
 }
 
 export const CONFIG_FILE = 'selfwind.config.json';
+export const GATES: readonly string[] = ['merge', 'release'];
 
-const KEYS = ['ladder', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback'];
-const DEADLINE_KEYS = ['build', 'test', 'review', 'use'];
+const KEYS = ['ladder', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
+const DEADLINE_KEYS = ['build', 'test', 'review', 'use', 'suite'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^[A-Za-z0-9._[\]-]+$/;
 const MAX_MS = 2147483647;
@@ -23,13 +25,14 @@ const MAX_MS = 2147483647;
 export function defaults(): Config {
   return {
     ladder: [['haiku','low'],['haiku','high'],['sonnet','medium'],['sonnet','high'],['opus','high']],
-    deadlines: { build: 1200000, test: 120000, review: 600000, use: 300000 },
+    deadlines: { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000 },
     window_ms: 18000000,
     gates: [],
     protected: ['.git/', '.selfwind/', '.claude/', 'selfwind.config.json'],
     release: null,
     health: null,
     rollback: null,
+    suite: null,
   };
 }
 
@@ -47,6 +50,10 @@ function isStrings(v: unknown): v is string[] {
 
 function isNonEmptyStrings(v: unknown): v is string[] {
   return isStrings(v) && v.length > 0;
+}
+
+function isGates(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((g) => typeof g === 'string' && GATES.includes(g));
 }
 
 function isLadder(v: unknown): v is [string, string][] {
@@ -96,11 +103,13 @@ export function loadConfig(text: string | null): { config: Config | null; errors
     if (isMs(value('window_ms'))) config.window_ms = value('window_ms') as number;
     else errors.push(`window_ms must be a whole number from 1 to ${MAX_MS}`);
   }
-  for (const key of ['gates', 'protected'] as const) {
-    if (key in raw) {
-      if (isStrings(value(key))) config[key] = value(key) as string[];
-      else errors.push(`${key} must be a list of non-empty strings`);
-    }
+  if ('gates' in raw) {
+    if (isGates(value('gates'))) config.gates = value('gates') as string[];
+    else errors.push('gates must be a list of "merge" or "release"');
+  }
+  if ('protected' in raw) {
+    if (isStrings(value('protected'))) config.protected = value('protected') as string[];
+    else errors.push('protected must be a list of non-empty strings');
   }
   for (const key of ['release', 'health', 'rollback'] as const) {
     if (key in raw) {
@@ -108,6 +117,11 @@ export function loadConfig(text: string | null): { config: Config | null; errors
       if (v === null || isNonEmptyStrings(v)) config[key] = v as string[] | null;
       else errors.push(`${key} must be null or a non-empty list of non-empty strings`);
     }
+  }
+  if ('suite' in raw) {
+    const v = value('suite');
+    if (v === null || isNonEmptyStrings(v)) config.suite = v as string[] | null;
+    else errors.push('suite must be null or a non-empty list of non-empty strings');
   }
 
   if (errors.length > 0) return { config: null, errors };
