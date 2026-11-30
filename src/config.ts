@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 export interface Config {
   ladder: [string, string][];
+  plan: [string, string];
   deadlines: { build: number; test: number; review: number; use: number; suite: number };
   window_ms: number;
   gates: string[];
@@ -16,7 +17,7 @@ export interface Config {
 export const CONFIG_FILE = 'selfwind.config.json';
 export const GATES: readonly string[] = ['merge', 'release'];
 
-const KEYS = ['ladder', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
+const KEYS = ['ladder', 'plan', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
 const DEADLINE_KEYS = ['build', 'test', 'review', 'use', 'suite'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^[A-Za-z0-9._[\]-]+$/;
@@ -25,6 +26,7 @@ const MAX_MS = 2147483647;
 export function defaults(): Config {
   return {
     ladder: [['haiku','low'],['haiku','high'],['sonnet','medium'],['sonnet','high'],['opus','high']],
+    plan: ['claude-fable-5-2', 'xhigh'],
     deadlines: { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000 },
     window_ms: 18000000,
     gates: [],
@@ -62,6 +64,11 @@ function isLadder(v: unknown): v is [string, string][] {
     && MODEL.test(p[0]) && EFFORTS.includes(p[1]));
 }
 
+function isPair(v: unknown): v is [string, string] {
+  return Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string'
+    && MODEL.test(v[0]) && EFFORTS.includes(v[1]);
+}
+
 export function loadConfig(text: string | null): { config: Config | null; errors: string[] } {
   if (text === null) return { config: defaults(), errors: [] };
   let raw: unknown;
@@ -82,6 +89,10 @@ export function loadConfig(text: string | null): { config: Config | null; errors
   if ('ladder' in raw) {
     if (isLadder(value('ladder'))) config.ladder = value('ladder') as [string, string][];
     else errors.push('ladder must be a non-empty list of [model, effort] pairs');
+  }
+  if ('plan' in raw) {
+    if (isPair(value('plan'))) config.plan = value('plan') as [string, string];
+    else errors.push('plan must be a [model, effort] pair');
   }
   if ('deadlines' in raw) {
     const d = value('deadlines');
