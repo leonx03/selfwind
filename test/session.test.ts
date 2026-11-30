@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { removeDir } from './fixtures/rm.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -21,7 +22,7 @@ function sandbox(): Sandbox {
   const project = join(root, 'project');
   mkdirSync(home);
   mkdirSync(project);
-  return { root, home, project, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, home, project, cleanup: () => removeDir(root) };
 }
 
 // Runs the real entry point in the project directory, with a second home directory.
