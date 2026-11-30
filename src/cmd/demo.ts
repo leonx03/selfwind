@@ -7,10 +7,13 @@ import { ledgerFile, read, summary as ledgerSummary } from '../ledger.ts';
 import { runPlan } from '../run.ts';
 import type { Start } from '../run.ts';
 import type { Seat } from '../seats.ts';
+import { shipPlan } from './ship.ts';
 
-export const summary = 'demo [--adapter fake] [--keep]: run the loop on a throwaway repo';
+export const summary = 'demo [--adapter fake] [--keep] [--ship]: run the loop on a throwaway repo';
 
-const USAGE = 'usage: selfwind demo [--adapter fake] [--keep]';
+const USAGE = 'usage: selfwind demo [--adapter fake] [--keep] [--ship]';
+const CONFIG_FILE = 'selfwind.config.json';
+const CONFIG_TEXT = '{"suite":["node","--test","test/add.test.ts"],"release":["node","--version"],"health":["node","--test","test/add.test.ts"]}\n';
 const PLAN = 'plans/0001-add.md';
 const PLAN_ID = '0001-add';
 const FENCE = '```';
@@ -51,12 +54,13 @@ function planText(): string {
   ].join('\n');
 }
 
-function git(cwd: string, args: string[]): void {
+function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
 }
 
-function makeRepo(dir: string): void {
+function makeRepo(dir: string, ship: boolean): void {
   git(dir, ['init', '-q']);
   git(dir, ['config', 'user.name', 'selfwind-demo']);
   git(dir, ['config', 'user.email', 'demo@example.invalid']);
@@ -65,8 +69,31 @@ function makeRepo(dir: string): void {
   writeFileSync(join(dir, 'package.json'), '{"name":"demo","private":true,"type":"module"}\n');
   mkdirSync(join(dir, 'plans'), { recursive: true });
   writeFileSync(join(dir, PLAN), planText());
+  if (ship) writeFileSync(join(dir, CONFIG_FILE), CONFIG_TEXT);
   git(dir, ['add', '-A']);
   git(dir, ['commit', '-q', '-m', 'demo: plan']);
+}
+
+// A local bare repo as origin, holding the demo's main, so the ship has a remote to push to.
+function addRemote(dir: string, remote: string): void {
+  git(dir, ['init', '-q', '--bare', remote]);
+  git(dir, ['remote', 'add', 'origin', remote]);
+  git(dir, ['push', '-q', 'origin', `HEAD:refs/heads/${git(dir, ['symbolic-ref', '--short', 'HEAD'])}`]);
+}
+
+// Ships the plan, then checks that the remote's main is the same commit as the demo's. Returns the exit code.
+async function shipAndCheck(dir: string, remote: string, log: (line: string) => void): Promise<number> {
+  const code = await shipPlan({ root: dir, planFile: PLAN, out: log });
+  if (code !== 0) return code;
+  const main = git(dir, ['symbolic-ref', '--short', 'HEAD']);
+  const ref = `refs/heads/${main}`;
+  const here = git(dir, ['rev-parse', ref]);
+  if (git(remote, ['rev-parse', ref]) !== here) {
+    process.stderr.write('the remote does not have the merge\n');
+    return 1;
+  }
+  log(`remote ${main} ${here.slice(0, 7)}`);
+  return 0;
 }
 
 function session(text: string, ok: boolean): SessionResult {
@@ -93,9 +120,11 @@ function fakeStart(): Start {
 export async function main(args: string[]): Promise<number> {
   let fake = false;
   let keep = false;
+  let ship = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--adapter' && args[i + 1] === 'fake') { fake = true; i++; }
     else if (args[i] === '--keep') keep = true;
+    else if (args[i] === '--ship') ship = true;
     else {
       process.stderr.write(`${USAGE}\n`);
       return 2;
@@ -103,8 +132,10 @@ export async function main(args: string[]): Promise<number> {
   }
 
   const dir = mkdtempSync(join(tmpdir(), 'selfwind-demo-'));
+  const remote = `${dir}-remote.git`;
   try {
-    makeRepo(dir);
+    makeRepo(dir, ship);
+    if (ship) addRemote(dir, remote);
     const extra: { start?: Start; seats?: Seat[] } = fake ? { start: fakeStart(), seats: FAKE_SEATS } : {};
     const log = (line: string): void => { process.stdout.write(`${line}\n`); };
     const r = await runPlan({ root: dir, planFile: PLAN, log, ...extra });
@@ -116,6 +147,7 @@ export async function main(args: string[]): Promise<number> {
     let code = 0;
     if (r.state === 'done') {
       log(`done ${PLAN_ID}`);
+      if (ship) code = await shipAndCheck(dir, remote, log);
     } else {
       log(`parked ${PLAN_ID} ${r.checkpoint}: ${r.question}`);
       log(`recommendation: ${r.recommendation}`);
@@ -127,6 +159,9 @@ export async function main(args: string[]): Promise<number> {
     process.stderr.write(`${(e as Error).message}\n`);
     return 1;
   } finally {
-    if (!keep) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!keep) {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      if (ship) rmSync(remote, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
   }
 }

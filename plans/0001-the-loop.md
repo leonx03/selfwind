@@ -49,6 +49,18 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `os.homedir()` follows `USERPROFILE` on Windows and `HOME` elsewhere, so a test moves the home directory by setting both for a child process.
   - Read for checkpoint 4 in the Agent Skills specification (`agentskills.io/specification`). A `SKILL.md` holds YAML front matter between `---` lines and then Markdown. `name` and `description` are required. `name` is 1 to 64 characters of `a-z`, `0-9` and `-`, with no hyphen at either end and no two in a row, and "must match the parent directory name". `description` is 1 to 1024 characters and says what the skill does and when to use it. The specification asks for under 500 lines; this plan keeps a role skill to 80.
   - A test that reads a file of this repo finds it from its own place: `join(dirname(fileURLToPath(import.meta.url)), '..', ...)`. The files are checked out with `\n` line ends (`.gitattributes`).
+  - Checked for checkpoint 6 on 2026-11-30, with git 2.55 in the clean environment:
+    - `git symbolic-ref --quiet --short HEAD` prints the branch that is checked out, and exits 1 on a detached HEAD. A fixture repo's first branch is `master` in the clean environment and may be `main` outside it, so code and tests read the name and never write it.
+    - `git config --get remote.origin.url` prints the url as it was written, and exits 1 when there is no such remote. A test gets a remote that reads as GitHub and lands in a local bare repo with `git config url.<path of the bare repo>.insteadOf https://github.com/acme/demo` and `git remote add origin https://github.com/acme/demo`: git pushes and pulls through the path, and the config still gives the GitHub url.
+    - `git init -q --bare <dir>` makes a bare repo. A push to it needs no credentials: `git push origin refs/heads/<branch>:refs/heads/<branch>`. `git pull --ff-only origin <branch>` brings in a merge that was made elsewhere.
+    - `git merge-base --is-ancestor <a> <b>` exits 0 when `a` is in the history of `b`, and 1 when it is not.
+    - `git merge --no-ff -m <subject> -m <body> <branch>` makes a merge commit also where a fast-forward would do, and `git log -1 --format=%B` prints its subject, an empty line and its body. On a conflict it exits 1, and `git merge --abort` puts the tree back; with no merge going on, `git merge --abort` exits 128. A branch that is merged already gives exit 0 and no commit.
+    - `git revert -m 1 --no-edit <merge>` makes a commit with the subject `Revert "<the merge's subject>"` and a body that holds `This reverts commit <the merge's full hash>`. An untracked file in the tree does not stop it. Reverting the same merge a second time exits 1 and leaves nothing in progress, and `git revert --abort` then exits 128.
+    - `git rev-list --first-parent --merges -n 1 HEAD` prints the newest merge commit on the first-parent line, or nothing. `git rev-list --parents -n 1 <commit>` prints the commit and its parents: three hashes for a merge.
+    - `git worktree add --detach <dir> <commit>` checks a commit out without a branch. `git branch -D <branch>` fails while a worktree has the branch checked out, and works after `git worktree remove --force <dir>`.
+    - `node -e "<code>"` runs as CommonJS, so `require('node:fs')` works there, also under a `package.json` with `"type":"module"`.
+    - GitHub CLI 2.102.0, read from its `--help`; no test calls GitHub. `gh pr create` takes `--base`, `--head`, `--title` and `--body`. `gh pr merge <branch>` takes `--merge`, and `--subject` and `--body` for the merge commit. `gh` is a native `gh.exe` on this machine and starts without a shell.
+    - The full suite of this repo takes about 42 s.
 - Why Node and not Rust or C. Medians on this machine:
 
   | What | Time |
@@ -88,9 +100,10 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   {"id":"t27","checkpoint":"c5","title":"Re-plan: the brief and the check of the reply","owns":["src/replan.ts","test/replan.test.ts"],"waits":[],"why":""},
   {"id":"t18","checkpoint":"c5","title":"Run: carry out the moves","owns":["src/run.ts","src/cmd/run.ts","test/run.test.ts"],"waits":["t16","t17","t26","t27"],"why":"It carries out the moves with the configured ladder and deadlines, in the worktrees of the tree module, and re-plans with the re-plan module."},
   {"id":"t19","checkpoint":"c5","title":"Command demo","owns":["src/cmd/demo.ts","test/demo.test.ts","README.md"],"waits":["t18"],"why":"It runs the loop."},
+  {"id":"t28","checkpoint":"c6","title":"Config: the suite, its deadline and the known gates","owns":["src/config.ts","test/config.test.ts"],"waits":[],"why":""},
   {"id":"t20","checkpoint":"c6","title":"Ship: merge on green","owns":["src/ship.ts","test/ship.test.ts"],"waits":[],"why":""},
   {"id":"t21","checkpoint":"c6","title":"Heal: revert and roll back","owns":["src/heal.ts","test/heal.test.ts"],"waits":[],"why":""},
-  {"id":"t22","checkpoint":"c6","title":"Commands ship and heal, demo with a remote","owns":["src/cmd/ship.ts","src/cmd/heal.ts","src/cmd/demo.ts","test/ship-cmd.test.ts"],"waits":["t20","t21"],"why":"It wires both modules into commands."},
+  {"id":"t22","checkpoint":"c6","title":"Commands ship and heal, demo with a remote","owns":["src/cmd/ship.ts","src/cmd/heal.ts","src/cmd/demo.ts","test/ship-cmd.test.ts","README.md"],"waits":["t20","t21","t28"],"why":"It wires both modules into commands, and the demo's config holds the suite that t28 adds."},
   {"id":"t23","checkpoint":"c7","title":"Align: questions and answers","owns":["src/align.ts","test/align.test.ts"],"waits":[],"why":""},
   {"id":"t24","checkpoint":"c7","title":"Status: the four states","owns":["src/status.ts","src/cmd/status.ts","test/status.test.ts"],"waits":[],"why":""},
   {"id":"t25","checkpoint":"c7","title":"Commands start and answer","owns":["src/cmd/start.ts","src/cmd/answer.ts","test/start.test.ts"],"waits":["t23"],"why":"It parks and resumes on the questions that align keeps."}
@@ -747,17 +760,255 @@ Evidence: `<ISO time>: <n> of <n> criteria proved. Tokens <n>, wall clock <n> s,
 
 `README.md`: the status line says checkpoint 5 of 7 and no longer says that the loop is not built. The list of what works also names `selfwind run [<plan>]` and `selfwind demo`. Nothing else in it changes.
 
+### t28
+
+`src/config.ts` gets what checkpoint 6 needs: the suite, its deadline and the names of the gates. The file and `test/config.test.ts` exist. Read both first, add what is below, and keep everything else in them working.
+
+- `Config` gets `suite: string[] | null`: the command that runs the repo's full suite, as an argv list. It is the ninth key and its default is null, which says that the repo has declared none. A value that is given replaces the default. A value that is neither null nor a non-empty list of non-empty strings is an error with `suite` in it, as for `release`.
+- `deadlines` gets a fifth name, `suite`, with the default 600000: how long the suite may run, in ms. It follows the rule of the other four: a whole number from 1 to 2147483647, an error names it as `deadlines.suite`, and a name that is not one of the five is still `unknown key deadlines.<name>`.
+- `export const GATES: readonly string[]` is `['merge', 'release']`: the two steps a repo can put a human in front of. `gates` is a list in which every item is one of these two. Anything else is the one error `gates must be a list of "merge" or "release"`: a gate that Selfwind does not know would be passed without a word, and the repo would think it is guarded. The default stays `[]`, and a gate may stand in the list twice.
+- Two texts in `src/config.ts` are the pins of earlier criteria, and `selfwind prove` needs each to occur exactly once in the file: `['haiku','low'],['haiku','high'],` and ``errors.push(`unknown key ${key}`);``. Leave those two lines as they are and write neither text a second time.
+
+In `test/config.test.ts` the tests of the two criteria carry `suite` and `unknown gate` in their names. The `suite` test holds: null with no file and with a file that does not give it, a list that is given, the errors for `[]`, for a string and for a list with an empty string, and `deadlines.suite` with its default, a given value and the error for 0. The `unknown gate` test holds: `["merge","release"]` is read, `["deploy"]` and `["merge","deploy"]` are that error with a null `config`, and `GATES` is the two names. The tests that are there keep passing; change the ones that compare the whole defaults, count the keys, or hold the old rule for `gates`, which took any non-empty string.
+
 ### t20
 
-`src/ship.ts`: when every checkpoint is done, run the full suite on the plan's branch in the clean environment. Green: check the gates. A gate parks the plan with a question. No gate: the driver merges. With a GitHub remote it pushes the branch, opens a pull request and merges it; with any other remote it merges and pushes. Then it writes a `shipped` line. Only the driver process, with its own environment, pushes.
+`src/ship.ts` lands a plan whose checkpoints are all done: the suite on the plan's branch, the gates, the merge, the push and the `shipped` line. No session runs any of it. This is the driver with its own environment, the only place a push happens.
+
+```ts
+import type { Config } from './config.ts';
+
+export type Hub = (args: string[], cwd: string) => { code: number | null; output: string };
+export interface ShipOpts { root: string; planFile: string; config?: Config; approved?: string[]; hub?: Hub; now?: () => number; log?: (line: string) => void }
+export type ShipResult =
+  | { state: 'shipped'; main: string; commit: string; already: boolean; pushed: boolean }
+  | { state: 'not-ready'; detail: string }
+  | { state: 'red'; output: string }
+  | { state: 'parked'; question: string; recommendation: string }
+  | { state: 'failed'; step: 'merge' | 'push' | 'pull-request' | 'pull'; detail: string };
+export function isGitHub(url: string): boolean;
+export function ship(opts: ShipOpts): Promise<ShipResult>;
+```
+
+It uses `git`, `branchName` and `ensureWork` from `src/tree.ts`, `run` from `src/proof.ts`, `cleanEnv` from `src/env.ts`, `loadPlan` from `src/plan.ts`, `safePath` from `src/paths.ts`, `readConfig` from `src/config.ts`, and `ledgerFile`, `read` and `append` from `src/ledger.ts`. Read `src/tree.ts`, `src/ledger.ts` and the first 110 lines of `src/run.ts` first: `ship` checks its `root` and `planFile` the way `runPlan` does. `git` of the tree module throws when git exits with anything but 0. Where a step below asks whether a git command succeeds, catch that.
+
+t28 adds `suite` and `deadlines.suite` to the config in this checkpoint, side by side with this task. A test builds its config as `{ ...defaults(), suite: <argv>, deadlines: { ...defaults().deadlines, suite: 60000 } }`, so it needs nothing of t28.
+
+Set up:
+
+- `root` is the repo root as an absolute path, else `ship` throws `root must be an absolute path: <root>`. `planFile` is the plan's path relative to it, with forward slashes. It passes `safePath` and ends in `.md`, else `not a plan file: <planFile>`. The plan id is its file name without `.md` and matches `^[a-z0-9][a-z0-9.-]*$`, else `invalid plan id: <plan id>`. These three throw before git runs.
+- Defaults: `config` is `readConfig(root)`, and its errors throw, joined by `; `. `approved` is `[]`. `now` is `Date.now`. `log` does nothing. `hub` runs the GitHub CLI: `spawnSync('gh', args, { cwd, shell: false, windowsHide: true, encoding: 'utf8' })`, with `code` its exit status and `output` its stdout and stderr together.
+- `main` is the branch that `root` has checked out: the output of `git symbolic-ref --quiet --short HEAD`, trimmed. On a detached HEAD that command fails, and `ship` throws `the root has no branch checked out`.
+- `branch` is `branchName(<plan id>)`. The subject of a ship is `selfwind: ship <plan id>` and its body is `Plan: <planFile>`. `heal` finds a merge and its plan by these two lines.
+
+Then, in this order, the first that ends it:
+
+1. No branch: `git rev-parse --verify --quiet refs/heads/<branch>` fails. The result is `not-ready` with the detail `no branch <branch>`.
+2. `work` is `ensureWork(root, <plan id>)`, and the plan is the file `<work>/<planFile>`. No such file: `not-ready` with `the plan is not on <branch>`. A plan that `loadPlan` cannot read, or reads with errors, throws them, joined by `; `. A checkpoint that is `open`: `not-ready` with `open: <the ids of the open checkpoints, joined by a space>`.
+3. Merged already: `git merge-base --is-ancestor <branch> <main>` succeeds. With a remote that is not GitHub, push `main` as in step 6. Then `shipped` with `already: true`. No suite runs and no ledger line is written. This is how the next call makes good a call that was killed after its merge, or whose push failed.
+4. The suite. With `config.suite` null the result is `parked`: the question says that no suite is declared, so nothing shows that the whole repo still works, and the recommendation is to add `"suite"` to `selfwind.config.json`. Otherwise `run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite })`. Any result but exit code 0 is `red` with the run's `output`, and nothing is merged.
+5. The gate. The result is `parked` when `approved` does not hold `merge` and one of these is true: `config.gates` holds `merge`, or the ledger has a `shipped` line of this plan. The second case is a plan that was shipped and reverted: it merges a second time only when a human says so, so a plan that keeps turning main red cannot go round. The question names the plan id, and both texts are non-empty.
+6. The merge, by the remote. `url` is the output of `git config --get remote.origin.url`, trimmed. When that command fails there is no remote.
+   - `isGitHub(url)`: the url starts with `https://github.com/`, `git@github.com:` or `ssh://git@github.com/`, in any case of letters.
+   - GitHub. Push the branch with `git push --force origin refs/heads/<branch>:refs/heads/<branch>` in `root`; a failure is `failed` at `push` with git's message as detail. The force is for a plan that was built again after a revert: the branch is the driver's own. Then `hub(['pr', 'create', '--base', main, '--head', branch, '--title', <subject>, '--body', <body>], root)`: a `code` that is not 0 is `failed` at `pull-request` with the `output` as detail, unless the output holds `already exists`, which is the pull request of an earlier call. Then `hub(['pr', 'merge', branch, '--merge', '--subject', <subject>, '--body', <body>], root)`: not 0 is `failed` at `pull-request`. Then `git pull --ff-only origin <main>` in `root`: a failure, or a branch that is still not in the history of `main`, is `failed` at `pull`. `pushed` is true.
+   - Any other remote, or none. `git merge --no-ff -m <subject> -m <body> <branch>` in `root`. When it fails, run `git merge --abort`, ignore how that ends, and the result is `failed` at `merge` with the message of the merge as detail. Then, with a remote, `git push origin refs/heads/<main>:refs/heads/<main>`: a failure is `failed` at `push`. The merge stays, and the next call pushes it in step 3. `pushed` is true with a remote and false without one.
+7. The ledger: `append(ledgerFile(root), { kind: 'shipped', at: now(), plan: <plan id>, started_at })`. `started_at` is the smallest `at` among the ledger's lines that have this plan as their `plan`, or the same `now()` when there is none. The wall clock from Ready to Released is `at - started_at`.
+8. `shipped` with `already: false` and `commit` the output of `git rev-parse refs/heads/<main>`, trimmed. In step 3 `commit` is read the same way.
+
+`log` gets one line as a step starts: `ship <plan id> suite`, `ship <plan id> merge`, `ship <plan id> push`. The push of step 3 logs its line too.
+
+`test/ship.test.ts`:
+
+- A test makes its repo in a fresh temp directory and removes it at the end: `git init -q`, then `user.name` `test`, `user.email` `test@example.invalid` and `core.autocrlf` `false` in the repo's own config. The first commit holds a `.gitignore` with `.selfwind/`, a `package.json` with `{"type":"module"}` and `plans/p1.md`, a plan with one `open` checkpoint that `check` accepts.
+- The plan's branch: `git checkout -q -b selfwind/p1`, write `feature.txt` and the plan file with its checkpoint `done`, commit, and check the first branch out again. A `done` checkpoint has a `commit` that is not null, and its criteria are `passed` with a non-empty `find`, `replace` and `evidence`. `json` and `planFor` in `test/run.test.ts`, lines 43 to 70, build such a plan text. Copy what you need: a test file imports nothing from another test file.
+- The suite of a test is one node command. Green only on the plan's branch: `[process.execPath, '-e', "process.exit(require('node:fs').existsSync('feature.txt') ? 0 : 1)"]`. Red: `[process.execPath, '-e', "console.log('boom'); process.exit(1)"]`.
+- Every test passes its `config`, so none reads a config file, and a `hub` that throws, except where the test is about GitHub.
+- The tests of the two criteria carry `merge on green` and `gate` in their names:
+  - `merge on green`: with an `open` checkpoint on the branch the result is `not-ready` and names the checkpoint. With a red suite it is `red` with `boom` in its output. In both cases `main` is at the commit it had. With a green suite it is `shipped` with `already: false`: the head of `main` has two parents, its message is the subject, an empty line and the body, `feature.txt` is in `root`, and the ledger has one `shipped` line of the plan.
+  - `gate`: with `gates: ['merge']` the result is `parked` with two non-empty texts and `main` is at the commit it had. The same call with `approved: ['merge']` ships. With the default `gates` it ships with no `approved`.
+- One more test for each of these:
+  - No suite: `suite: null` parks, and `main` does not move.
+  - The suite runs on the plan's branch and in the clean environment: a suite that exits 1 when a variable is set that the test put into `process.env`, and took out at its end, is green.
+  - Shipped already: a second call gives `already: true`, the head of `main` is the same commit, and the ledger still has one `shipped` line.
+  - Shipped before: a `shipped` line of the plan is in the ledger and the branch is not merged. The result is `parked`, and with `approved: ['merge']` it ships.
+  - A plain remote: a bare repo as `origin`. After the ship its `refs/heads/<main>` is the head of `main` in `root`, and `pushed` is true. With no remote `pushed` is false.
+  - A push that fails: `origin` is a path that does not exist. The result is `failed` at `push` and the merge is on `main`. After `git remote set-url origin <the bare repo>`, the next call gives `already: true` and the bare repo has the merge.
+  - A conflict: `main` and the branch change the same line of one file. The result is `failed` at `merge`, `git status --porcelain` in `root` is empty and `main` is at the commit it had.
+  - GitHub: the remote of the fact in Read first, with a fake `hub` that keeps its calls. On `pr merge` the fake plays GitHub: it clones the bare repo into a second directory, sets the identity there, runs `git merge --no-ff -m <subject> -m <body> origin/selfwind/p1` and `git push origin HEAD:refs/heads/<main>`. The calls are `pr create` with `--base <main>` and `--head selfwind/p1`, then `pr merge` with `--merge`. The bare repo has the branch `selfwind/p1`, the head of `main` in `root` is the merge with the subject, and `pushed` is true.
+  - GitHub, when `pr create` fails: with `already exists` in its output the ship goes on to `pr merge`. With any other output it is `failed` at `pull-request`, and `pr merge` is not called.
+  - GitHub, when `pr merge` fails: `failed` at `pull-request`, and `main` in `root` is at the commit it had.
+  - `isGitHub`: true for the three forms and for `HTTPS://GitHub.com/a/b`; false for `https://gitlab.com/a/b`, `https://example.com/github.com/a` and a local path.
+  - `started_at`: with a `session` line of the plan at an earlier time in the ledger, the `shipped` line's `started_at` is that time. With no line of the plan it equals the line's `at`.
+  - No branch: `not-ready` with `no branch selfwind/p1`.
+  - The throws: a `planFile` of `../p1.md` and one of `plans/p1.txt` in a directory that is no repo, and a detached HEAD (`git checkout -q --detach`) with its message.
+  - `log`: a ship to a plain remote logs the three lines in order.
 
 ### t21
 
-`src/heal.ts`: run the suite on main. Red: revert the last merge, push, and put its plan back to Ready with the failure as evidence. After a merge, when the config has them: run `release`, then `health`. A failed health check runs `rollback` and reverts the merge.
+`src/heal.ts` keeps main green without a human. `heal` runs the suite on main and reverts the last ship when it is red. `release` runs the release and its health check after a merge, and rolls back and reverts when one of them fails. Both put the plan of the reverted ship back to Ready, with the failure as evidence. This is the driver with its own environment. No session runs any of it.
+
+```ts
+import type { Config } from './config.ts';
+
+export interface HealOpts { root: string; config?: Config; now?: () => number; log?: (line: string) => void }
+export type HealResult =
+  | { state: 'green'; main: string }
+  | { state: 'no-suite' }
+  | { state: 'reverted'; main: string; merge: string; plan: string; pushed: boolean; output: string }
+  | { state: 'red'; main: string; detail: string; output: string };
+export interface ReleaseOpts { root: string; config?: Config; approved?: string[]; now?: () => number; log?: (line: string) => void }
+export type ReleaseResult =
+  | { state: 'none' }
+  | { state: 'released' }
+  | { state: 'parked'; question: string; recommendation: string }
+  | { state: 'rolled-back'; step: 'release' | 'health'; output: string; rollback: 'ok' | 'failed' | 'none'; merge: string | null; pushed: boolean };
+export function lastShip(root: string): { merge: string; plan: string; planFile: string | null } | null;
+export function revertShip(root: string, why: string, now: number): { merge: string; plan: string; pushed: boolean } | { error: string };
+export function heal(opts: HealOpts): Promise<HealResult>;
+export function release(opts: ReleaseOpts): Promise<ReleaseResult>;
+```
+
+It uses `git`, `branchName` and `dropScratch` from `src/tree.ts`, `run` from `src/proof.ts`, `cleanEnv` from `src/env.ts`, `loadPlan` and `writePlan` from `src/plan.ts`, `safePath` from `src/paths.ts` and `readConfig` from `src/config.ts`. Read `src/tree.ts` and the signatures in `src/plan.ts` first. `git` of the tree module throws when git exits with anything but 0. Where a step below asks whether a git command succeeds, catch that.
+
+t28 adds `suite` and `deadlines.suite` to the config in this checkpoint, side by side with this task. A test builds its config as `{ ...defaults(), suite: <argv>, deadlines: { ...defaults().deadlines, suite: 60000 } }`, so it needs nothing of t28.
+
+What a ship looks like. `ship` (t20) merges a plan's branch `selfwind/<plan id>` into main with a merge commit whose message is `selfwind: ship <plan id>`, an empty line and `Plan: <the plan's path>`. On main the plan file had its checkpoints `open` before the merge, and the merge brings them in as `done`.
+
+In all four functions `root` is the repo root as an absolute path. `main` is the branch it has checked out: the output of `git symbolic-ref --quiet --short HEAD`, trimmed. On a detached HEAD that command fails, and `heal`, `release` and `revertShip` throw `the root has no branch checked out`; `lastShip` needs no branch. `config` defaults to `readConfig(root)`, and its errors throw, joined by `; `. `approved` defaults to `[]`, `now` to `Date.now`, and `log` does nothing.
+
+`lastShip(root)` is the last ship on main that is still in place, or null:
+
+- `merge` is the output of `git rev-list --first-parent --merges -n 1 HEAD`, trimmed. Empty gives null.
+- Its message is the output of `git log -1 --format=%B <merge>`. The first line must be `selfwind: ship <plan id>`, with a plan id that matches `^[a-z0-9][a-z0-9.-]*$`. Otherwise null: Selfwind reverts only what it merged itself.
+- `planFile` is what follows `Plan: ` on the first line of the message that starts with it, trimmed, when that passes `safePath` and ends in `.md`. Otherwise it is null.
+- Reverted already gives null: the output of `git log --first-parent --format=%B <merge>..HEAD` holds `This reverts commit <merge>`.
+
+`revertShip(root, why, now)` takes the last ship off main and puts its plan back to Ready. It never leaves a revert half done:
+
+1. `lastShip(root)` is null: `{ error: 'no ship to revert' }`.
+2. `git revert -m 1 --no-edit <merge>` in `root`. When it fails, run `git revert --abort`, ignore how that ends, and return `{ error: 'revert failed: <the message of the revert>' }`. The revert takes the plan file on main back to its `open` checkpoints.
+3. Back to Ready, so the next run builds the plan again from main: `dropScratch(root, <root>/.selfwind/work/<plan id>)`, then `git branch -D selfwind/<plan id>` in `root`. A worktree or a branch that is not there is fine.
+4. The evidence. Only when `planFile` is not null, the file is there in `root`, `loadPlan` gives a plan for it, and that plan has an `open` checkpoint: set the `evidence` of the first `open` checkpoint to `<ISO time of now>: reverted <the first 7 characters of merge>: <why>`. In `why` every run of white space becomes one space, the ends are trimmed, and it is cut to at most 300 characters. Write the file with `writePlan`, then `git add -- <planFile>` and `git commit -q -m 'selfwind: reopen <plan id>' -- <planFile>` in `root`. Naming the path keeps anything else that is staged out of the commit. In every other case nothing is written and there is no such commit.
+5. Push. With a remote (`git config --get remote.origin.url` succeeds), `git push origin refs/heads/<main>:refs/heads/<main>`. `pushed` says whether that push succeeded, and is false with no remote.
+6. `{ merge, plan, pushed }`.
+
+`heal(opts)`:
+
+1. `config.suite` is null: `no-suite`.
+2. The suite runs on the commit of main, never on the files of `root`, where a human may have work that is not committed. `dir` is `<root>/.selfwind/heal`: `dropScratch(root, dir)` for what an earlier run left, then `git worktree add --detach <dir> <main>`, then `run(config.suite, { cwd: dir, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite })`, then `dropScratch(root, dir)`, also after a throw.
+3. Exit code 0: `green`.
+4. Otherwise `revertShip(root, 'the suite is red on <main>: <the output>', now())`. An `error` gives `red` with it as `detail`. Otherwise `reverted`. Both carry the suite's `output`.
+
+`release(opts)` is called after a merge:
+
+1. `config.release` and `config.health` are both null: `none`.
+2. The gate: `config.gates` holds `release` and `approved` does not. The result is `parked` with a question and a recommendation, both non-empty, and nothing runs.
+3. `config.release`, when it is not null: `run(config.release, { cwd: root, timeoutMs: config.deadlines.use })`. It runs in `root` with the environment of the process, because a release needs the access that no session gets. Any result but exit code 0 rolls back, with `step: 'release'`, and the health check does not run.
+4. `config.health`, when it is not null, runs the same way. Any result but exit code 0 rolls back, with `step: 'health'`.
+5. `released`.
+
+Rolling back: `config.rollback`, when it is not null, runs the same way, and `rollback` is `'ok'` for exit code 0 and `'failed'` otherwise. With no rollback command it is `'none'`. Then, whatever the rollback did, `revertShip(root, 'the <step> command failed: <its output>', now())`. The result is `rolled-back` with the `output` of the step that failed, and `merge` and `pushed` from the revert, or null and false when it gave an `error`.
+
+`log` gets one line as each thing starts: `heal <main> suite`, `heal <main> revert`, `release <main> release`, `release <main> health`, `release <main> rollback`.
+
+`test/heal.test.ts`:
+
+- A test makes its repo in a fresh temp directory and removes it at the end: `git init -q`, then `user.name` `test`, `user.email` `test@example.invalid` and `core.autocrlf` `false` in the repo's own config. The first commit holds a `.gitignore` with `.selfwind/`, a `package.json` with `{"type":"module"}` and `plans/p1.md`, a plan with one `open` checkpoint that `check` accepts.
+- A ship, made by hand: `git checkout -q -b selfwind/p1`, write `feature.txt` and the plan file with its checkpoint `done`, commit, check the first branch out again, and `git merge --no-ff -q -m 'selfwind: ship p1' -m 'Plan: plans/p1.md' selfwind/p1`. A `done` checkpoint has a `commit` that is not null, and its criteria are `passed` with a non-empty `find`, `replace` and `evidence`. `json` and `planFor` in `test/run.test.ts`, lines 43 to 70, build such a plan text. Copy what you need: a test file imports nothing from another test file.
+- The suite of a test is one node command. Red while the ship is on main: `[process.execPath, '-e', "console.log('boom'); process.exit(require('node:fs').existsSync('feature.txt') ? 1 : 0)"]`. A release, a health check or a rollback is one too. One that leaves a trace writes a file outside the repo, with the path as an argument: `[process.execPath, '-e', "require('node:fs').writeFileSync(process.argv[1], 'v2')", <path>]`.
+- Every test passes its `config`, so none reads a config file.
+- The tests of the two criteria carry `revert` and `rollback` in their names:
+  - `revert`: `heal` on a red main gives `reverted` with the plan id and the merge's hash. `feature.txt` is gone from `root`. The branch `selfwind/p1` is gone. The head of main has the subject `selfwind: reopen p1`, and the commit before it has `Revert "selfwind: ship p1"`. The plan file on main has its checkpoint `open` with an evidence that holds `reverted` and the first 7 characters of the merge, and `loadPlan` reads it with no errors. A second `heal` gives `green`.
+  - `rollback`: a release that writes `v2` to a file outside the repo, a health check that exits 1 and a rollback that writes `v1` to that file. `release` gives `rolled-back` with `step: 'health'`, `rollback: 'ok'` and the merge's hash. The file holds `v1`, `feature.txt` is gone from `root`, and the plan file on main has its checkpoint `open` with an evidence that holds `reverted`.
+- One more test for each of these:
+  - A green main: `green`, and the head of main is the commit it was.
+  - No suite: `no-suite`, and nothing ran.
+  - A red main whose last merge is not a ship (the same merge with another subject), and a red main with no merge at all: `red` with the detail `no ship to revert`, and the head of main is the commit it was.
+  - Reverted already: with a suite that is always red, the first `heal` reverts and the second gives `red` with `no ship to revert` and leaves the head of main where it was.
+  - The suite runs on the commit and in the clean environment: with an untracked file in `root` that would turn the suite red, `heal` gives `green` and the file is still there. A suite that exits 1 when a variable is set that the test put into `process.env`, and took out at its end, is green. After `heal`, `<root>/.selfwind/heal` is not there.
+  - The plan's worktree: with `git worktree add -q .selfwind/work/p1 selfwind/p1` before the `heal`, the revert removes the directory and the branch.
+  - A remote: with a bare repo as `origin`, pushed after the ship, `heal` gives `pushed: true` and the remote's `refs/heads/<main>` is the head of main in `root`. With no remote `pushed` is false.
+  - `lastShip`: the merge's hash, the plan id and the plan's path for a ship. `planFile` is null when the message has no `Plan:` line or one with `../x.md`. Null for a merge with another subject, and null after the revert.
+  - No plan file to write: a ship whose message has no `Plan:` line is reverted with no `selfwind: reopen` commit, and the head of main is the revert.
+  - A revert that fails: a file in `root` that the revert would change has a change that is not committed. `revertShip` gives an `error` that starts with `revert failed`, the head of main is the commit it was, and no revert is in progress (`git status --porcelain` shows the one changed file).
+  - The evidence is one line of at most 300 characters after `reverted <hash>: `, also for a `why` of 1000 characters with line breaks in it.
+  - `release` with no `release` and no `health`: `none`.
+  - The gate: `gates: ['release']` parks and no command runs (the file outside the repo is not written). With `approved: ['release']` the release runs.
+  - A release that fails: `rolled-back` with `step: 'release'`, and the health check did not run (it would have written a file).
+  - No rollback command: `rollback: 'none'`, and the merge is reverted all the same. A rollback that exits 1: `rollback: 'failed'`, and the merge is reverted all the same.
+  - A release and a health check that pass: `released`, and the head of main is the commit it was.
+  - A detached HEAD throws `the root has no branch checked out` in `heal` and in `release`.
+  - `log`: a `heal` that reverts logs its two lines, and a `release` that rolls back logs its three, in order.
 
 ### t22
 
-`selfwind ship <plan>`, `selfwind heal`, and `selfwind demo --ship`, which does both against a local bare remote.
+Two commands and one more flag for the demo: `selfwind ship <plan>`, `selfwind heal`, and `selfwind demo --ship`, which carries a plan from Ready to a merge on the main of a local bare remote.
+
+Read these first: `src/ship.ts` and `src/heal.ts` (their exported types and what each state means), `src/cmd/run.ts` and `src/cmd/demo.ts`.
+
+`src/cmd/ship.ts`, `selfwind ship <plan> [--approve <gate>]`. The current directory is the repo root.
+
+```ts
+export const summary: string; // 'ship <plan> [--approve <gate>]: merge a done plan, check main, release'
+export function shipPlan(opts: { root: string; planFile: string; approved?: string[]; out: (line: string) => void }): Promise<number>;
+export function main(args: string[]): Promise<number>;
+```
+
+`shipPlan` does the three steps in order and returns the exit code. Every line goes to `out`, which is also the `log` of the three calls, and `approved` goes to `ship` and to `release`. A hash is printed as its first 7 characters.
+
+1. `ship({ root, planFile, approved, log: out })`:
+   - `shipped`: `shipped <plan id> <commit> on <main>`, with `, pushed` after it when `pushed` is true, and then ` (already)` when `already` is true. With `already` true `shipPlan` ends here with 0: the plan was shipped by an earlier call, and its main and its release were checked then.
+   - `not-ready`: `not ready <plan id>: <detail>`, and 1.
+   - `red`: `red <plan id>: the suite fails on selfwind/<plan id>`, then the output, and 1.
+   - `parked`: `parked <plan id>: <question>` and `recommendation: <recommendation>`, and 1.
+   - `failed`: `failed <plan id> <step>: <detail>`, and 1.
+2. `heal({ root, log: out })`:
+   - `green`: `green <main>`.
+   - `reverted`: `reverted <plan> <merge> on <main>`, with `, pushed` after it when `pushed` is true, and 1.
+   - `red`: `red <main>: <detail>`, and 1.
+   - `no-suite`: nothing is printed.
+3. `release({ root, approved, log: out })`:
+   - `none`: `no release`.
+   - `released`: `released`.
+   - `parked`: `parked <plan id>: <question>` and `recommendation: <recommendation>`, and 1.
+   - `rolled-back`: `rolled back after <step>: rollback <ok, failed or none>`, with `, reverted <merge>` after it when `merge` is not null, and 1.
+4. 0.
+
+`main`:
+
+- The first argument is the plan, and a backslash in it is read as a forward slash. After it `--approve <gate>` may stand any number of times. No plan, an argument it does not know, or a gate that is not `merge` or `release` prints `usage: selfwind ship <plan> [--approve <gate>]` to stderr and exits 2. A plan file that does not exist prints `cannot read <file>` to stderr and exits 2.
+- An approval is a human touch. For each gate of `--approve` that the config (`readConfig` of the current directory) has in its `gates`, `main` appends `{ kind: 'touch', at: Date.now(), plan: <plan id>, what: 'approve <gate>' }` to the ledger (`ledgerFile` and `append` of `src/ledger.ts`) before it ships. An approval of a gate the config does not have is passed on and logs nothing.
+- Then `shipPlan`, with an `out` that prints each line to stdout. Its code is the exit code. A throw prints its message to stderr and exits 1.
+
+`src/cmd/heal.ts`, `selfwind heal`: `heal({ root: <the current directory>, log })`, where `log` prints each line to stdout. It prints the same lines as step 2 of `shipPlan`, and for `no-suite` it prints `no suite in selfwind.config.json` to stderr. It exits 0 only for `green`: after a revert main is not checked again, so the code says that something was wrong. Any argument prints `usage: selfwind heal` to stderr and exits 2. A throw prints its message to stderr and exits 1. `summary` is `heal: run the suite on main and revert a red ship`.
+
+`src/cmd/demo.ts` gets `--ship`. Without it the command does what it did, line for line, and `test/demo.test.ts`, which is not yours, keeps passing: run it.
+
+- One line of the file is the pin of an earlier criterion, and `selfwind prove` needs it to occur exactly once: `const r = await runPlan({ root: dir, planFile: PLAN, log, ...extra });`. Leave it as it is.
+- The usage line is `usage: selfwind demo [--adapter fake] [--keep] [--ship]`, and `summary` is `demo [--adapter fake] [--keep] [--ship]: run the loop on a throwaway repo`.
+- With `--ship` the first commit holds a fourth file, `selfwind.config.json`: `{"suite":["node","--test","test/add.test.ts"],"release":["node","--version"],"health":["node","--test","test/add.test.ts"]}` and a line end.
+- With `--ship` the repo gets a remote after that commit. The bare repo is the directory `<dir>-remote.git`, next to the demo's directory `<dir>`: `git init -q --bare <it>`, `git remote add origin <it>` in the repo, and `git push -q origin HEAD:refs/heads/<main>`, where `<main>` is the branch the repo has checked out (`git symbolic-ref --short HEAD`: `master` or `main`, by the machine's git config).
+- With `--ship`, after the line `done 0001-add`: `shipPlan({ root: dir, planFile: PLAN, out: log })` from `./ship.ts`. When it returns 0, the demo reads `refs/heads/<main>` in the bare repo and in the demo's repo with `git rev-parse`. The same commit: one more line, `remote <main> <the first 7 characters of the commit>`. Another one prints `the remote does not have the merge` to stderr, and the exit code is 1. A plan that parked is not shipped. The exit code is 0 only when the plan is `done`, `shipPlan` returned 0 and the remote has the merge.
+- The bare repo is removed at the end with the demo's directory, in the same way, and stays with `--keep`. `kept <dir>` stays the last line.
+
+`test/ship-cmd.test.ts` starts the real entry point as a child process. The tests of the two criteria carry `demo ship` and `heal command` in their names:
+
+- `demo ship`: `selfwind demo --adapter fake --ship --keep` exits 0. Its output has, in this order, `done 0001-add`, a line that starts with `shipped 0001-add ` and ends with `, pushed`, `green <main>`, `released`, a line that starts with `remote <main> `, and `kept <dir>` as the last line. In the kept repo the head of main has the subject `selfwind: ship 0001-add` and two parents. In `<dir>-remote.git`, `refs/heads/<main>` is that commit and `git show <main>:src/add.ts` holds `export function add`. The ledger of the kept repo has one `shipped` line. The test removes both directories.
+- `heal command`: a repo with a ship made by hand, as in the fixture below, and a `selfwind.config.json` whose suite is red while the ship is on main. `selfwind heal` there exits 1 and prints a line that starts with `reverted p1 `, and `feature.txt` is gone. A second `selfwind heal` exits 0 and prints `green <main>`.
+- The fixture for the tests that need a repo of their own, in a fresh temp directory that the test removes: `git init -q`, then `user.name` `test`, `user.email` `test@example.invalid` and `core.autocrlf` `false` in the repo's own config. The first commit holds a `.gitignore` with `.selfwind/`, a `package.json` with `{"type":"module"}`, a `selfwind.config.json` and `plans/p1.md`, a plan with one `open` checkpoint. The plan's branch: `git checkout -q -b selfwind/p1`, write `feature.txt` and the plan file with its checkpoint `done`, commit, and check the first branch out again. A ship by hand is then `git merge --no-ff -q -m 'selfwind: ship p1' -m 'Plan: plans/p1.md' selfwind/p1`. A `done` checkpoint has a `commit` that is not null, and its criteria are `passed` with a non-empty `find`, `replace` and `evidence`. `json` and `planFor` in `test/run.test.ts`, lines 43 to 70, build such a plan text. Copy what you need: a test file imports nothing from another test file. A suite in a config file is `["node","-e","<code>"]`, such as `process.exit(require('node:fs').existsSync('feature.txt') ? 1 : 0)` for one that is red while the ship is on main.
+- One more test for each of these:
+  - `selfwind ship plans/p1.md` on the fixture, with a suite that is green, exits 0 and prints `shipped p1 `, `green <main>` and `no release`, in that order. A second run exits 0 and its `shipped` line ends with ` (already)`.
+  - `selfwind ship` with no argument, with `--bogus` after the plan, and with `--approve deploy` exits 2 with the usage line. A plan file that does not exist exits 2 with `cannot read`.
+  - A plan with an `open` checkpoint on its branch exits 1 with a line that starts with `not ready p1: `.
+  - The gate: with `"gates":["merge"]` in the config, `selfwind ship plans/p1.md` exits 1 with a `parked p1: ` line and a `recommendation: ` line, and main does not move. With `--approve merge` it exits 0, and the ledger has one `touch` line with `what` `approve merge`.
+  - A red suite on the branch exits 1 with `red p1: the suite fails on selfwind/p1`.
+  - A ship that turns main red: the suite is green in the plan's worktree and red in the one that `heal` makes, `process.exit(require('node:path').basename(process.cwd()) === 'heal' ? 1 : 0)`. `selfwind ship plans/p1.md` exits 1, prints a `shipped p1 ` line and then a `reverted p1 ` line, and `feature.txt` is gone from the repo.
+  - A release that fails its health check: a green suite and `"health":["node","-e","process.exit(1)"]` in the config. `selfwind ship plans/p1.md` exits 1 and prints `green <main>` and then a line that starts with `rolled back after health: rollback none, reverted `.
+  - `selfwind heal` with an argument exits 2 with its usage line. With no suite in the config it exits 1 with `no suite in selfwind.config.json`.
+  - `selfwind demo --ship` with `--adapter fake` and no `--keep` exits 0 and its last line starts with `remote `.
+  - `selfwind` with no arguments lists `ship` and `heal` with their summaries.
+
+`README.md`: the status line says checkpoint 6 of 7. The list of what works also names `selfwind ship <plan>`, `selfwind heal` and `selfwind demo --ship`, and says in one sentence that `ship` needs a `suite` command in `selfwind.config.json`. Nothing else in it changes.
 
 ### t23
 
@@ -888,11 +1139,14 @@ Every criterion starts as `failed`. `selfwind prove` is the only thing that sets
   {"id":"run-commit","task":"t18","claim":"A checkpoint is set to done only after proof, review and use hold, with its commit and numbers.","test":["node","--test","--test-name-pattern","done after proof","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Count a failed review as passed.","find":"if (verdict.pass) { st.review = 'passed'; return; }","replace":"if (true) { st.review = 'passed'; return; }"},"status":"passed","evidence":"2026-11-29T23:23:04.516Z test 1834 ms, changed run exit 1"},
   {"id":"run-seats","task":"t18","claim":"A limited reply moves the task to another seat and writes a limit line.","test":["node","--test","--test-name-pattern","seat rotation","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Fail the task on a limit.","find":"if (outcome === 'limited') {","replace":"if (outcome === 'limited' && false) {"},"status":"passed","evidence":"2026-11-29T23:23:07.249Z test 1372 ms, changed run exit 1"},
   {"id":"demo-fake","task":"t19","claim":"`selfwind demo --adapter fake` runs the loop on a throwaway repo and prints the ledger summary.","test":["node","--test","--test-name-pattern","demo","test/demo.test.ts"],"mutation":{"file":"src/cmd/demo.ts","intent":"Skip the run.","find":"const r = await runPlan({ root: dir, planFile: PLAN, log, ...extra });","replace":"const r: { state: 'done' } = { state: 'done' };"},"status":"passed","evidence":"2026-11-29T23:23:10.732Z test 2753 ms, changed run exit 1"},
-  {"id":"ship-green","task":"t20","claim":"A plan merges only when every checkpoint is done and the full suite is green.","test":["node","--test","--test-name-pattern","merge on green","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Merge without running the suite.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"ship-gate","task":"t20","claim":"A gate parks the merge with a question. No gate is the default.","test":["node","--test","--test-name-pattern","gate","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Ignore the gates.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"heal-revert","task":"t21","claim":"A red main reverts its last merge and puts the plan back to Ready.","test":["node","--test","--test-name-pattern","revert","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"Leave a red main alone.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"heal-rollback","task":"t21","claim":"A release whose health check fails is rolled back.","test":["node","--test","--test-name-pattern","rollback","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"Skip the rollback.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"ship-cmd","task":"t22","claim":"`selfwind demo --ship` merges a green plan into the main of a local remote.","test":["node","--test","--test-name-pattern","demo ship","test/ship-cmd.test.ts"],"mutation":{"file":"src/cmd/ship.ts","intent":"Exit 0 without merging.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ship-green","task":"t20","claim":"A plan merges only when every checkpoint is done and the full suite is green.","test":["node","--test","--test-name-pattern","merge on green","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Merge without running the suite.","find":"const suiteRun = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });","replace":"const suiteRun = { code: 0, output: '' };"},"status":"passed","evidence":"2026-11-30T00:03:56.703Z test 1535 ms, changed run exit 1"},
+  {"id":"ship-gate","task":"t20","claim":"A gate parks the merge with a question. No gate is the default.","test":["node","--test","--test-name-pattern","gate","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Ignore the gates.","find":"config.gates.includes('merge') || shippedBefore","replace":"false || shippedBefore"},"status":"passed","evidence":"2026-11-30T00:03:59.887Z test 1559 ms, changed run exit 1"},
+  {"id":"heal-revert","task":"t21","claim":"A red main reverts its last merge and puts the plan back to Ready.","test":["node","--test","--test-name-pattern","revert","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"Leave a red main alone.","find":"const rv = revertShip(root, detail, now());","replace":"const rv = { error: 'left alone' };"},"status":"passed","evidence":"2026-11-30T00:04:13.254Z test 7459 ms, changed run exit 1"},
+  {"id":"heal-rollback","task":"t21","claim":"A release whose health check fails is rolled back.","test":["node","--test","--test-name-pattern","rollback","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"Skip the rollback.","find":"if (config.rollback !== null) {","replace":"if (false) {"},"status":"passed","evidence":"2026-11-30T00:04:17.162Z test 2006 ms, changed run exit 1"},
+  {"id":"ship-cmd","task":"t22","claim":"`selfwind demo --ship` merges a green plan into the main of a local remote.","test":["node","--test","--test-name-pattern","demo ship","test/ship-cmd.test.ts"],"mutation":{"file":"src/cmd/ship.ts","intent":"Exit 0 without merging.","find":"const s = await ship({ root, planFile, approved, log: out });","replace":"const s = { state: 'shipped' as const, main: 'main', commit: '', already: true, pushed: false };"},"status":"passed","evidence":"2026-11-30T00:04:24.519Z test 4460 ms, changed run exit 1"},
+  {"id":"heal-cmd","task":"t22","claim":"`selfwind heal` exits 0 on a green main and 1 after it reverted a red one.","test":["node","--test","--test-name-pattern","heal command","test/ship-cmd.test.ts"],"mutation":{"file":"src/cmd/heal.ts","intent":"Exit 0 after a revert.","find":"const code = r.state === 'green' ? 0 : 1;","replace":"const code = r.state === 'green' || r.state === 'reverted' ? 0 : 1;"},"status":"passed","evidence":"2026-11-30T00:04:27.966Z test 1822 ms, changed run exit 1"},
+  {"id":"config-suite","task":"t28","claim":"The suite is a command of the config: null when none is given, and never an empty list.","test":["node","--test","--test-name-pattern","suite","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Do not read `suite` from the file.","find":"  if ('suite' in raw) {","replace":"  if (false && 'suite' in raw) {"},"status":"passed","evidence":"2026-11-30T00:04:28.192Z test 107 ms, changed run exit 1"},
+  {"id":"config-gates","task":"t28","claim":"A gate the config does not know is an error.","test":["node","--test","--test-name-pattern","unknown gate","test/config.test.ts"],"mutation":{"file":"src/config.ts","intent":"Accept any gate name.","find":"v.every((g) => typeof g === 'string' && GATES.includes(g));","replace":"v.every((g) => typeof g === 'string' && g.length > 0);"},"status":"passed","evidence":"2026-11-30T00:04:28.432Z test 117 ms, changed run exit 1"},
   {"id":"align-recommend","task":"t23","claim":"A question without a recommendation is refused.","test":["node","--test","--test-name-pattern","recommendation","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Accept a question without a recommendation.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"align-one-round","task":"t23","claim":"After one answered round, more questions are refused and the lead is asked for the plan.","test":["node","--test","--test-name-pattern","one round","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Allow a second round.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"status-states","task":"t24","claim":"Every plan is in exactly one of Ready, Building, Needs answer, Shipped.","test":["node","--test","--test-name-pattern","four states","test/status.test.ts"],"mutation":{"file":"src/status.ts","intent":"Report a plan with an open question as Building.","find":"","replace":""},"status":"failed","evidence":null},
@@ -945,6 +1199,18 @@ Known gaps, by design:
 - A reviewer's reply that `parseVerdict` cannot read counts as a failed review and sends every task of the checkpoint one level up.
 - A file that `promote` drops or refuses is reported to no one: it stays in the scratch, and the scratch is dropped.
 - With real sessions the loop has run the demo only: one task, one seat, the lowest level. A real limit, a real step-up and a real re-plan have not happened yet; those paths are tested with a fake `start`.
+- The suite is a command the repo declares as `suite` in `selfwind.config.json`. A repo with none does not ship: `ship` parks with that question. This repo has no config file yet; it needs one before `selfwind start` ships a change here (checkpoint 7).
+- The suite runs on the plan's branch before the merge and on main after it, never on the merge before it lands. Two plans that are each green and break each other reach main, and `heal` takes the second one off again.
+- A red suite on the plan's branch stops the ship and nothing takes the plan up from there: `ship` returns `red` with the output. A re-plan from that output is later work.
+- A gate, a missing suite and a second merge after a revert park with a question, and `selfwind ship <plan> --approve <gate>` is the only answer until `selfwind answer` comes with checkpoint 7. A park writes nothing.
+- A plan that was reverted goes back to Ready: its branch is deleted and the next run builds it again from main, at full price. The reason of the revert stands in the evidence of its first open checkpoint, which a reviewer gets and a builder does not.
+- The `shipped` line of a plan stays in the ledger when its merge is reverted, so a plan that ships twice has two.
+- `heal` and `release` take off only the newest merge on main's first-parent line, and only when `ship` made it. A red main after a human's commit, or after a second ship on top of the faulty one, is reported as `red` and left alone.
+- The merge and the revert are made in the repo root, on the branch that is checked out there. Git refuses either when a file it would change has a change that is not committed; the result then says so and nothing is half done. The revert and the reopened plan are pushed to main directly, also with a GitHub remote, where a protected branch refuses that.
+- The GitHub path of `ship` (push the branch, `gh pr create`, `gh pr merge`, pull) is tested with a fake `hub` and a local bare repo only. No test calls GitHub, and `selfwind ship` and `selfwind demo --ship` cannot take a fake `hub`. A pull request whose checks are still running fails at `pull-request`, and the next `selfwind ship` tries again.
+- `ship` does not fetch before it merges. A main that moved on the remote makes the push fail; the merge stays local and the next call pushes again, which fails until a human pulls.
+- `release`, `health` and `rollback` run in the repo root with the environment of the driver, each under the `use` deadline. Whether a release happened before a kill is not recorded: a killed `selfwind ship` that is run again finds the merge in place and stops there, without the check of main and without the release.
+- Three rules of checkpoint 6 have no test: `heal` removes its worktree also after a throw (`run` never rejects, so nothing throws there), `shipPlan` prints nothing when `heal` reports no suite (`ship` parks on that first), and the demo's exit 1 when the remote lacks the merge or the plan parks (the fake adapter gives no failing demo).
 
 Learned in checkpoint 1: seven reviews cost 624,435 tokens against 364,191 for the three builders. Five low-effort reviews each found one or two new points; one high-effort review found the rest in one pass. Review once at the higher level, then verify the fixes.
 
@@ -955,3 +1221,5 @@ Learned in checkpoint 3: every first proof was green at the lowest level again, 
 Learned in checkpoint 4: every first proof was green at the lowest level a third time, 10 of 10. The lead's own check of the files, before the proof, sent one task back. The builder of the skills had copied the hand-led work rules of its brief into the builder skill and guessed the fields of a checkpoint, because its task section pointed to a format in another task's section, which a builder does not get. A task section must carry what it points to. The same builder took the points back for 74,592 tokens, as reported for its resumed run; the fresh fix session after the review cost 103,893. The reviewer's prompt was the product itself, the reviewer skill and `reviewerBrief`, and `parseVerdict` read both replies. The first review found 5 points for 120,625 tokens, none a bug in the code, and a list of the points already queued for the fix kept those out of its reply. The second review got only the diff of the fix round and its points, and cost 46,651.
 
 Learned in checkpoint 5: every first proof was green a fourth time, 18 of 18: 14 at haiku/low, and the 4 of the driver at haiku/high, the level that task was finished on. The first lead session was cut off: a headless `claude -p` session stops its background sub-agents 10 minutes after the lead's last turn, and the builder of the driver, the largest task, was still checking its pins. Its files were there and green, a hand-over note in `.selfwind/lead/` said where it stood, and a second session had the task finished one level up for 113,279 tokens instead of starting again. A pin that takes the stop out of a loop makes its test go round until the time-out, 600 s in that builder's run; the test now fails at once when a done checkpoint is built again, and a builder caps every test run at 120 s. The lead's check of the driver before the proof found two things the plan did not ask for and eight paths without a test, and they went along in the same session. One review one level up still found 7 points for 121,115 tokens: 6 rules without a test and 1 scratch directory left behind, none a wrong result. The same builder took them back twice, for 143,463 and 146,695 tokens as reported for its resumed runs, and checking the fixes cost 47,483 and 27,940. The first real run of the loop was the `use` command: a real builder at haiku/low and a real reviewer at haiku/high carried the demo plan from Ready to done in 14 s for 61,697 tokens, with no human touch. That is one task on one seat at the lowest level; a real limit, a real step-up and a real re-plan have not happened yet.
+
+Learned in checkpoint 6: every first proof was green a fifth time, 8 of 8, and this time all of it at haiku/low, the two git-heavy modules included. Before the build the lead tried every git step in the clean environment with two probe scripts (the merge, the revert and its second run, a GitHub url that lands in a local bare repo through `insteadOf`, a commit of one named path) and wrote what it saw into Read first, and each task section named its tests one by one. The plan had no place where a repo says what its suite is, so a fourth task, t28, gave the config `suite`, `deadlines.suite` and the two known gates; it ran side by side with ship and heal, whose tests built their own config. The four builders took 54 s to 204 s each. The lead's check of the files sent two builders back once: ship still carried casts for config fields that had landed meanwhile, a park question that asked to merge without a suite, and a pin that ignored the suite's result where the intent takes the run out; the heal command got an exit code of its own line, so its pin changes the code and nothing else. One review one level up found 13 points for 189,300 tokens, again all rules without a test and none a wrong result. They were the rules that stand in the steps of a section and not in its list of tests: the throws, each `failed at`, each "in every other case". A test list is complete only when every throw, every failure state and every otherwise of the steps has a line in it. Ten points went back to the three builders, which were resumed side by side and added 18 tests in 39 s to 63 s each without touching a source file; three were declined into the known gaps. The second review read only the diff of that round, 322 lines, with the list of points, and passed for 61,200 tokens. The `use` command ran the whole line with real sessions: `selfwind demo --ship` took a plan from Ready to a merge on the main of a remote in 17 s for 76,635 tokens, with the suite on the branch, the merge, the push, the suite on main, the release and its health check, and no human touch. The revert, the rollback and the GitHub path have run in tests only.
