@@ -273,3 +273,33 @@ test('a plan that is not committed exits 1 with the message of runPlan', async (
     });
   });
 });
+
+test('a throw in a parallel run is printed with its prefix and counts as exit code 1', async () => {
+  // Neither plan is committed, so each run throws at once and no session starts.
+  await withRepo({}, async (root) => {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, PLAN), planFor(ONE_CP));
+    writeFileSync(join(root, 'plans', 'p2.md'), planFor(ONE_CP).replace('Plan p1', 'Plan p2'));
+    await withHome((home) => {
+      const r = cli(root, home, []);
+      assert.equal(r.status, 1, r.stderr);
+      assert.ok(r.stderr.includes('p1 the plan is not committed: plans/p1.md\n'), r.stderr);
+      assert.ok(r.stderr.includes('p2 the plan is not committed: plans/p2.md\n'), r.stderr);
+    });
+  });
+});
+
+test('parked questions print in file order, and an answered one is left out', async () => {
+  const questions = [
+    { id: 'zeta', question: 'First asked?', recommendation: 'Yes.', answer: null, asked_at: 1, answered_at: null },
+    { id: 'mid', question: 'Answered?', recommendation: 'No.', answer: 'Done.', asked_at: 1, answered_at: 2 },
+    { id: 'alpha', question: 'Second asked?', recommendation: 'Maybe.', answer: null, asked_at: 1, answered_at: null },
+  ];
+  await withRepo({ [PLAN]: planFor(ONE_CP), 'plans/p1.questions.json': `${JSON.stringify(questions, null, 2)}\n` }, async (root) => {
+    await withHome((home) => {
+      const r = cli(root, home, [PLAN]);
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(r.stdout, 'parked p1 zeta: First asked?\nrecommendation: Yes.\nparked p1 alpha: Second asked?\nrecommendation: Maybe.\n');
+    });
+  });
+});
