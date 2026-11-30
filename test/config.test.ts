@@ -156,6 +156,36 @@ test('text that is not a JSON object is an error', () => {
   }
 });
 
+test('plan pair: the default is claude-fable-5-2 at xhigh', () => {
+  const none = loadConfig(null);
+  assert.deepEqual(none.errors, []);
+  assert.deepEqual(none.config?.plan, ['claude-fable-5-2', 'xhigh']);
+  const absent = loadConfig('{"window_ms":7}');
+  assert.deepEqual(absent.errors, []);
+  assert.deepEqual(absent.config?.plan, ['claude-fable-5-2', 'xhigh']);
+});
+
+test('plan pair: a pair in the file replaces the default', () => {
+  const { config, errors } = loadConfig('{"plan":["m1","high"]}');
+  assert.deepEqual(errors, []);
+  assert.deepEqual(config?.plan, ['m1', 'high']);
+  assert.deepEqual(config?.ladder, DEFAULT_LADDER);
+});
+
+test('plan pair: a wrong shape is refused', () => {
+  for (const v of ['"m1"', '["m1"]', '["m1","high","x"]', '["m1","huge"]', '["m 1","high"]', '[1,"high"]']) {
+    const { config, errors } = loadConfig(`{"plan":${v}}`);
+    assert.equal(config, null, v);
+    assert.deepEqual(errors, ['plan must be a [model, effort] pair'], v);
+  }
+});
+
+test('plan pair: each default is a new pair', () => {
+  const a = defaults();
+  a.plan[0] = 'other';
+  assert.deepEqual(defaults().plan, ['claude-fable-5-2', 'xhigh']);
+});
+
 test('readConfig reads selfwind.config.json from the root, or gives the defaults', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-config-'));
   try {
