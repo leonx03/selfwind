@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,8 +13,9 @@ import type { Config } from '../src/config.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
 import { statusOf } from '../src/status.ts';
-import { queueAll, summary as queueSummary } from '../src/cmd/queue.ts';
+import { BUSY, holderLine, queueAll, summary as queueSummary } from '../src/cmd/queue.ts';
 import type { Deps } from '../src/cmd/start.ts';
+import { claim, endpointName, knock } from '../src/endpoint.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -316,7 +318,7 @@ test('the queue command prints its last line and its exit code', () => {
   const empty = mkdtempSync(join(tmpdir(), 'selfwind-queue-empty-'));
   try {
     const run = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], {
-      cwd: empty, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: home, USERPROFILE: home },
+      cwd: empty, encoding: 'utf8', windowsHide: true, timeout: 10000, env: { ...process.env, HOME: home, USERPROFILE: home },
     });
     const none = run(['queue']);
     assert.equal(none.status, 0, none.stderr);
@@ -381,7 +383,7 @@ test('the queue command exits 1 and counts a plan that stopped', async () => {
       mkdirSync(join(root, 'plans'), { recursive: true });
       writeFileSync(join(root, 'plans/a.md'), planFor('a1'));
       const r = spawnSync(process.execPath, [CLI, 'queue'], {
-        cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: home, USERPROFILE: home },
+        cwd: root, encoding: 'utf8', windowsHide: true, timeout: 10000, env: { ...process.env, HOME: home, USERPROFILE: home },
       });
       assert.equal(r.status, 1, r.stderr);
       const out = r.stdout.split('\n').filter((l) => l !== '');
@@ -401,7 +403,7 @@ test('the queue command prints an error of the queue itself on stderr and exits 
     // `plans` is a file, so the plans cannot be listed.
     writeFileSync(join(bad, 'plans'), 'not a directory\n');
     const r = spawnSync(process.execPath, [CLI, 'queue'], {
-      cwd: bad, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: home, USERPROFILE: home },
+      cwd: bad, encoding: 'utf8', windowsHide: true, timeout: 10000, env: { ...process.env, HOME: home, USERPROFILE: home },
     });
     assert.equal(r.status, 1);
     assert.ok(r.stderr.trim() !== '', 'stderr holds the error');
@@ -409,5 +411,253 @@ test('the queue command prints an error of the queue itself on stderr and exits 
   } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     rmSync(bad, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+interface Run { code: number | null; stdout: string; stderr: string }
+
+function cliEnv(home: string): NodeJS.ProcessEnv {
+  return { ...process.env, HOME: home, USERPROFILE: home };
+}
+
+// Starts the command without blocking this process. Ends by itself or is killed after 10 s.
+function spawnCli(args: string[], cwd: string, home: string): { child: ChildProcess; done: Promise<Run> } {
+  const child = spawn(process.execPath, [CLI, ...args], { cwd, windowsHide: true, timeout: 10000, env: cliEnv(home) });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stdout?.on('data', (d: string) => { stdout += d; });
+  child.stderr?.on('data', (d: string) => { stderr += d; });
+  const done = new Promise<Run>((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+  return { child, done };
+}
+
+async function runCli(args: string[], cwd: string, home: string): Promise<Run> {
+  return spawnCli(args, cwd, home).done;
+}
+
+function homeDir(): string {
+  return mkdtempSync(join(tmpdir(), 'selfwind-queue-home-'));
+}
+
+function removeDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+// Makes plan `id` done on a branch selfwind/<id>, as a session would leave it, and checks the first branch out again.
+function shipOnBranch(root: string, id: string, task: string): void {
+  const first = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+  mkdirSync(join(root, 'plans'), { recursive: true });
+  writeFileSync(join(root, 'plans', `${id}.md`), planFor(task));
+  git(root, ['add', '--', `plans/${id}.md`]);
+  git(root, ['commit', '-q', '-m', `plan ${id}`]);
+  const head = git(root, ['rev-parse', 'HEAD']).trim();
+  git(root, ['checkout', '-q', '-b', `selfwind/${id}`]);
+  writeFileSync(join(root, 'plans', `${id}.md`), planFor(task, true, head));
+  git(root, ['add', '--', `plans/${id}.md`]);
+  git(root, ['commit', '-q', '-m', `done ${id}`]);
+  git(root, ['checkout', '-q', first]);
+}
+
+test('one: with max 1 the queue carries one plan and leaves the next', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1'), 'plans/b.md': planFor('b1') }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await queueAll({ root, max: 1, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, [{ plan: 'a', state: 'shipped' }]);
+    assert.deepEqual(builderCalls(h).map((c) => c.task), ['a1']);
+  });
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1'), 'plans/b.md': planFor('b1') }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await queueAll({ root, max: 2, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, [{ plan: 'a', state: 'shipped' }, { plan: 'b', state: 'shipped' }]);
+  });
+});
+
+test('holder line: the root, the plan and the pid', () => {
+  assert.equal(holderLine('C:\\r', 'p1', 7), 'C:\\r p1 pid 7');
+  assert.equal(holderLine('C:\\r', '', 7), 'C:\\r pid 7');
+});
+
+test('busy: a queue that finds the line held exits 3 and names the holder', async () => {
+  const home = homeDir();
+  const s = settings();
+  try {
+    await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
+      const holder = await claim(endpointName(home, 'worker'), { info: () => 'somebody else' });
+      assert.ok(holder, 'the test holds the line');
+      try {
+        const r = await runCli(['queue'], root, home);
+        assert.equal(r.code, BUSY);
+        assert.equal(r.stderr, 'the line is busy: somebody else\n');
+        assert.equal(r.stdout, '');
+        assert.equal(git(root, ['branch', '--list', 'selfwind/a']).trim(), '');
+      } finally {
+        await holder.close();
+      }
+    });
+  } finally {
+    removeDir(home);
+  }
+});
+
+test('busy without a name: a holder that gives an empty line is still busy', async () => {
+  const home = homeDir();
+  const s = settings();
+  try {
+    await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
+      const holder = await claim(endpointName(home, 'worker'), { info: () => '' });
+      assert.ok(holder, 'the test holds the line');
+      try {
+        const r = await runCli(['queue'], root, home);
+        assert.equal(r.code, BUSY);
+        assert.equal(r.stderr, 'the line is busy\n');
+        assert.equal(r.stdout, '');
+      } finally {
+        await holder.close();
+      }
+    });
+  } finally {
+    removeDir(home);
+  }
+});
+
+test('released: when the queue command ends the line is free again', async () => {
+  const home = homeDir();
+  const empty = mkdtempSync(join(tmpdir(), 'selfwind-queue-empty-'));
+  try {
+    const r = await runCli(['queue'], empty, home);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, 'nothing to carry\n');
+    const again = await claim(endpointName(home, 'worker'), { info: () => '' });
+    assert.ok(again, 'the line is free');
+    await again.close();
+  } finally {
+    removeDir(home);
+    removeDir(empty);
+  }
+});
+
+test('released after an error: the line is free after an error of the queue itself', async () => {
+  const home = homeDir();
+  const bad = mkdtempSync(join(tmpdir(), 'selfwind-queue-bad-'));
+  try {
+    writeFileSync(join(bad, 'plans'), 'not a directory\n');
+    const r = await runCli(['queue'], bad, home);
+    assert.equal(r.code, 1);
+    const again = await claim(endpointName(home, 'worker'), { info: () => '' });
+    assert.ok(again, 'the line is free');
+    await again.close();
+  } finally {
+    removeDir(home);
+    removeDir(bad);
+  }
+});
+
+test('held while it carries: a knock during a carry gets the plan and the pid', async () => {
+  const home = homeDir();
+  const suite = [process.execPath, '-e', 'setTimeout(() => process.exit(0), 1500)'];
+  const s = settings({ suite });
+  try {
+    await withRepo(s.files, async (root) => {
+      shipOnBranch(root, 'a', 'a1');
+      const { child, done } = spawnCli(['queue'], root, home);
+      try {
+        const deadline = Date.now() + 20000;
+        const want = `${root} a pid ${child.pid}`;
+        let answer: string | null = null;
+        while (Date.now() < deadline) {
+          answer = await knock(endpointName(home, 'worker'));
+          if (answer === want) break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert.equal(answer, want);
+        const r = await done;
+        assert.equal(r.code, 0, r.stderr);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+      }
+    });
+  } finally {
+    removeDir(home);
+  }
+});
+
+test('the queue command with --one carries one plan and stops', async () => {
+  const home = homeDir();
+  const s = settings();
+  try {
+    await withRepo(s.files, async (root) => {
+      shipOnBranch(root, 'a', 'a1');
+      shipOnBranch(root, 'b', 'b1');
+
+      const one = await runCli(['queue', '--one'], root, home);
+      assert.equal(one.code, 0, one.stderr);
+      assert.equal(one.stdout.trimEnd().split('\n').at(-1), 'queue: 1 shipped, 0 parked, 0 stopped');
+      const states = Object.fromEntries(statusOf(root).map((p) => [p.id, p.state]));
+      assert.equal(states.a, 'Shipped');
+      assert.equal(states.b, 'Building');
+
+      const free = await claim(endpointName(home, 'worker'), { info: () => '' });
+      assert.ok(free, 'the line is free after a carry');
+      await free.close();
+
+      const second = await runCli(['queue', '--one'], root, home);
+      assert.equal(second.code, 0, second.stderr);
+      assert.equal(second.stdout.trimEnd().split('\n').at(-1), 'queue: 1 shipped, 0 parked, 0 stopped');
+
+      const third = await runCli(['queue', '--one'], root, home);
+      assert.equal(third.code, 0, third.stderr);
+      assert.equal(third.stdout, 'nothing to carry\n');
+    });
+  } finally {
+    removeDir(home);
+  }
+});
+
+test('the queue command exits 2 for arguments it does not know', async () => {
+  const home = homeDir();
+  const empty = mkdtempSync(join(tmpdir(), 'selfwind-queue-empty-'));
+  try {
+    const holder = await claim(endpointName(home, 'worker'), { info: () => 'x' });
+    assert.ok(holder, 'the test holds the line');
+    try {
+      for (const args of [['queue', '--two'], ['queue', '--one', 'x'], ['queue', '--one', '--one']]) {
+        const r = spawnSync(process.execPath, [CLI, ...args], {
+          cwd: empty, encoding: 'utf8', windowsHide: true, timeout: 10000, env: cliEnv(home),
+        });
+        assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`);
+        assert.ok(r.stderr.includes('usage: selfwind queue [--one]'), r.stderr);
+      }
+    } finally {
+      await holder.close();
+    }
+  } finally {
+    removeDir(home);
+    removeDir(empty);
+  }
+});
+
+test('selfwind with no arguments lists the new summary of queue', () => {
+  const home = homeDir();
+  const empty = mkdtempSync(join(tmpdir(), 'selfwind-queue-empty-'));
+  try {
+    const r = spawnSync(process.execPath, [CLI], {
+      cwd: empty, encoding: 'utf8', windowsHide: true, timeout: 10000, env: cliEnv(home),
+    });
+    assert.equal(r.status, 2, r.stderr);
+    assert.ok(
+      r.stderr.includes('queue [--one]: carry every ready plan, one after the other, or one plan only'),
+      r.stderr,
+    );
+  } finally {
+    removeDir(home);
+    removeDir(empty);
   }
 });
