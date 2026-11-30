@@ -15,7 +15,7 @@ Add a `version` subcommand to the `selfwind` CLI. Running `selfwind version` pri
 
 ```json
 [
-  {"id": "t1", "checkpoint": "c1", "title": "Version command and its test", "owns": ["src/cmd/version.ts", "test/version.test.ts"], "waits": [], "why": ""}
+  {"id":"t1","checkpoint":"c1","title":"Version command and its test","owns":["src/cmd/version.ts","test/version.test.ts"],"waits":[],"why":""}
 ]
 ```
 
@@ -40,7 +40,7 @@ Edge rules:
 
 ```json
 [
-  {"id": "c1", "title": "Version command", "delivers": "selfwind version prints the version from package.json and exits 0", "use": ["node", "bin/selfwind.ts", "version"], "status": "open", "commit": null, "evidence": null}
+  {"id":"c1","title":"Version command","delivers":"selfwind version prints the version from package.json and exits 0","use":["node","bin/selfwind.ts","version"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -55,20 +55,7 @@ Edge rules:
 
 ```json
 [
-  {
-    "id": "version-prints",
-    "task": "t1",
-    "claim": "selfwind version prints the version from package.json and exits 0.",
-    "test": ["node", "--test", "test/version.test.ts"],
-    "mutation": {
-      "file": "src/cmd/version.ts",
-      "intent": "Print the package name instead of the version.",
-      "find": "",
-      "replace": ""
-    },
-    "status": "failed",
-    "evidence": null
-  }
+  {"id":"version-prints","task":"t1","claim":"selfwind version prints the version from package.json and exits 0.","test":["node","--test","test/version.test.ts"],"mutation":{"file":"src/cmd/version.ts","intent":"Print the package name instead of the version.","find":"${pkg.version}","replace":"${pkg.name}"},"status":"failed","evidence":null}
 ]
 ```
 
