@@ -223,12 +223,19 @@ test('stop written: a plan that throws becomes a question with the message', asy
 });
 
 test('once: a plan whose ship is reverted is not carried a second time', async () => {
-  // The suite is green on the plan's branch, which has HEAD on a branch, and red on the detached
-  // check-out of main that heal runs it in.
-  const suite = [process.execPath, '-e', "try { require('node:child_process').execFileSync('git', ['symbolic-ref', '-q', 'HEAD'], { stdio: 'ignore' }); } catch { process.exit(1); }"];
-  const s = settings({ suite });
-  await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
-    const h = harness([]);
+  // The suite is green on the plan's branch, which has HEAD on a branch. On the detached check-out of
+  // main that heal runs it in, it is red while the file of a is there, so the ship of a is reverted.
+  const code = "const fs = require('node:fs'); let on = true; "
+    + "try { require('node:child_process').execFileSync('git', ['symbolic-ref', '-q', 'HEAD'], { stdio: 'ignore' }); } catch { on = false; } "
+    + "process.exit(!on && fs.existsSync('src/a1.js') ? 1 : 0)";
+  const s = settings({ suite: [process.execPath, '-e', code] });
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1'), 'plans/b.md': planFor('b1') }, async (root) => {
+    // The stop of a is its question, and so a waits. While b is built the question goes away, so a is
+    // Ready again, and only the queue's memory keeps it from a second round.
+    const h = harness([], (c) => {
+      if (c.task === 'b1') rmSync(join(root, questionsFile('a')), { force: true });
+      return buildOk(c);
+    });
     const lines: string[] = [];
     const deps = depsOf(h, s.config, lines);
     let rounds = 0;
@@ -237,8 +244,9 @@ test('once: a plan whose ship is reverted is not carried a second time', async (
       deps.log?.(line);
     };
     const result = await queueAll({ root, ...deps, log });
-    assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }]);
+    assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }, { plan: 'b', state: 'shipped' }]);
     assert.equal(builderCalls(h).filter((c) => c.task === 'a1').length, 1);
+    assert.equal(statusOf(root).find((p) => p.id === 'a')?.state, 'Ready');
   });
 });
 
@@ -327,4 +335,60 @@ test('a long reason is cut to 300 characters and its white space is single space
     assert.ok(!reason.includes('  '), reason);
     assert.ok(!/\s/.test(reason.replace(/ /g, '')), reason);
   });
+});
+
+test('an empty reason is written as no output', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, goalFile('a')), 'Add a thing\n');
+    const start: Start = async () => { throw new Error(''); };
+    const lines: string[] = [];
+    const result = await queueAll({ root, start, seats: SEAT, config: s.config, sleep: async () => {}, log: (line) => { lines.push(line); } });
+    assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }]);
+    const qa = readQuestions(root, 'a');
+    assert.equal(qa.length, 1);
+    assert.equal(qa[0].id, 'stopped');
+    assert.equal(qa[0].question, 'Plan a stopped: no output');
+  });
+});
+
+test('the queue command exits 1 and counts a plan that stopped', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-queue-home-'));
+  const s = settings();
+  try {
+    await withRepo(s.files, async (root) => {
+      // The plan file is written and not committed, so the plan stops before any session starts.
+      mkdirSync(join(root, 'plans'), { recursive: true });
+      writeFileSync(join(root, 'plans/a.md'), planFor('a1'));
+      const r = spawnSync(process.execPath, [CLI, 'queue'], {
+        cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: home, USERPROFILE: home },
+      });
+      assert.equal(r.status, 1, r.stderr);
+      const out = r.stdout.split('\n').filter((l) => l !== '');
+      assert.equal(out[0], 'queue a');
+      assert.equal(out[out.length - 1], 'queue: 0 shipped, 0 parked, 1 stopped');
+      assert.ok(readQuestions(root, 'a')[0].question.includes('the plan is not committed'));
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('the queue command prints an error of the queue itself on stderr and exits 1', () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-queue-home-'));
+  const bad = mkdtempSync(join(tmpdir(), 'selfwind-queue-bad-'));
+  try {
+    // `plans` is a file, so the plans cannot be listed.
+    writeFileSync(join(bad, 'plans'), 'not a directory\n');
+    const r = spawnSync(process.execPath, [CLI, 'queue'], {
+      cwd: bad, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+    assert.equal(r.status, 1);
+    assert.ok(r.stderr.trim() !== '', 'stderr holds the error');
+    assert.equal(r.stdout, '');
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(bad, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });
