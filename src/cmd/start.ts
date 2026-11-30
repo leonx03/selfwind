@@ -13,6 +13,7 @@ import { runPlan, skillBody } from '../run.ts';
 import type { Start } from '../run.ts';
 import { loadSeats, pickSeat, seatFile } from '../seats.ts';
 import type { Seat } from '../seats.ts';
+import { handOver, readyLine } from '../signal.ts';
 import { git } from '../tree.ts';
 import { shipPlan } from './ship.ts';
 
@@ -249,7 +250,7 @@ export async function main(args: string[]): Promise<number> {
   const log = (line: string): void => { process.stdout.write(`${line}\n`); };
   try {
     const { plan } = await startGoal({ root: process.cwd(), goal: args[0], log });
-    log(`ready ${plan}: selfwind queue carries it on`);
+    log(readyLine(plan, await handOver(process.cwd())));
     return 0;
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n`);
