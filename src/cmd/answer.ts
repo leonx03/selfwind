@@ -1,26 +1,23 @@
-import { answerQuestion, readQuestions, writeQuestions } from '../align.ts';
+import { answerQuestion, openQuestions, readQuestions, writeQuestions } from '../align.ts';
+import type { Question } from '../align.ts';
 import { append, ledgerFile } from '../ledger.ts';
-import { carry, printResult } from './start.ts';
-import type { CarryResult, Deps } from './start.ts';
 
-export const summary = 'answer <plan> <question id> <text> | --accept: answer a question and carry the plan on';
+export const summary = 'answer <plan> <question id> <text> | --accept: write an answer down for the queue';
 
 const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
-const GATE = /^ship-(merge|release)(-[0-9]+)?$/;
 const USAGE = 'usage: selfwind answer <plan> <question id> <text> | --accept';
 
-export async function answer(opts: { root: string; planId: string; questionId: string; text: string | null } & Deps): Promise<CarryResult | { state: 'refused'; detail: string }> {
-  const { root, planId, questionId, text, ...deps } = opts;
-  const now = deps.now ?? (() => Date.now());
+export type Answered = { state: 'answered'; open: Question[] } | { state: 'refused'; detail: string };
+
+// Writes the answer down and logs one human touch. Starts nothing: the queue carries the plan on.
+export function answer(opts: { root: string; planId: string; questionId: string; text: string | null; now?: () => number }): Answered {
+  const { root, planId, questionId, text } = opts;
+  const now = opts.now ?? (() => Date.now());
   const r = answerQuestion(readQuestions(root, planId), questionId, text, now());
   if ('error' in r) return { state: 'refused', detail: r.error };
   writeQuestions(root, planId, r.questions);
   append(ledgerFile(root), { kind: 'touch', at: now(), plan: planId, what: `answer ${questionId}` });
-  const m = text === null ? GATE.exec(questionId) : null;
-  const approved = m === null ? [] : [m[1]];
-  const q = r.questions.find((x) => x.id === questionId);
-  const answered = questionId.startsWith('park-') && q !== undefined && q.answer !== null ? { question: q.question, answer: q.answer } : undefined;
-  return carry({ ...deps, root, planId, approved, answered });
+  return { state: 'answered', open: openQuestions(r.questions) };
 }
 
 export async function main(args: string[]): Promise<number> {
@@ -44,12 +41,22 @@ export async function main(args: string[]): Promise<number> {
 
   const log = (line: string): void => { process.stdout.write(`${line}\n`); };
   try {
-    const r = await answer({ root: process.cwd(), planId, questionId, text, log });
+    const r = answer({ root: process.cwd(), planId, questionId, text });
     if (r.state === 'refused') {
       process.stderr.write(`${r.detail}\n`);
       return 1;
     }
-    return printResult(planId, r, log);
+    log(`answered ${planId} ${questionId}`);
+    if (r.open.length === 0) {
+      log(`ready ${planId}: selfwind queue carries it on`);
+      return 0;
+    }
+    for (const q of r.open) {
+      log(`parked ${planId} ${q.id}: ${q.question}`);
+      log(`recommendation: ${q.recommendation}`);
+    }
+    log(`answer: selfwind answer ${planId} <question id> <text> | --accept`);
+    return 0;
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n`);
     return 1;
