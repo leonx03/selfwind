@@ -533,3 +533,17 @@ test('a repo with no release writes the released line after no release', () => {
     assert.deepEqual(shipKinds(root), ['shipped p1', 'released p1']);
   });
 });
+
+test('shipped before the released line: the next call checks main, releases and writes it', () => withTrace((trace) => {
+  withRepo({ ...GREEN, release: traceRelease(trace) }, 'done', (root) => {
+    shipByHand(root);
+    git(root, ['branch', '-D', 'selfwind/p1']);
+    mkdirSync(join(root, '.selfwind'), { recursive: true });
+    writeFileSync(join(root, '.selfwind', 'ledger.jsonl'), `${JSON.stringify({ kind: 'shipped', at: 1, plan: 'p1', started_at: 1 })}\n`);
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(r.stdout.split('\n').includes('released'), r.stdout);
+    assert.equal(readFileSync(trace, 'utf8'), 'x');
+    assert.deepEqual(shipKinds(root), ['shipped p1', 'released p1']);
+  });
+}));

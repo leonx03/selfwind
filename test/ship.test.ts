@@ -647,3 +647,30 @@ test('found in place: started_at is the earliest line of the plan', () => withRe
   assert.equal(line.at, 5000);
   assert.equal(line.started_at, 1000);
 }));
+
+test('no branch: a ship that main holds writes no ledger line', () => withRepo(async (f) => {
+  makeBranch(f);
+  git(f.root, ['merge', '--no-ff', '-m', SUBJECT, '-m', BODY, 'selfwind/p1']);
+  git(f.root, ['branch', '-D', 'selfwind/p1']);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+  if (r.state !== 'shipped') return;
+  assert.equal(r.already, true);
+  assert.deepEqual(read(ledgerFile(f.root)), []);
+}));
+
+test('in place, push refused: failed at push, no shipped line, and the next call writes it', () => withRepo(async (f) => {
+  makeBranch(f);
+  git(f.root, ['merge', '--no-ff', '-m', SUBJECT, '-m', BODY, 'selfwind/p1']);
+  addBare(f);
+  git(f.root, ['remote', 'add', 'origin', join(f.dir, 'missing.git')]);
+  const failed = await ship(opts(f));
+  assert.equal(failed.state, 'failed');
+  if (failed.state !== 'failed') return;
+  assert.equal(failed.step, 'push');
+  assert.deepEqual(shippedLines(f), []);
+  git(f.root, ['remote', 'set-url', 'origin', f.bare]);
+  const again = await ship(opts(f));
+  assert.equal(again.state, 'shipped');
+  assert.equal(shippedLines(f).length, 1);
+}));
