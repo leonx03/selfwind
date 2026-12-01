@@ -12,6 +12,15 @@ const value = (name: string): string => {
 const LIMIT_TEXT = "You've hit your session limit · resets 3:45pm";
 const LIMIT_NO_RESET = "You've hit your session limit";
 const USAGE = { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 33, cache_creation_input_tokens: 44 };
+const FIVE = { utilization: 0.16, resetsAt: 4102444800, status: 'allowed' };
+const SEVEN = { utilization: 0.18, resetsAt: 4102531200, status: 'allowed' };
+const INIT = { type: 'system', subtype: 'init' };
+const SAID = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'fake done' }] } };
+const QUOTE = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: LIMIT_TEXT }] } };
+const limitEvent = (windows: unknown): unknown => ({
+  type: 'rate_limit_event',
+  rate_limit_info: { status: 'allowed', resetsAt: 4102444800, rateLimitType: 'five_hour', unifiedWindows: windows },
+});
 
 async function main(): Promise<void> {
   const out = value('--out');
@@ -26,13 +35,18 @@ async function main(): Promise<void> {
     const kid = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], { stdio: 'ignore', windowsHide: true });
     child = kid.pid ?? null;
   }
-  writeFileSync(out, JSON.stringify({ argv: args, env: process.env, stdin, pid: process.pid, child }));
+  writeFileSync(out, JSON.stringify({ argv: args, env: process.env, stdin, pid: process.pid, child, cwd: process.cwd() }));
 
   const reply = (obj: unknown, code: number): void => {
     process.stdout.write(JSON.stringify(obj));
     process.exitCode = code;
   };
   const base = { type: 'result', num_turns: 1, duration_ms: 5, total_cost_usd: 0.01, permission_denials: [] };
+  const done = { ...base, subtype: 'success', is_error: false, api_error_status: null, result: 'fake done', usage: USAGE };
+  const lines = (events: unknown[], code: number): void => {
+    process.stdout.write(events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    process.exitCode = code;
+  };
   switch (mode) {
     case 'ok':
       reply({ ...base, subtype: 'success', is_error: false, api_error_status: null, result: 'fake done', usage: USAGE }, 0);
@@ -48,6 +62,18 @@ async function main(): Promise<void> {
       break;
     case 'limit-no-reset':
       reply({ ...base, subtype: 'error', is_error: true, api_error_status: 429, result: LIMIT_NO_RESET, usage: {} }, 1);
+      break;
+    case 'stream':
+      lines([INIT, SAID, limitEvent({ five_hour: FIVE, seven_day: SEVEN }), done], 0);
+      break;
+    case 'stream-half':
+      lines([INIT, SAID, limitEvent({ five_hour: FIVE, seven_day: { utilization: 'much', resetsAt: 4102531200 } }), done], 0);
+      break;
+    case 'stream-broken':
+      lines([INIT, SAID, limitEvent({ five_hour: { utilization: -1, resetsAt: 4102444800 }, seven_day: null }), done], 0);
+      break;
+    case 'stream-quote':
+      lines([INIT, QUOTE], 1);
       break;
     case 'limit-plain':
       process.stdout.write(LIMIT_TEXT);
