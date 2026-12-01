@@ -1149,11 +1149,9 @@ test('plan review rewrite: the plan a lead rewrote after a failed review is the 
     const lines: string[] = [];
     const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
     assert.deepEqual(result, { state: 'shipped' });
-    inOrder(lines, [
-      'plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan rewritten after review',
-      'plan review round 2', 'plan review passed', 'c1 start-tasks t1',
-    ]);
-    assert.equal(planReviews(h).length, 2);
+    inOrder(lines, ['plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan rewritten after review', 'c1 start-tasks t1']);
+    assert.equal(lines.some((l) => l.startsWith('plan review round 2') || l.startsWith('plan review passed')), false);
+    assert.equal(planReviews(h).length, 1);
     assert.ok(builderCalls(h)[0].prompt.includes('Rewritten goal.'));
     assert.ok(git(root, ['show', 'HEAD:plans/0001-manual.md']).includes('Rewritten goal.'));
     assert.ok(git(root, ['log', '--format=%s']).split('\n').includes('selfwind: plan 0001-manual after review'));

@@ -1,15 +1,16 @@
-// The review of a new plan before its build. One fresh session with read-only tools reads the plan.
-// When it fails the plan, a lead rewrites it once and it is read once more. The build starts either way:
+// The review of a new plan before its build. One fresh session with read-only tools reads the plan once,
+// with the files its tasks own in its prompt. When it fails the plan, a lead rewrites it once. The build starts either way:
 // the review is a filter, the proof and the review of each checkpoint stay the gates.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SessionResult } from './adapters/claude-code.ts';
 import { checkNewPlan, readQuestions, readReply } from './align.ts';
-import { planFixBrief, planReviewBrief } from './brief.ts';
+import { fence, planFixBrief, planReviewBrief } from './brief.ts';
 import { bodyOf } from './cmd/plan.ts';
 import type { Config } from './config.ts';
 import { append, read } from './ledger.ts';
+import { loadPlan } from './plan.ts';
 import { skillBody } from './run.ts';
 import type { Start } from './run.ts';
 import { pickSeat } from './seats.ts';
@@ -17,7 +18,7 @@ import type { Seat } from './seats.ts';
 import { branchName, git } from './tree.ts';
 import { parseVerdict } from './verdict.ts';
 
-export type PlanReview = 'passed' | 'no-verdict' | 'failed';
+export type PlanReview = 'passed' | 'no-verdict' | 'rewritten' | 'failed';
 
 export interface ReviewOpts {
   root: string; planId: string; ledger: string; start: Start; seats: Seat[]; config: Config;
@@ -26,7 +27,7 @@ export interface ReviewOpts {
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HOUR_MS = 60 * 60 * 1000;
-const ROUNDS = 2;
+const FILES_MAX = 200000;
 const UNREADABLE = 'unreadable verdict';
 
 // True when the build of a plan has begun: a checkpoint of it parked once, or its branch exists.
@@ -73,6 +74,7 @@ async function session(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
     append(o.ledger, {
       kind: 'session', at, plan: o.planId, checkpoint: '', task: '', role: as, seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
+      ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
     });
     if (!r.limited) return r;
     append(o.ledger, { kind: 'limit', at: o.now(), seat: seat.name, until: r.resetAt ?? o.now() + HOUR_MS });
@@ -101,8 +103,44 @@ async function rewrite(o: ReviewOpts, planFile: string, text: string, reasons: s
   return false;
 }
 
-// Reads the plan before its build, at most twice, with one rewrite in between.
-// A plan that is not committed is not read: the build refuses it right after.
+// The files the tasks of a plan own, as they stand in `root` before the build: each once, in the order of the task records.
+// `shown` holds a file while its text still fits in what is left of FILES_MAX characters. `fresh` names a file that is not
+// there yet. `left` names a file that does not fit, that holds a NUL character or that cannot be read.
+// For a plan that breaks a rule of the plan check no file is read: its paths are not known to be safe.
+interface Owned { shown: { file: string; text: string }[]; fresh: string[]; left: string[] }
+
+function ownedFiles(root: string, planText: string): Owned {
+  const { plan, errors } = loadPlan(planText);
+  const files = plan !== null && errors.length === 0 ? [...new Set(plan.tasks.flatMap((t) => t.owns))] : [];
+  const owned: Owned = { shown: [], fresh: [], left: [] };
+  let room = FILES_MAX;
+  for (const file of files) {
+    let text: string;
+    try {
+      text = readFileSync(join(root, file), 'utf8');
+    } catch (e) {
+      ((e as { code?: string }).code === 'ENOENT' ? owned.fresh : owned.left).push(file);
+      continue;
+    }
+    if (text.includes('\0') || text.length > room) { owned.left.push(file); continue; }
+    room -= text.length;
+    owned.shown.push({ file, text });
+  }
+  return owned;
+}
+
+// The part of the prompt that hands those files to the reader, so it does not fetch them one by one.
+function filesSection(owned: Owned): string {
+  const names = (list: string[]): string => list.map((file) => `\`${file}\``).join(', ');
+  const parts = ['## Files\n\nThe files the tasks own, as they stand before the build.'];
+  if (owned.fresh.length > 0) parts.push(`Not there yet: ${names(owned.fresh)}`);
+  if (owned.left.length > 0) parts.push(`Not shown here: ${names(owned.left)}`);
+  for (const { file, text } of owned.shown) parts.push(`### ${file}\n\n${fence(text)}`);
+  return parts.join('\n\n') + '\n';
+}
+
+// Reads the plan once before its build. A lead rewrites a plan that fails its read, and nobody reads the rewrite:
+// the build starts either way. A plan that is not committed is not read: the build refuses it right after.
 export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
   const planFile = `plans/${o.planId}.md`;
   if (!committed(o.root, planFile)) {
@@ -111,29 +149,23 @@ export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
   }
   const [model, effort] = o.config.ladder[Math.min(1, o.config.ladder.length - 1)];
   const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan-reviewer', 'SKILL.md'), 'utf8'));
-  for (let round = 1; ; round++) {
-    const text = readFileSync(join(o.root, planFile), 'utf8').replace(/\r\n/g, '\n');
-    o.log(`plan review round ${round}`);
-    const r = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}`, model, effort);
-    const verdict = r.ok ? parseVerdict(r.text) : null;
-    if (verdict !== null && verdict.pass) {
-      o.log('plan review passed');
-      return 'passed';
-    }
-    const reasons = verdict === null ? [] : verdict.reasons.filter((reason) => reason.trim() !== '' && reason !== UNREADABLE);
-    if (reasons.length === 0) {
-      o.log('plan review: no verdict');
-      return 'no-verdict';
-    }
-    append(o.ledger, { kind: 'review', at: o.now(), plan: o.planId, checkpoint: '', reasons: reasons.join('\n') });
-    o.log(`plan review failed (${reasons.length})`);
-    if (round === ROUNDS) {
-      o.log('plan review: still failing, building as it is');
-      return 'failed';
-    }
-    if (!(await rewrite(o, planFile, text, reasons))) {
-      o.log('plan review: no rewrite, building as it is');
-      return 'failed';
-    }
+  const text = readFileSync(join(o.root, planFile), 'utf8').replace(/\r\n/g, '\n');
+  const owned = ownedFiles(o.root, text);
+  o.log(`plan review round 1: files shown ${owned.shown.length}, not there yet ${owned.fresh.length}, not shown ${owned.left.length}`);
+  const r = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}\n${filesSection(owned)}`, model, effort);
+  const verdict = r.ok ? parseVerdict(r.text) : null;
+  if (verdict !== null && verdict.pass) {
+    o.log('plan review passed');
+    return 'passed';
   }
+  const reasons = verdict === null ? [] : verdict.reasons.filter((reason) => reason.trim() !== '' && reason !== UNREADABLE);
+  if (reasons.length === 0) {
+    o.log('plan review: no verdict');
+    return 'no-verdict';
+  }
+  append(o.ledger, { kind: 'review', at: o.now(), plan: o.planId, checkpoint: '', reasons: reasons.join('\n') });
+  o.log(`plan review failed (${reasons.length})`);
+  if (await rewrite(o, planFile, text, reasons)) return 'rewritten';
+  o.log('plan review: no rewrite, building as it is');
+  return 'failed';
 }
