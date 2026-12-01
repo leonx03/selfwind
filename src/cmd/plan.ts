@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSession } from '../adapters/claude-code-open.ts';
-import { readConfig } from '../config.ts';
+import { modelsOf, readConfig } from '../config.ts';
 
 export const summary = 'plan "<idea>" [--print]: open a plan session for an idea';
 
@@ -76,7 +76,8 @@ export async function planSession(opts: { root: string; idea: string; print?: bo
   if (config === null) throw new Error(errors.join('; '));
   mkdirSync(join(opts.root, '.selfwind', 'drafts'), { recursive: true });
   const open: Open = opts.open ?? openSession;
-  return open({ prompt: text, cwd: opts.root, model: config.plan[0], effort: config.plan[1] });
+  const [model, effort] = modelsOf(config, 'planner')[0];
+  return open({ prompt: text, cwd: opts.root, model, effort });
 }
 
 export async function main(args: string[]): Promise<number> {

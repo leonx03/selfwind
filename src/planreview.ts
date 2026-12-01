@@ -8,6 +8,7 @@ import type { SessionResult } from './adapters/claude-code.ts';
 import { checkNewPlan, readQuestions, readReply } from './align.ts';
 import { fence, planFixBrief, planReviewBrief } from './brief.ts';
 import { bodyOf } from './cmd/plan.ts';
+import { modelsOf } from './config.ts';
 import type { Config } from './config.ts';
 import { append, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
@@ -81,12 +82,13 @@ async function session(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
   }
 }
 
-// A lead rewrites the plan with the reasons, from the lowest level up. True when a level gave a plan that
+// A lead rewrites the plan with the reasons, on each model of the planner in turn. True when one gave a plan that
 // passes the check and is not the plan as it stands; that plan is then committed.
 async function rewrite(o: ReviewOpts, planFile: string, text: string, reasons: string[]): Promise<boolean> {
   const prompt = `${skillBody('lead')}\n\n${planFixBrief(text, reasons)}`;
-  for (let level = 0; level < o.config.ladder.length; level++) {
-    const [model, effort] = o.config.ladder[level];
+  const planners = modelsOf(o.config, 'planner');
+  for (let level = 0; level < planners.length; level++) {
+    const [model, effort] = planners[level];
     o.log(`plan fix level ${level}`);
     const r = await session(o, 'lead', prompt, model, effort);
     if (!r.ok) continue;
@@ -152,7 +154,7 @@ export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
     o.log('plan review: the plan is not committed');
     return 'no-verdict';
   }
-  const [model, effort] = o.config.ladder[Math.min(1, o.config.ladder.length - 1)];
+  const [model, effort] = modelsOf(o.config, 'reviewer')[0];
   const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan-reviewer', 'SKILL.md'), 'utf8'));
   const text = readFileSync(join(o.root, planFile), 'utf8').replace(/\r\n/g, '\n');
   const owned = ownedFiles(o.root, text);

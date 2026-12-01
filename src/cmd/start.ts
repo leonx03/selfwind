@@ -5,7 +5,7 @@ import type { SessionResult } from '../adapters/claude-code.ts';
 import { addQuestions, approvals, checkNewPlan, goalFile, markUsed, openQuestions, parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions } from '../align.ts';
 import type { Asked, Question } from '../align.ts';
 import { fence, leadBrief } from '../brief.ts';
-import { readConfig } from '../config.ts';
+import { modelsOf, readConfig } from '../config.ts';
 import type { Config } from '../config.ts';
 import { append, ledgerFile, read, summary as ledgerSummary } from '../ledger.ts';
 import { loadPlan } from '../plan.ts';
@@ -121,8 +121,10 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
   const base = `${skillBody('lead')}\n\n${leadBrief(goal, answers)}`;
   let note: string | null = null;
 
-  for (let level = 0; level < d.config.ladder.length; level++) {
-    const [model, effort] = d.config.ladder[level];
+  const planners = modelsOf(d.config, 'planner');
+  const tries = Math.max(2, planners.length);
+  for (let level = 0; level < tries; level++) {
+    const [model, effort] = planners[Math.min(level, planners.length - 1)];
     const prompt = note === null ? base : `${base}\n## Last attempt\n\n${fence(note)}`;
     let r: SessionResult;
     for (;;) {

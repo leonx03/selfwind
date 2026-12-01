@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { startSession } from './adapters/claude-code.ts';
 import type { Role, SessionResult } from './adapters/claude-code.ts';
 import { builderBrief, fence, reviewerBrief } from './brief.ts';
-import { readConfig } from './config.ts';
+import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { append, ledgerFile, read, summary as ledgerSummary } from './ledger.ts';
@@ -109,6 +109,9 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   const start: Start = opts.start ?? startSession;
   const seats = opts.seats ?? readSeats();
   const config = opts.config ?? readCfg(root);
+  const builders = modelsOf(config, 'builder');
+  const reviewers = modelsOf(config, 'reviewer');
+  const leads = modelsOf(config, 'lead');
   const now = opts.now ?? (() => Date.now());
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const log = opts.log ?? (() => {});
@@ -184,7 +187,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     if (launches.length === 0) { pending = []; return; }
     const results = await Promise.all(launches.map(async (l) => {
       const at = now();
-      const [model, effort] = config.ladder[l.level];
+      const [model, effort] = builders[l.level];
       const r = await start({
         prompt: l.prompt, cwd: l.dir, model, effort, role: 'builder',
         seat: { name: l.seat.name, dir: l.seat.dir }, deadlineMs: move.deadlineMs,
@@ -280,7 +283,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const shown = filesSection(files, 'The files the diff names, as they stand after the build.', 'Not there any more');
     log(`review of ${cp.id}: files shown ${files.shown.length}, not there ${files.fresh.length}, not shown ${files.left.length}`);
     const said = plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => ({ task: t.id, lines: skipped.get(t.id) ?? [] }));
-    const [model, effort] = config.ladder[level];
+    const [model, effort] = reviewers[level];
     const at = now();
     const r = await start({
       prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff, said)}\n${shown}`,
@@ -338,10 +341,10 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const touches = ledgerSummary(read(ledger), planId).touches;
     const levels = tasks.map((t) => {
       const level = st.tasks.find((x) => x.id === t.id)?.level ?? 0;
-      const [m, e] = config.ladder[level];
+      const [m, e] = builders[level];
       return `${t.id} ${m}/${e}`;
     });
-    const [rm, re] = config.ladder[reviewLevel];
+    const [rm, re] = reviewers[reviewLevel];
     const evidence = `${new Date(now()).toISOString()}: ${proved} of ${criteria.length} criteria proved.`
       + ` Tokens ${tokens}, wall clock ${seconds} s, human touches ${touches}.`
       + ` Levels: ${[...levels, `reviewer ${rm}/${re}`].join(', ')}.`;
@@ -376,7 +379,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     replansBy.set(cp.id, count);
     const text = planText();
     const noteText = [...notes.entries()].map(([id, note]) => `${id}:\n${note}`).join('\n\n');
-    const top = config.ladder.length - 1;
+    const top = leads.length - 1;
     for (let level = 0; level <= top; level++) {
       for (;;) {
         const picked = pick();
@@ -384,7 +387,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
           await sleep(Math.max(0, picked.waitUntil - now()));
           continue;
         }
-        const [model, effort] = config.ladder[level];
+        const [model, effort] = leads[level];
         const at = now();
         const r = await start({
           prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered)}`,
@@ -447,7 +450,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     }
     let step: Step = 'continue';
     while (step === 'continue') {
-      const move = nextMove(st, now(), config);
+      const move = nextMove(st, now(), { builder: builders, reviewer: reviewers, deadlines: config.deadlines });
       log(`${cp.id} ${move.kind}${detailOf(move)}`);
       step = await carry(move, st, cp);
     }

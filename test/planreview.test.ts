@@ -22,7 +22,7 @@ const TWO_SEATS: Seat[] = [
   { name: 'b', harness: 'claude-code', dir: null },
 ];
 const LADDER: [string, string][] = [['haiku', 'low'], ['sonnet', 'high'], ['opus', 'high'], ['opus', 'max']];
-const CONFIG: Config = { ...defaults(), ladder: LADDER };
+const CONFIG: Config = { ...defaults(), ladder: LADDER, models: { planner: LADDER } };
 
 interface Call { role: string; cwd: string; prompt: string; model: string; effort: string; seat: string; deadlineMs: number }
 interface Harness { calls: Call[]; start: Start }
@@ -443,5 +443,38 @@ test('review turns: the turns of the reader and of the lead that rewrites go int
     const sessions = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e] : []));
     assert.deepEqual(sessions.map((e) => [e.role, e.turns]), [['plan-reviewer', 7], ['lead', undefined], ['lead', 3]]);
     assert.equal('turns' in sessions[1], false);
+  });
+});
+
+// The role and the pair of each session, in the order they started.
+const ranOn = (h: Harness): string[] => h.calls.map((c) => `${c.role} ${c.model}/${c.effort}`);
+
+test('reader pair: a new plan is read on the first pair of the reviewer list', async () => {
+  await withRepo(async (root) => {
+    const h = harness([verdict(true, [])]);
+    const config: Config = { ...defaults(), ladder: LADDER, models: { reviewer: [['r0', 'medium'], ['r1', 'max']] } };
+    assert.equal(await reviewPlan(optsOf(root, h, [], { config })), 'passed');
+    assert.deepEqual(ranOn(h), ['reviewer r0/medium']);
+  });
+});
+
+test('rewrite on the planner: the lead that rewrites a plan runs on each pair of the planner in turn', async () => {
+  // Without a list of its own the planner is the one pair of `plan`: one lead session, and no second one when it gives no plan.
+  await withRepo(async (root) => {
+    const h = harness([verdict(false, ['t1: a rule has no test.'])], ['I cannot fix this.']);
+    const lines: string[] = [];
+    const config: Config = { ...defaults(), ladder: LADDER, plan: ['p0', 'max'] };
+    assert.equal(await reviewPlan(optsOf(root, h, lines, { config })), 'failed');
+    assert.deepEqual(ranOn(h), ['reviewer sonnet/high', 'lead p0/max']);
+    assert.deepEqual(lines.slice(2), ['plan fix level 0', 'plan review: no rewrite, building as it is']);
+  });
+  // A planner list of two pairs: the second pair rewrites after the first gave no plan. The list of the lead is not used.
+  await withRepo(async (root) => {
+    const h = harness([verdict(false, ['t1: a rule has no test.'])], ['I cannot fix this.', planOne('Second goal.')]);
+    const config: Config = { ...defaults(), ladder: LADDER, models: { planner: [['p1', 'high'], ['p2', 'xhigh']], lead: [['l0', 'low']] } };
+    assert.equal(await reviewPlan(optsOf(root, h, [], { config })), 'rewritten');
+    assert.deepEqual(ranOn(h), ['reviewer sonnet/high', 'lead p1/high', 'lead p2/xhigh']);
+    assert.deepEqual(read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [`${e.role} ${e.model}/${e.effort}`] : [])),
+      ['plan-reviewer sonnet/high', 'lead p1/high', 'lead p2/xhigh']);
   });
 });

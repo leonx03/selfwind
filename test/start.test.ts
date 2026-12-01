@@ -106,7 +106,7 @@ async function withDir(body: (dir: string) => Promise<void>): Promise<void> {
 
 // The config the carry uses, and the same values as the repo's config file, which ship reads.
 function settings(over: Partial<Config> = {}, ladder: [string, string][] = TWO_LEVELS): { config: Config; files: Record<string, string> } {
-  const config: Config = { ...defaults(), ladder, suite: OK_SUITE, ...over };
+  const config: Config = { ...defaults(), ladder, models: { planner: ladder }, suite: OK_SUITE, ...over };
   const file = { ladder: config.ladder, suite: config.suite, gates: config.gates, release: config.release };
   return { config, files: { 'selfwind.config.json': `${JSON.stringify(file, null, 2)}\n` } };
 }
@@ -470,7 +470,7 @@ test('a limited lead on one seat sleeps until its reset and asks again', async (
 test('no level gives a plan: the goal parks on no-plan, and an answer starts a lead with it', async () => {
   const s = settings({}, ONE_LEVEL);
   await withRepo(s.files, async (root) => {
-    const h = harness(['I cannot plan this', planOne()]);
+    const h = harness(['I cannot plan this', 'I cannot plan this', planOne()]);
     const lines: string[] = [];
     const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
     assert.equal(result.state, 'parked');
@@ -479,7 +479,7 @@ test('no level gives a plan: the goal parks on no-plan, and an answer starts a l
     assert.equal(existsSync(join(root, `plans/${id}.md`)), false);
     const r = await answerAndCarry({ root, planId: id, questionId: 'no-plan', text: 'Make it one change.', ...depsOf(h, s.config, lines) });
     assert.deepEqual(r, { state: 'shipped' });
-    const prompt = leadCalls(h)[1].prompt;
+    const prompt = leadCalls(h)[2].prompt;
     assert.ok(prompt.includes('## Answers'));
     assert.ok(prompt.includes('Make it one change.'));
   });
@@ -1175,5 +1175,53 @@ test('plan review is no gate: a plan that fails its review and gets no rewrite i
     const failed = read(ledgerFile(root)).filter((e) => e.kind === 'review');
     assert.equal(failed.length, 1);
     assert.equal(failed[0].kind === 'review' ? `${failed[0].plan} ${failed[0].checkpoint}|${failed[0].reasons}` : '', '0001-manual |t1: a rule has no test.');
+  });
+});
+
+// The pair of each lead session, in the order they started.
+const leadPairs = (h: Harness): string[] => leadCalls(h).map((c) => `${c.model}/${c.effort}`);
+
+test('planner plans: the lead that plans a goal runs on the pair of plan when the planner has no list of its own', async () => {
+  const s = settings({ models: {}, plan: ['p0', 'max'] });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()]);
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(leadPairs(h), ['p0/max']);
+    const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'lead' && e.plan === id);
+    assert.equal(line?.kind === 'session' ? `${line.model}/${line.effort}` : '', 'p0/max');
+  });
+});
+
+test('planner twice: a planner of one pair plans a goal a second time with the errors of the first plan, and the goal parks after that', async () => {
+  const s = settings({ models: { planner: [['p0', 'max']] } });
+  await withRepo(s.files, async (root) => {
+    const bad = planOne().replace('"status": "failed"', '"status": "passed"');
+    const h = harness([bad, planOne()]);
+    const lines: string[] = [];
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(leadPairs(h), ['p0/max', 'p0/max']);
+    assert.ok(checkNewPlan(bad).length > 0);
+    assert.ok(leadCalls(h)[1].prompt.includes(`## Last attempt`));
+    assert.ok(leadCalls(h)[1].prompt.includes(checkNewPlan(bad).join('\n')));
+    inOrder(lines, ['align level 0', 'align level 1', 'planned ']);
+  });
+  // Two replies that are no plan: the goal parks on no-plan, and no third session starts.
+  await withRepo(s.files, async (root) => {
+    const h = harness(['I cannot plan this', 'Nor can I']);
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+    assert.equal(result.state === 'parked' ? result.questions[0].id : result.state, 'no-plan');
+    assert.deepEqual(leadPairs(h), ['p0/max', 'p0/max']);
+  });
+});
+
+test('planner in turn: a planner of more than one pair plans a goal once on each pair', async () => {
+  const s = settings({ models: { planner: [['p0', 'low'], ['p1', 'high'], ['p2', 'max']] } });
+  await withRepo(s.files, async (root) => {
+    const h = harness(['I cannot plan this', 'Nor can I', 'Neither can I']);
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+    assert.equal(result.state === 'parked' ? result.questions[0].id : result.state, 'no-plan');
+    assert.deepEqual(leadPairs(h), ['p0/low', 'p1/high', 'p2/max']);
   });
 });

@@ -4,7 +4,8 @@ import { initialState, nextMove } from '../src/moves.ts';
 import type { MoveCfg, State, TaskState } from '../src/moves.ts';
 
 const cfg: MoveCfg = {
-  ladder: ['cheap', 'middle', 'top'],
+  builder: ['cheap', 'middle', 'top'],
+  reviewer: ['first', 'last'],
   deadlines: { build: 1000, test: 2000, review: 3000, use: 4000 },
 };
 
@@ -27,7 +28,7 @@ test('order: a checkpoint goes build, promote, prove, review, use, commit and sk
     } else if (m.kind === 'prove') {
       s = { ...s, proof: 'passed' };
     } else if (m.kind === 'review') {
-      assert.equal(m.level, 1);
+      assert.equal(m.level, 0);
       s = { ...s, review: 'passed' };
     } else if (m.kind === 'use') {
       s = { ...s, use: 'passed' };
@@ -162,12 +163,13 @@ test('order: nextMove changes neither state nor cfg', () => {
   }
 });
 
-test('order: review level is one above the highest task level, at most the top', () => {
+test('review list: a checkpoint is reviewed at the level of its highest task, and at most at the last level of the reviewer list', () => {
   const mk = (levels: number[]): State =>
     withTasks(levels.map((l, i) => ({ id: `t${i}`, waits: [], level: l, phase: 'promoted' as const })), { proof: 'passed' });
-  assert.deepEqual(nextMove(mk([0, 1]), 0, cfg), { kind: 'review', level: 2, deadlineMs: cfg.deadlines.review });
-  assert.deepEqual(nextMove(mk([0]), 0, cfg), { kind: 'review', level: 1, deadlineMs: cfg.deadlines.review });
-  assert.deepEqual(nextMove(mk([2]), 0, cfg), { kind: 'review', level: 2, deadlineMs: cfg.deadlines.review });
+  assert.deepEqual(nextMove(mk([0]), 0, cfg), { kind: 'review', level: 0, deadlineMs: cfg.deadlines.review });
+  assert.deepEqual(nextMove(mk([0, 1]), 0, cfg), { kind: 'review', level: 1, deadlineMs: cfg.deadlines.review });
+  assert.deepEqual(nextMove(mk([2]), 0, cfg), { kind: 'review', level: 1, deadlineMs: cfg.deadlines.review });
+  assert.deepEqual(nextMove(mk([2]), 0, { ...cfg, reviewer: ['only'] }), { kind: 'review', level: 0, deadlineMs: cfg.deadlines.review });
 });
 
 test('order: prove and use do not wait for seats', () => {
@@ -276,4 +278,13 @@ test('parallel: seatsFreeAt not after now does not wait', () => {
 test('parallel: review waits for limited seats at seatsFreeAt', () => {
   const s = withTasks([{ id: 'a', waits: [], level: 0, phase: 'promoted' }], { proof: 'passed', seatsFreeAt: 5000 });
   assert.deepEqual(nextMove(s, 1000, cfg), { kind: 'wait-until', at: 5000 });
+});
+
+test('builder list: the last level of the builder list is the top, whatever the length of the reviewer list', () => {
+  const failed = (level: number): State => withTasks([{ id: 'a', waits: [], level, phase: 'failed' }]);
+  // Three builder levels and two reviewer levels: level 1 is not the top, level 2 is.
+  assert.deepEqual(nextMove(failed(1), 0, cfg), { kind: 'step-up', tasks: [{ id: 'a', level: 2 }] });
+  assert.deepEqual(nextMove(failed(2), 0, cfg), { kind: 're-plan', tasks: ['a'] });
+  // One builder level and two reviewer levels: level 0 is the top.
+  assert.deepEqual(nextMove(failed(0), 0, { ...cfg, builder: ['only'] }), { kind: 're-plan', tasks: ['a'] });
 });

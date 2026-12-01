@@ -2,7 +2,7 @@ export type Phase = 'todo' | 'built' | 'promoted' | 'failed';
 export type Step = 'todo' | 'passed' | 'failed';
 export interface TaskState { id: string; waits: string[]; level: number; phase: Phase }
 export interface State { tasks: TaskState[]; proof: Step; review: Step; use: Step; blamed: string[]; replans: number; seatsFreeAt: number | null }
-export interface MoveCfg { ladder: readonly unknown[]; deadlines: { build: number; test: number; review: number; use: number } }
+export interface MoveCfg { builder: readonly unknown[]; reviewer: readonly unknown[]; deadlines: { build: number; test: number; review: number; use: number } }
 export type Move =
   | { kind: 'start-tasks'; tasks: { id: string; level: number }[]; deadlineMs: number }
   | { kind: 'promote'; task: string }
@@ -28,7 +28,7 @@ export function initialState(tasks: { id: string; waits: string[] }[], replans =
 }
 
 export function nextMove(state: State, now: number, cfg: MoveCfg): Move {
-  const top = cfg.ladder.length - 1;
+  const top = cfg.builder.length - 1;
   const stepFailed = state.proof === 'failed' || state.review === 'failed' || state.use === 'failed';
   const known = new Set(state.tasks.map((t) => t.id));
   const blamedIds = state.blamed.filter((id) => known.has(id));
@@ -70,7 +70,7 @@ export function nextMove(state: State, now: number, cfg: MoveCfg): Move {
     const freeAt = state.seatsFreeAt;
     if (freeAt !== null && freeAt > now) return { kind: 'wait-until', at: freeAt };
     const highest = state.tasks.reduce((m, t) => Math.max(m, t.level), 0);
-    return { kind: 'review', level: Math.min(top, highest + 1), deadlineMs: cfg.deadlines.review };
+    return { kind: 'review', level: Math.min(cfg.reviewer.length - 1, highest), deadlineMs: cfg.deadlines.review };
   }
 
   if (state.use === 'todo') return { kind: 'use', deadlineMs: cfg.deadlines.use };
