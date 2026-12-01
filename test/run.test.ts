@@ -897,3 +897,77 @@ test('turns recorded: a session that gives its turns has them in its ledger line
     assert.deepEqual(sessionsOf(root).map((e) => `${e.role} ${'turns' in e ? e.turns : 'none'}`), ['builder none', 'reviewer none']);
   });
 });
+
+// A builder that builds its task and replies with the record of its pins and of what it skipped.
+function buildSaying(c: Call, skipped: string[]): SessionResult {
+  writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
+  return reply(json({ pins: [{ id: `${c.task}-run`, find: 'return 1;', replace: 'return 2;' }], skipped }));
+}
+
+// The lines of the section `## Skipped by the builders` of a reviewer's prompt, which stands directly before `## Diff`,
+// or null when no line of the prompt is that heading. The reviewer skill names the heading inside a sentence.
+function saidIn(prompt: string): string | null {
+  const m = /\n## Skipped by the builders\n\nThe lines between BEGIN DATA (\w+) and END DATA \1 [^\n]*\nBEGIN DATA \1\n([\s\S]*?)\nEND DATA \1\n\n## Diff\n/.exec(prompt);
+  if (m === null) assert.equal(prompt.split('\n').includes('## Skipped by the builders'), false);
+  return m === null ? null : m[2];
+}
+
+test('skipped shown: the reviewer of a checkpoint gets what the builders of its tasks skipped, in the order of the plan', async () => {
+  const spec: Spec = {
+    cps: [{ id: 'c1' }, { id: 'c2' }],
+    tasks: [{ id: 't1', cp: 'c1', waits: ['t2'] }, { id: 't2', cp: 'c1' }, { id: 't3', cp: 'c2' }],
+  };
+  const lines: Record<string, string[]> = {
+    t1: ['did not check Windows paths'],
+    t2: ['left the retry out', 'no test for an empty list'],
+    t3: [],
+  };
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'builder' ? buildSaying(c, lines[c.task]) : normal(c)));
+    assert.deepEqual(await runPlan(runOpts(root, start, defaults())), { state: 'done' });
+    assert.deepEqual(calls.filter((c) => c.role === 'builder').map((c) => c.task), ['t2', 't1', 't3']);
+    const reviews = calls.filter((c) => c.role === 'reviewer');
+    assert.equal(reviews.length, 2);
+    assert.equal(saidIn(reviews[0].prompt), 't1: did not check Windows paths\nt2: left the retry out\nt2: no test for an empty list');
+    assert.ok(reviews[0].prompt.indexOf('\n## Records\n') < reviews[0].prompt.indexOf('\n## Skipped by the builders\n'));
+    assert.equal(saidIn(reviews[1].prompt), null);
+    const plan = git(root, ['show', 'selfwind/p1:plans/p1.md']);
+    assert.equal(loadPlan(plan).plan?.checkpoints.every((c) => c.status === 'done'), true);
+    for (const kept of [plan, readFileSync(ledgerFile(root), 'utf8')]) {
+      assert.equal(kept.includes('did not check Windows paths') || kept.includes('left the retry out'), false);
+    }
+  });
+});
+
+test('skipped rebuilt: a task that is built again shows what its last build skipped, and nothing when that build skipped nothing', async () => {
+  const failOnce = (c: Call): SessionResult => (c.attempt === 0 ? reply(verdict(false, ['t1: a rule has no test'])) : normal(c));
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder') return buildSaying(c, [c.attempt === 0 ? 'first build: no test for zero' : 'second build: zero is tested, minus one is not']);
+      return c.role === 'reviewer' ? failOnce(c) : normal(c);
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS))), { state: 'done' });
+    const reviews = calls.filter((c) => c.role === 'reviewer');
+    assert.equal(reviews.length, 2);
+    assert.equal(saidIn(reviews[0].prompt), 't1: first build: no test for zero');
+    assert.equal(saidIn(reviews[1].prompt), 't1: second build: zero is tested, minus one is not');
+    // A failed review writes its reasons to the ledger and a note for the builder, and neither holds what was skipped.
+    for (const kept of [git(root, ['show', 'selfwind/p1:plans/p1.md']), readFileSync(ledgerFile(root), 'utf8')]) {
+      assert.equal(kept.includes('first build: no test for zero') || kept.includes('second build: zero is tested'), false);
+    }
+  });
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) return buildSaying(c, ['first build: no test for zero']);
+      return c.role === 'reviewer' ? failOnce(c) : normal(c);
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS))), { state: 'done' });
+    const reviews = calls.filter((c) => c.role === 'reviewer');
+    assert.equal(reviews.length, 2);
+    assert.equal(saidIn(reviews[0].prompt), 't1: first build: no test for zero');
+    assert.equal(saidIn(reviews[1].prompt), null);
+  });
+});

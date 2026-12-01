@@ -59,24 +59,38 @@ function fencedBlocks(lines: string[]): string[][] {
   return blocks;
 }
 
-function parseArray(text: string): unknown[] | null {
+// The reply of a builder: one record with its pins and what it skipped, or, as before, a bare list of pins.
+interface BuilderReply { pins: unknown[]; skipped: unknown[] }
+
+const SKIPPED_MAX = 20;
+const SKIPPED_LINE_MAX = 300;
+
+function parseJson(text: string): unknown {
   try {
-    const value: unknown = JSON.parse(text);
-    return Array.isArray(value) ? value : null;
+    return JSON.parse(text);
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-function pinList(text: string): unknown[] {
+// A list is a reply with nothing skipped. A record is a reply when it holds a list `pins`.
+function asReply(value: unknown): BuilderReply | null {
+  if (Array.isArray(value)) return { pins: value, skipped: [] };
+  if (typeof value !== 'object' || value === null) return null;
+  const { pins, skipped } = value as Record<string, unknown>;
+  if (!Array.isArray(pins)) return null;
+  return { pins, skipped: Array.isArray(skipped) ? skipped : [] };
+}
+
+// The last fenced block that reads as a reply, or else the whole text. A text that holds no reply gives two empty lists.
+function builderReply(text: string): BuilderReply {
   const normalized = normalize(text);
   const blocks = fencedBlocks(normalized.split('\n'));
   for (let i = blocks.length - 1; i >= 0; i--) {
-    const list = parseArray(blocks[i].join('\n'));
-    if (list !== null) return list;
+    const reply = asReply(parseJson(blocks[i].join('\n')));
+    if (reply !== null) return reply;
   }
-  const whole = parseArray(normalized.trim());
-  return whole === null ? [] : whole;
+  return asReply(parseJson(normalized.trim())) ?? { pins: [], skipped: [] };
 }
 
 export function parsePins(text: string, ids: string[]): Pin[] {
@@ -85,7 +99,7 @@ export function parsePins(text: string, ids: string[]): Pin[] {
     const known = new Set<string>(ids);
     const seen = new Set<string>();
     const pins: Pin[] = [];
-    for (const item of pinList(text)) {
+    for (const item of builderReply(text).pins) {
       if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
       const { id, find, replace } = item as Record<string, unknown>;
       if (typeof id !== 'string' || typeof find !== 'string' || typeof replace !== 'string') continue;
@@ -98,6 +112,24 @@ export function parsePins(text: string, ids: string[]): Pin[] {
       pins.push({ id, find, replace });
     }
     return pins;
+  } catch {
+    return [];
+  }
+}
+
+// What a builder says it skipped or did not check: the lines of `skipped` in its reply.
+// At most SKIPPED_MAX lines of at most SKIPPED_LINE_MAX characters, so a reply cannot flood the brief of the reviewer.
+export function parseSkipped(text: string): string[] {
+  try {
+    if (typeof text !== 'string') return [];
+    const lines: string[] = [];
+    for (const item of builderReply(text).skipped) {
+      if (typeof item !== 'string') continue;
+      const line = item.trim();
+      if (line === '' || /[\r\n]/.test(line)) continue;
+      if (lines.length < SKIPPED_MAX) lines.push(line.slice(0, SKIPPED_LINE_MAX));
+    }
+    return lines;
   } catch {
     return [];
   }

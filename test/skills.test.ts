@@ -61,7 +61,9 @@ test('skill reply: lead shows a list of questions with id, question and recommen
 
 test('skill reply: builder shows pins with id, find and replace on one line', () => {
   const { body } = split(read('builder'));
-  const pins = firstJson(body);
+  const reply = firstJson(body) as { pins: unknown; skipped: unknown };
+  assert.deepEqual(keysOf(reply), ['pins', 'skipped'], 'builder: the reply is a record with pins and skipped');
+  const pins = reply.pins;
   assert.ok(Array.isArray(pins) && pins.length >= 1, 'builder: at least one pin');
   for (const p of pins) {
     assert.deepEqual(keysOf(p), ['find', 'id', 'replace'], 'builder: fields');
@@ -69,6 +71,8 @@ test('skill reply: builder shows pins with id, find and replace on one line', ()
       assert.ok(typeof v === 'string' && v.length > 0 && !v.includes('\n'), 'builder: one-line non-empty strings');
     }
   }
+  assert.ok(Array.isArray(reply.skipped), 'builder: skipped is a list');
+  for (const line of reply.skipped as unknown[]) assert.equal(typeof line, 'string', 'builder: skipped lines are strings');
 });
 
 test('skill reply: reviewer shows a verdict object with verdict and reasons', () => {

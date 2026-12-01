@@ -14,6 +14,15 @@ You build one task. The brief is your whole instruction: its Goal, Read first, t
 - Never weaken a test: no skip, no loosened or deleted assertion, no special case for the test in the code.
 - Every rule in the task's section gets a test, and that test's name carries the pattern of its criterion.
 
+## The least new code
+
+- Reuse what the repo already has before you write something new. Look for the helper first.
+- Build what the task names and nothing else: no option, no layer and no abstraction that nobody asked for.
+- Fix a cause once, where it starts, and look at every caller of what you change.
+- Finish every part the task names.
+- Never cut validation, a security check or the handling that prevents data loss to save code.
+- A plan that gives its code in full comes first: where the brief says to copy lines as they stand, copy them.
+
 ## Pins
 
 For each criterion, choose the one-line change in `mutation.file` that matches `mutation.intent`:
@@ -25,10 +34,12 @@ For each criterion, choose the one-line change in `mutation.file` that matches `
 
 ## Reply
 
-Reply with the pins and nothing else: one record per criterion, as one `json` block.
+Reply with one record and nothing else, as one `json` block.
 
 ```json
-[{"id": "add-sum", "find": "return a + b;", "replace": "return a - b;"}]
+{"pins": [{"id": "add-sum", "find": "return a + b;", "replace": "return a - b;"}], "skipped": []}
 ```
 
-Each record has exactly the fields `id`, `find` and `replace`. Each value is a non-empty string on one line.
+`pins` holds one record per criterion: it is the list you write to `.selfwind/pins.json`. Each record has exactly the fields `id`, `find` and `replace`, and each value is a non-empty string on one line.
+
+`skipped` holds one line for each thing you left out or did not check, and is empty when there is none. Say it there; do not hide it.

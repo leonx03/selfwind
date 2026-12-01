@@ -109,7 +109,10 @@ export function builderBrief(planText: string, taskId: string): string {
   return parts.join('\n\n') + '\n';
 }
 
-export function reviewerBrief(planText: string, checkpointId: string, diff: string): string {
+// What the builder of one task said it skipped or did not check.
+export interface Skipped { task: string; lines: string[] }
+
+export function reviewerBrief(planText: string, checkpointId: string, diff: string, skipped: Skipped[] = []): string {
   const plan = readPlan(planText);
   const { lines, inBlock } = planLines(planText);
   const checkpoint = plan.checkpoints.find((c) => c.id === checkpointId);
@@ -120,12 +123,14 @@ export function reviewerBrief(planText: string, checkpointId: string, diff: stri
   const sections = tasks
     .map((t) => taskSection(lines, inBlock, t.id))
     .filter((s): s is string => s !== null);
+  const said = skipped.flatMap((s) => s.lines.map((line) => `${s.task}: ${line}`));
   const parts = [
     `# Reviewer brief: ${checkpoint.id} ${checkpoint.title}`,
     sectionOf(lines, inBlock, 'Goal'),
     sectionOf(lines, inBlock, 'Read first'),
     ['## Tasks', ...sections].join('\n\n'),
     `## Records\n\n${recordsBlock([['checkpoint', checkpoint], ['tasks', tasks], ['criteria', criteria]])}`,
+    ...(said.length > 0 ? [`## Skipped by the builders\n\n${fence(said.join('\n'))}`] : []),
     `## Diff\n\n${fence(diff)}`,
   ];
   return parts.join('\n\n') + '\n';

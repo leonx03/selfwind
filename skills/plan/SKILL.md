@@ -43,6 +43,7 @@ Name the later parts, in order, under "Next plans" in the section Review and han
 Write the plan in the form that the plan form file of the session brief describes under "Reply with the plan". Save it as the draft file of the session brief. On top of that form:
 
 - Goal is the intent the human agreed to.
+- Plan the smallest change that reaches the goal: reuse what the repo already has, and add no task for something nobody asked for.
 - Read first carries every rule of the repo that a builder needs. A builder reads nothing else: no `AGENTS.md`, no README.
 - A task section holds its signatures, its steps and the exact line a pin will change.
 - Every rule in a task section has a test line that names it: each refusal, each exit code, each "otherwise".
