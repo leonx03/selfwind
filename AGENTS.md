@@ -25,7 +25,7 @@ Every run logs all three. A change to Selfwind itself stays only if these number
 3. **The lead writes no code.** Tasks own their files, no two tasks in one checkpoint share a file, and tasks run in parallel unless the plan says why one waits.
 4. **Checkpoints.** Each one delivers something that works on its own, is checked, committed, and recorded in the plan with its evidence.
 5. **Proof, not trust.** Each acceptance criterion names one test and one one-line change that must make that test fail. Criteria start as failed. The lead checks the files, never a sub-agent's report. A fresh reviewer with no write tools grades the result. Then the change is used through its real entry point.
-6. **Start low, step up on fail.** The cheapest model and effort go first. A failed proof is the only reason to step up.
+6. **Start low, step up on fail.** The config says which models each role uses, and in which order: the planner, the lead, the builder, the reviewer. A role starts on its first one, and a failed proof is the only reason to step up. By default a lead, a builder and a reviewer start low, and the planner starts on a strong model, because a weak plan costs more in rebuilds than a strong one costs to write.
 7. **Nothing waits.** Every state has a deadline and an automatic next move: retry, step up, re-plan, park with a question. A question parks one item, never the line.
 8. **Self-healing.** The plan file, git and the board are the only state, so any run can be killed and a fresh session continues from the plan. A red main reverts itself. A failed release rolls itself back.
 9. **Merge and release are autonomous.** A green proof merges, a merge releases, a health check decides, rollback is automatic. A repo may declare gates in its config. The default is none.
@@ -65,7 +65,7 @@ Noted, not planned. Each becomes a board item once the board exists.
 
 ## Status
 
-Day one. The charter and the first plan, [`plans/0001-the-loop.md`](plans/0001-the-loop.md), are the only content.
+The loop works, and Selfwind builds itself with it. `selfwind daemon` carries a plan from Ready to a merged change without a human touch, and the plans in [`plans/`](plans/) say what was built and how each claim was proved. It has run on Windows only, with Claude Code as the harness. [`README.md`](README.md) says how to try it and how to use it.
 
 Build order: the loop and its leads first. The board, the GitHub sync and attach are windows onto the loop and come after it. Until the board exists, the plan files are the board.
 
@@ -87,3 +87,4 @@ Open questions:
 - [`anthropics/single-agent-loop-kit`](https://github.com/anthropics/single-agent-loop-kit): measure before and after, and keep a sub-agent only if the numbers say so.
 - [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill): an empty environment with an allowlist instead of redaction, one writer for shared state, only allowlisted files leave an agent's scratch directory, zero-dependency validators for machine-readable records, and two end states only: done, or incomplete with its reason.
 - [Safely scaling multi-agent teams with Claude Fable 5.2](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/): first claim owns the task, one branch per agent with a gated merge, an external check decides done, agents cannot read or change their own loop.
+- [`DietrichGebert/ponytail`](https://github.com/DietrichGebert/ponytail): solve the task with the least new code, reuse before writing, and say what was skipped. Written here in our own words.
