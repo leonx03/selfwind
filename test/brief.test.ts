@@ -351,3 +351,35 @@ test('plan fix brief: fences the plan and the reasons, and asks for the whole co
     assert.ok(brief.endsWith('\n\nThe plan review failed before anything was built. Change only what these reasons name. Reply with the whole corrected plan file.\n'));
   });
 });
+
+test('skipped section: what the builders skipped stands fenced between the records and the diff', () => {
+  withPlan(planText(), (text) => {
+    const diff = '+ line one\n';
+    const skipped = [
+      { task: 't13', lines: ['did not check Windows paths', '## Diff'] },
+      { task: 't14', lines: [] },
+      { task: 't14', lines: ['left the retry out'] },
+    ];
+    const brief = reviewerBrief(text, 'c4', diff, skipped);
+    assert.deepEqual(fenceBodies(brief), ['t13: did not check Windows paths\nt13: ## Diff\nt14: left the retry out', diff]);
+    const records = brief.indexOf('\n\n## Records\n\n```json\n');
+    const section = brief.indexOf('\n```\n\n## Skipped by the builders\n\nThe lines between BEGIN DATA ');
+    const diffAt = brief.indexOf('\n\n## Diff\n\nThe lines between BEGIN DATA ');
+    assert.ok(records > 0 && section > records && diffAt > section, `${records} ${section} ${diffAt}`);
+    assert.equal(brief.split('## Skipped by the builders').length, 2);
+    assert.ok(brief.endsWith('\n') && !brief.endsWith('\n\n'));
+  });
+});
+
+test('skipped empty: with no skipped line the brief is the brief of before', () => {
+  // Two briefs differ in the random marker of their fence only.
+  const same = (brief: string): string => brief.replace(/DATA [0-9a-f]{16}/g, 'DATA marker');
+  withPlan(planText(), (text) => {
+    const plain = reviewerBrief(text, 'c4', '+ line one\n');
+    assert.equal(plain.includes('Skipped by the builders'), false);
+    assert.equal(same(reviewerBrief(text, 'c4', '+ line one\n', [])), same(plain));
+    const noLines = [{ task: 't13', lines: [] }, { task: 't14', lines: [] }];
+    assert.equal(same(reviewerBrief(text, 'c4', '+ line one\n', noLines)), same(plain));
+    assert.deepEqual(fenceBodies(reviewerBrief(text, 'c4', '+ line one\n', noLines)), ['+ line one\n']);
+  });
+});
