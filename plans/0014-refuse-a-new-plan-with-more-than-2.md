@@ -58,7 +58,7 @@ Both tasks run side by side: they own different files. Each builder runs its own
 ```json
 [
   {"id":"c1-limit","task":"t1","claim":"checkNewPlan refuses a plan with more than 2 checkpoints or more than 5 tasks, naming the count and the limit, and accepts 2 and 5.","test":["node","--test","--test-name-pattern","plan limit","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Change the task limit from 5 to 50.","find":"const MAX_TASKS = 5;","replace":"const MAX_TASKS = 50;"},"status":"failed","evidence":null},
-  {"id":"c1-skill","task":"t2","claim":"The lead skill names the limits of 2 checkpoints and 5 tasks.","test":["node","--test","--test-name-pattern","lead limit","test/lead-limits.test.ts"],"mutation":{"file":"skills/lead/SKILL.md","intent":"Change the number of checkpoints in the sentence from 2 to 3.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"c1-skill","task":"t2","claim":"The lead skill names the limits of 2 checkpoints and 5 tasks.","test":["node","--test","--test-name-pattern","lead limit","test/lead-limits.test.ts"],"mutation":{"file":"skills/lead/SKILL.md","intent":"Change the number of checkpoints in the sentence from 2 to 3.","find":"A new plan has at most 2 checkpoints","replace":"A new plan has at most 3 checkpoints"},"status":"failed","evidence":null}
 ]
 ```
 
