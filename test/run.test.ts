@@ -1087,3 +1087,54 @@ test('roomier seat: a run sends a session to the seat with the most room, from t
     assert.deepEqual(calls.map((c) => c.seat), [first, second, second, second]);
   });
 });
+
+// Every role of a run has a list of its own here, and the ladder holds one pair that no session may run on.
+const OWN_LISTS: Config = {
+  ...defaults(),
+  ladder: [['ladder-model', 'max']],
+  models: {
+    builder: [['b0', 'low'], ['b1', 'high']],
+    reviewer: [['r0', 'medium'], ['r1', 'max'], ['r2', 'xhigh']],
+    lead: [['l0', 'low'], ['l1', 'xhigh']],
+  },
+};
+// The pairs the sessions of one role ran on, in the order they started.
+const pairsOf = (calls: Call[], role: Role): string[] => calls.filter((c) => c.role === role).map((c) => `${c.model}/${c.effort}`);
+
+// A run in which the first review fails: the task is built at level 0 and at level 1, and reviewed after each build.
+async function twoRounds(): Promise<{ calls: Call[]; evidence: string; sessions: string[] }> {
+  const calls: Call[] = [];
+  let evidence = '';
+  let sessions: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart(calls, (c) => (c.role === 'reviewer' && c.attempt === 0 ? reply(verdict(false, ['t1: wrong'])) : normal(c)));
+    assert.deepEqual(await runPlan(runOpts(root, start, OWN_LISTS)), { state: 'done' });
+    evidence = loadPlan(git(root, ['show', `selfwind/p1:${PLAN}`])).plan?.checkpoints[0].evidence ?? '';
+    sessions = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [`${e.role} ${e.model}/${e.effort}`] : []));
+  });
+  return { calls, evidence, sessions };
+}
+
+test('own list builder: a task is built on the first pair of the builder list, and on the next pair after a failed review', async () => {
+  const { calls } = await twoRounds();
+  assert.deepEqual(pairsOf(calls, 'builder'), ['b0/low', 'b1/high']);
+});
+
+test('own list reviewer: a checkpoint is reviewed on the pair of the reviewer list at the level of its highest task, and its evidence names the pairs', async () => {
+  const { calls, evidence, sessions } = await twoRounds();
+  assert.deepEqual(pairsOf(calls, 'reviewer'), ['r0/medium', 'r1/max']);
+  assert.match(evidence, / Levels: t1 b1\/high, reviewer r1\/max\.$/);
+  assert.deepEqual(sessions, ['builder b0/low', 'reviewer r0/medium', 'builder b1/high', 'reviewer r1/max']);
+});
+
+test('own list lead: a task that fails on the last pair of the builder list is re-planned on each pair of the lead list', async () => {
+  const calls: Call[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart(calls, (c) => (c.role === 'builder' ? reply('boom', { ok: false }) : normal(c)));
+    const r = await runPlan(runOpts(root, start, OWN_LISTS));
+    assert.equal(r.state, 'parked');
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['b0/low', 'b1/high']);
+  assert.deepEqual(pairsOf(calls, 'lead'), ['l0/low', 'l1/xhigh']);
+  assert.deepEqual(pairsOf(calls, 'reviewer'), []);
+});
