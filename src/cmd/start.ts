@@ -9,6 +9,7 @@ import { readConfig } from '../config.ts';
 import type { Config } from '../config.ts';
 import { append, ledgerFile, read, summary as ledgerSummary } from '../ledger.ts';
 import { loadPlan } from '../plan.ts';
+import { buildBegun, reviewPlan } from '../planreview.ts';
 import { runPlan, skillBody } from '../run.ts';
 import type { Start } from '../run.ts';
 import { loadSeats, pickSeat, seatFile } from '../seats.ts';
@@ -215,6 +216,7 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   if (!existsSync(join(root, planFile))) {
     if ((await align(root, planId, d, ledger)) === 'parked') return parkedState(root, planId, d.log);
   }
+  if (!buildBegun(root, planId)) await reviewPlan({ root, planId, ledger, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log });
 
   const parks = parkAnswers(readQuestions(root, planId));
   const last = parks[parks.length - 1];
