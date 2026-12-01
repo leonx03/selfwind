@@ -49,6 +49,14 @@ const SKILL = [
   '`pins` holds one record per criterion: it is the list you write to `.selfwind/pins.json`. Each record has exactly the fields `id`, `find` and `replace`, and each value is a non-empty string on one line.',
   '',
   '`skipped` holds one line for each thing you left out or did not check, and is empty when there is none. Say it there; do not hide it.',
+  '',
+  '`actions` is a third field, and you add it only when your task needs a step that only a human can do (create an account, log in, a first publish by hand, a setting on a web page) and the brief does not name it. Never do such a step yourself and never ask for a key. Each record names the action, says why only a human can do it and gives its steps:',
+  '',
+  '```json',
+  '{"pins": [], "skipped": [], "actions": [{"id": "first-publish", "what": "Publish the package to npm for the first time.", "why": "Only the owner of the npm account can log in to it.", "steps": [{"kind": "run", "command": ["npm", "login"], "login": true}, {"kind": "run", "command": ["npm", "publish"], "destructive": true}, {"kind": "run", "command": ["npm", "logout"], "logout": true}]}]}',
+  '```',
+  '',
+  'A step is `run` (`command`, a list), `open` (`url`, and a list `fill` of `field` and `value`) or `ask` (`name` and `prompt`; later steps use the value as `{name}`). Selfwind asks the human one question about each action, and the human starts it.',
 ];
 
 test('builder skill: the file is this text, line for line', () => {

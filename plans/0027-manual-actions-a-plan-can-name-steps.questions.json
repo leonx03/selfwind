@@ -1,0 +1,26 @@
+[
+  {
+    "id": "size",
+    "question": "This goal is two pieces of work, and a plan holds at most 5 tasks. Piece 1: the file plans/<id>.actions.json with its three kinds of steps (run, open, ask) and the command selfwind act that runs it, with the rerun at the failed step, --dry-run, y/N before a destructive step, and the refusal when an agent starts it. Piece 2: a plan names its manual actions, Selfwind asks \"script it or do it yourself\" as soon as the plan is written, and the answer writes that file or prints the steps as a list. Build piece 1 now and piece 2 as the next plan, or both in this one plan?",
+    "recommendation": "Piece 1 now, piece 2 as the next plan. Your \"works when\" is about selfwind act alone, so piece 1 can be proved on its own, and you can run a hand-written actions file with it as soon as it ships. This plan's hand over will hold the goal for piece 2, ready for selfwind start. Both in one plan fills all 5 tasks and changes add, answer and the queue in the same plan as the new command, so one failed proof holds back everything.",
+    "answer": "Both pieces in this one plan. And a manual action does not only come from the plan: a builder (or any session of the build) can find during the build that a step needs a human. Then the same thing happens: one question with what the action is, why only a human can do it, and \"script it or do it yourself\", and the question parks only this plan; the queue goes on.",
+    "asked_at": 1796160701467,
+    "answered_at": 1796161010431
+  },
+  {
+    "id": "logout",
+    "question": "A step fails after the action has logged in, for example npm login worked and npm publish failed. Should selfwind act run the action's log-out step before it stops? Then no login stays behind on the machine where the agents run, and the rerun does the log-in step again before it goes on at the failed step. Or should it stay logged in, so that the rerun goes on at the failed step and repeats nothing?",
+    "recommendation": "Log out before it stops, and log in again on the rerun. A login that stays behind is standing access within reach of the agents on that machine, which charter rule 17 rules out. The price is one more login for each rerun.",
+    "answer": "Log out at once: before it stops after a failed step, and as the last step when it succeeds. The rerun logs in again and goes on at the failed step.",
+    "asked_at": 1796160701467,
+    "answered_at": 1796161010506
+  },
+  {
+    "id": "no-plan",
+    "question": "No lead wrote a plan that passes the check for this goal. What should change about the goal?",
+    "recommendation": "State the goal more narrowly: one change, and how to tell that it works.",
+    "answer": "Goal unchanged; the planner ran out of time (two tries of 600 s). deadlines.review is now 30 minutes.",
+    "asked_at": 1796162211916,
+    "answered_at": 1796162515384
+  }
+]

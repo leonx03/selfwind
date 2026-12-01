@@ -2,6 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSession } from './adapters/claude-code.ts';
+import { actionQuestion } from './actions.ts';
+import { addQuestions, readQuestions, writeQuestions } from './align.ts';
 import type { Role, SessionResult } from './adapters/claude-code.ts';
 import { builderBrief, fence, reviewerBrief } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
@@ -23,7 +25,7 @@ import { loadSeats, pickSeat, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
 import { BIN } from './self.ts';
 import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
-import { parsePins, parseSkipped, parseVerdict } from './verdict.ts';
+import { parseActions, parsePins, parseSkipped, parseVerdict } from './verdict.ts';
 
 export type Start = (opts: {
   prompt: string; cwd: string; model: string; effort: string; role: Role;
@@ -225,6 +227,13 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     });
     const pins = parsePins(replies.get(taskId) ?? '', plan.criteria.filter((c) => c.task === taskId).map((c) => c.id));
     skipped.set(taskId, parseSkipped(replies.get(taskId) ?? ''));
+    // An action a builder names becomes one question, unless its question is there already from an earlier build.
+    const asked = new Set(readQuestions(root, planId).map((q) => q.id));
+    const fresh = parseActions(replies.get(taskId) ?? '').filter((a) => !asked.has(`action-${a.id}`));
+    if (fresh.length > 0) {
+      writeQuestions(root, planId, addQuestions(readQuestions(root, planId), fresh.map((a) => actionQuestion(a)), now()));
+      for (const a of fresh) log(`${task.checkpoint} action ${a.id}`);
+    }
     if (pins.length > 0) {
       for (const pin of pins) {
         const c = plan.criteria.find((x) => x.id === pin.id);

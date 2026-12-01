@@ -1,3 +1,4 @@
 {
-  "suite": ["node", "--test", "test/*.test.ts"]
+  "suite": ["node", "--test", "test/*.test.ts"],
+  "deadlines": { "review": 1800000 }
 }

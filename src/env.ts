@@ -20,6 +20,7 @@ const FIXED: Record<string, string> = {
   GIT_CONFIG_GLOBAL: WIN ? 'NUL' : '/dev/null',
   GCM_INTERACTIVE: 'never',
   NO_COLOR: '1',
+  SELFWIND_FACTORY: '1',
 };
 
 function sameName(a: string, b: string): boolean {
