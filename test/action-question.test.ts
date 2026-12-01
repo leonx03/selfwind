@@ -16,7 +16,7 @@ import { ledgerFile, read } from '../src/ledger.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
 import { answer } from '../src/cmd/answer.ts';
-import { carry } from '../src/cmd/start.ts';
+import { askPlanActions, carry } from '../src/cmd/start.ts';
 import type { CarryResult, Deps } from '../src/cmd/start.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -239,6 +239,12 @@ test('block checked: a new plan with a broken actions block is refused, with the
 
 test('asked at once: a plan that names actions parks on one question each before any session reviews or builds it, and a plan whose block does not read stops with its first error', async () => {
   const s = settings();
+  withRepoSync({ 'plans/p3.md': planWith(raw([FIRST, SECOND])) }, (root) => {
+    assert.deepEqual(askPlanActions(root, 'p3', 3), ['action-first', 'action-second']);
+    assert.deepEqual(askPlanActions(root, 'p3', 4), []);
+    assert.deepEqual(readQuestions(root, 'p3').map((q) => q.id), ['action-first', 'action-second']);
+  });
+
   await withRepo({ ...s.files, 'plans/p1.md': planWith(raw([FIRST, SECOND])) }, async (root) => {
     const h = harness([]);
     const lines: string[] = [];
@@ -252,6 +258,15 @@ test('asked at once: a plan that names actions parks on one question each before
     const again = await carry({ root, planId: 'p1', ...depsOf(h, s.config, lines) });
     assert.equal(again.state, 'parked');
     assert.equal(h.calls.length, 0);
+
+    for (const id of ['action-first', 'action-second']) {
+      const a = answer({ root, planId: 'p1', questionId: id, text: 'I will do it myself' });
+      assert.equal(a.state, 'answered');
+    }
+    const built = await carry({ root, planId: 'p1', ...depsOf(h, s.config, lines) });
+    assert.equal(built.state, 'shipped');
+    assert.deepEqual(readQuestions(root, 'p1').map((q) => q.id), ['action-first', 'action-second']);
+    assert.ok(h.calls.some((c) => c.role === 'builder' && c.task === 't1'));
   });
 
   await withRepo({ ...s.files, 'plans/p2.md': planWith('not json') }, async (root) => {
