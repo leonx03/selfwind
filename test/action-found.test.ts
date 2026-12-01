@@ -12,6 +12,7 @@ import { readQuestions, writeQuestions } from '../src/align.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { queueAll } from '../src/cmd/queue.ts';
+import { carry } from '../src/cmd/start.ts';
 import type { Deps } from '../src/cmd/start.ts';
 import { runPlan } from '../src/run.ts';
 import type { Start } from '../src/run.ts';
@@ -199,6 +200,19 @@ test('found parks: a plan whose builder named an action parks before its ship, a
     assert.deepEqual(result, [{ plan: 'a', state: 'parked' }, { plan: 'b', state: 'shipped' }]);
     assert.deepEqual(readQuestions(root, 'a').map((q) => q.id), ['action-first-publish']);
     assert.ok(calls.some((c) => c.role === 'builder' && c.task === 'b1'), 'the next plan was built');
+  });
+
+  // Alone, the plan parks before its ship: carry gives the parked state with the action question, and main does not move.
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
+    const deps: Deps = {
+      start: fakeStart([], (c) => buildWith(c, true)), seats: SEAT, config: s.config,
+      sleep: async () => {}, log: () => {},
+    };
+    const main = git(root, ['rev-parse', 'HEAD']).trim();
+    const parked = await carry({ root, planId: 'a', ...deps });
+    assert.equal(parked.state, 'parked');
+    assert.deepEqual(parked.state === 'parked' ? parked.questions.map((q) => q.id) : [], ['action-first-publish']);
+    assert.equal(git(root, ['rev-parse', 'HEAD']).trim(), main, 'main stays where it was');
   });
 });
 
