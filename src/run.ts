@@ -21,6 +21,7 @@ import { acceptReplan, replanBrief } from './replan.ts';
 import { scanDiff } from './scan.ts';
 import { loadSeats, pickSeat, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
+import { BIN } from './self.ts';
 import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
 import { parsePins, parseSkipped, parseVerdict } from './verdict.ts';
 
@@ -57,7 +58,7 @@ export function skillBody(role: Role): string {
 
 // What a builder is told about the pins command: the command of the Selfwind that runs, for its plan file and its task.
 export function pinsSection(planFile: string, taskId: string): string {
-  const bin = join(SELFWIND, 'bin', 'selfwind.ts').replace(/\\/g, '/');
+  const bin = BIN.replace(/\\/g, '/');
   return [
     '## Pins command',
     '',
@@ -251,7 +252,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const plan = loadCurrent();
     const ids = new Set(plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => t.id));
     const count = plan.criteria.filter((c) => ids.has(c.task)).length;
-    const bin = join(SELFWIND, 'bin', 'selfwind.ts');
+    const bin = BIN;
     const r = await runProcess([process.execPath, bin, 'prove', planFile, cp.id], {
       cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs * 2 * count + PROVE_SLACK_MS,
     });
