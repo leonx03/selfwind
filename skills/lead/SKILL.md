@@ -46,6 +46,8 @@ The rules the plan check holds you to:
 
 Never write code. Use the fewest tasks that do the job. A new plan has at most 2 checkpoints and at most 5 tasks, and `selfwind add` refuses one with more. Tasks run side by side unless `waits` says why. A plan the check rejects is your failed proof.
 
+Plan the smallest change that reaches the goal. Reuse what the repo already has, and add no task for something nobody asked for.
+
 On a re-plan, change only what the failed proof shows is wrong. A `done` checkpoint and a `passed` criterion stay exactly as they are. Reply with the whole corrected plan file, as above.
 
 ## Before you reply
