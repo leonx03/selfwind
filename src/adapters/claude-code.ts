@@ -7,7 +7,7 @@ import { cleanEnv } from '../env.ts';
 export type Role = 'lead' | 'builder' | 'reviewer';
 export interface Window { used: number; resetsAt: number }
 export interface Limits { five_hour: Window | null; seven_day: Window | null }
-export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; wallMs: number }
+export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; turns?: number | null; wallMs: number }
 
 type Outcome = Omit<SessionResult, 'wallMs'>;
 
@@ -81,6 +81,12 @@ function usageOf(o: Record<string, unknown>): SessionResult['usage'] {
   };
 }
 
+// The turns the harness counted for a session: `num_turns` of its result line, or null when that is no whole number of 0 or more.
+export function turnsOf(result: Record<string, unknown>): number | null {
+  const n = result.num_turns;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : null;
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function windowOf(v: unknown): Window | null {
@@ -141,7 +147,7 @@ function interpret(code: number | null, stdout: string, stderr: string, now: num
   if (seen.result === null) {
     const plain = seen.plain + stderr;
     const limited = LIMIT.test(plain);
-    return { ok: false, text: tail, timedOut: false, limited, resetAt: limited ? resetFrom(plain, now) : null, usage: { ...NO_USAGE }, limits };
+    return { ok: false, text: tail, timedOut: false, limited, resetAt: limited ? resetFrom(plain, now) : null, usage: { ...NO_USAGE }, limits, turns: null };
   }
   const o = seen.result;
   const result = typeof o.result === 'string' ? o.result : null;
@@ -155,6 +161,7 @@ function interpret(code: number | null, stdout: string, stderr: string, now: num
     resetAt: limited ? resetFrom(result ?? tail, now) : null,
     usage: usageOf(o),
     limits,
+    turns: turnsOf(o),
   };
 }
 
@@ -186,7 +193,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       clearTimeout(timer);
       resolve({ ...o, wallMs: Date.now() - start });
     };
-    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, resetAt: null, usage: { ...NO_USAGE }, limits: null });
+    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, resetAt: null, usage: { ...NO_USAGE }, limits: null, turns: null });
 
     const [cmd, ...pre] = opts.bin ?? ['claude'];
     if (!cmd) {

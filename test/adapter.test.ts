@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { limitsOf, startSession, parseReset } from '../src/adapters/claude-code.ts';
+import { limitsOf, startSession, parseReset, turnsOf } from '../src/adapters/claude-code.ts';
 import { removeDir } from './fixtures/rm.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
@@ -354,4 +354,37 @@ test('limit event shapes: limitsOf reads seconds as milliseconds and gives null 
     ev({ five_hour: { utilization: Number.NaN, resetsAt: 10 } })]) {
     assert.equal(limitsOf(bad), null, JSON.stringify(bad));
   }
+});
+
+test('session turns: a session gives the turns of its result line, and null when it has no result line', async () => {
+  for (const mode of ['ok', 'stream', 'error'] as const) {
+    await inDir(async (dir) => {
+      assert.equal((await startSession(opts(dir, mode))).turns, 1, mode);
+    });
+  }
+  await inDir(async (dir) => {
+    assert.equal((await startSession(opts(dir, 'garbage'))).turns, null);
+  });
+  await inDir(async (dir) => {
+    const r = await startSession({ ...opts(dir, 'ok'), bin: ['selfwind-no-such-command'] });
+    assert.equal(r.ok, false);
+    assert.equal(r.turns, null);
+  });
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 2000 }));
+    assert.equal(r.timedOut, true);
+    assert.equal(r.turns, null);
+    const rec = recorded(dir);
+    assert.equal(await gone(rec.pid), true, 'the session is still alive');
+    assert.equal(await gone(rec.child as number), true, 'the session child is still alive');
+  });
+});
+
+test('turn shapes: turnsOf takes a whole number of 0 or more and gives null for anything else', () => {
+  assert.equal(turnsOf({ num_turns: 0 }), 0);
+  assert.equal(turnsOf({ num_turns: 7 }), 7);
+  for (const bad of [1.5, -1, Number.NaN, Number.POSITIVE_INFINITY, '3', null, undefined, [2]]) {
+    assert.equal(turnsOf({ num_turns: bad }), null, String(bad));
+  }
+  assert.equal(turnsOf({}), null);
 });
