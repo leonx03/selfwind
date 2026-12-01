@@ -144,3 +144,33 @@ export function leadBrief(goal: string, answers: Answer[] = []): string {
   );
   return parts.join('\n\n') + '\n';
 }
+
+// The sections of a plan that its reviewer gets as they stand.
+const SHOWN = ['Goal', 'Read first', 'How it runs'];
+
+// What the reviewer of a new plan gets: what the builders and the reviewer of each checkpoint will get, for the whole plan.
+export function planReviewBrief(planText: string): string {
+  const plan = readPlan(planText);
+  const { lines, inBlock } = planLines(planText);
+  const sections = plan.tasks
+    .map((t) => taskSection(lines, inBlock, t.id))
+    .filter((s): s is string => s !== null);
+  const parts = [
+    '# Plan review brief',
+    ...SHOWN.map((name) => sectionOf(lines, inBlock, name)),
+    ['## Tasks', ...sections].join('\n\n'),
+    `## Records\n\n${recordsBlock([['checkpoints', plan.checkpoints], ['tasks', plan.tasks], ['criteria', plan.criteria]])}`,
+  ];
+  return parts.join('\n\n') + '\n';
+}
+
+// What a lead gets to rewrite a plan that its review failed.
+export function planFixBrief(planText: string, reasons: string[]): string {
+  const parts = [
+    '# Plan fix brief',
+    `## Plan\n\n${fence(planText)}`,
+    `## What the plan review found\n\n${fence(reasons.join('\n'))}`,
+    'The plan review failed before anything was built. Change only what these reasons name. Reply with the whole corrected plan file.',
+  ];
+  return parts.join('\n\n') + '\n';
+}
