@@ -98,3 +98,12 @@ test('readme plan review: a new plan is read before its build, rewritten once on
   assert.equal(hits[0], PLAN_REVIEW);
   assert.ok(readme[readme.indexOf(hits[0]) - 1].includes('The three role skills'));
 });
+
+const PINS = '- `selfwind pins <plan> <task> <pins file>` tries the pins of one task in the directory you are in. For each criterion of the task it runs the test, applies the one-line change of its pin, sees the test fail and puts the file back, and it prints one line per pin: `PASS`, or `FAIL` with the step that went wrong. A builder runs it once for all its pins instead of trying each one by hand. It changes nothing in the plan.';
+
+test('readme pins line: pins tries the pins of one task and prints one line per pin', () => {
+  const hits = readme.filter((l) => l.startsWith('- `selfwind pins <plan> <task> <pins file>`'));
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0], PINS);
+  assert.ok(readme[readme.indexOf(hits[0]) - 1].startsWith('- `selfwind prove <plan> [checkpoint]`'));
+});

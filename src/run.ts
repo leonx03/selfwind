@@ -54,6 +54,21 @@ export function skillBody(role: Role): string {
   throw new Error(`no front matter in the ${role} skill`);
 }
 
+// What a builder is told about the pins command: the command of the Selfwind that runs, for its plan file and its task.
+export function pinsSection(planFile: string, taskId: string): string {
+  const bin = join(SELFWIND, 'bin', 'selfwind.ts').replace(/\\/g, '/');
+  return [
+    '## Pins command',
+    '',
+    'Write your pins to `.selfwind/pins.json` and run this once, from your working directory:',
+    '',
+    '```',
+    `node "${bin}" pins ${planFile} ${taskId} .selfwind/pins.json`,
+    '```',
+    '',
+  ].join('\n');
+}
+
 function readSeats(): Seat[] {
   const file = seatFile();
   const { seats, errors } = loadSeats(existsSync(file) ? readFileSync(file, 'utf8') : null);
@@ -123,6 +138,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     append(ledger, {
       kind: 'session', at, plan: planId, checkpoint: cpId, task, role, seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
+      ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
     });
     if (r.limited) append(ledger, { kind: 'limit', at: now(), seat: seat.name, until: r.resetAt ?? now() + HOUR_MS });
   };
@@ -157,7 +173,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       const sc = makeScratch(root, planId, t.id);
       scratch.set(t.id, sc);
       const note = notes.get(t.id);
-      const prompt = `${skillBody('builder')}\n\n${builderBrief(text, t.id)}`
+      const prompt = `${skillBody('builder')}\n\n${builderBrief(text, t.id)}\n${pinsSection(planFile, t.id)}`
         + (note === undefined ? '' : `\n## Last attempt\n\n${fence(note)}`);
       launches.push({ id: t.id, seat: picked.seat, level: t.level, dir: sc.dir, prompt });
     }

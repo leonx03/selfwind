@@ -11,7 +11,7 @@ import type { Config } from '../src/config.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
 import type { ReviewFailed } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
-import { runPlan, skillBody } from '../src/run.ts';
+import { pinsSection, runPlan, skillBody } from '../src/run.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
 
@@ -849,5 +849,51 @@ test('a finished plan ignores the answer', async () => {
     const r = await runPlan({ ...runOpts(root, fakeStart(calls, normal), defaults()), answered: ANSWER });
     assert.deepEqual(r, { state: 'done' });
     assert.equal(calls.length, 0);
+  });
+});
+
+test('pins command: a builder is told the pins command of the Selfwind that runs, for the plan file and the task of its run', async () => {
+  const bin = join(ROOT, 'bin', 'selfwind.ts').replace(/\\/g, '/');
+  const sectionFor = (file: string, id: string) => [
+    '## Pins command', '',
+    'Write your pins to `.selfwind/pins.json` and run this once, from your working directory:', '',
+    FENCE, `node "${bin}" pins ${file} ${id} .selfwind/pins.json`, FENCE, '',
+  ].join('\n');
+  assert.equal(pinsSection(PLAN, 't1'), sectionFor(PLAN, 't1'));
+  assert.equal(pinsSection('plans/p7.md', 't7'), sectionFor('plans/p7.md', 't7'));
+  assert.equal(bin.includes('\\'), false);
+  const PLAN7 = 'plans/p7.md';
+  const ONE_T7 = planFor(ONE_CP).replaceAll('t1', 't7');
+  await withRepo({ [PLAN7]: ONE_T7 }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'builder' && c.attempt === 0 ? reply('boom', { ok: false }) : normal(c)));
+    assert.deepEqual(await runPlan({ ...runOpts(root, start, ladderCfg(TWO_LEVELS)), planFile: PLAN7 }), { state: 'done' });
+    const section = sectionFor(PLAN7, 't7');
+    const builds = calls.filter((c) => c.role === 'builder');
+    assert.equal(builds.length, 2);
+    assert.ok(builds[0].prompt.endsWith(`\n${FENCE}\n\n${section}`), builds[0].prompt.slice(-400));
+    assert.ok(builds[1].prompt.includes(`\n${FENCE}\n\n${section}\n## Last attempt\n\n`), builds[1].prompt.slice(-600));
+    const others = calls.filter((c) => c.role !== 'builder');
+    assert.ok(others.length > 0);
+    assert.equal(others.some((c) => c.prompt.includes('## Pins command')), false);
+  });
+});
+
+test('turns recorded: a session that gives its turns has them in its ledger line, and one that gives none has no such field', async () => {
+  const sessionsOf = (root: string) => read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e] : []));
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const newPlan = planFor(ONE_CP).replace('Test goal.', 'Test goal, re-planned.');
+    const start = fakeStart([], (c) => {
+      if (c.role === 'builder' && c.attempt === 0) return reply('boom', { ok: false, turns: null });
+      if (c.role === 'lead') return reply(newPlan, { turns: 3 });
+      if (c.role === 'builder') return { ...normal(c), turns: 7 };
+      return { ...normal(c), turns: 0 };
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL))), { state: 'done' });
+    assert.deepEqual(sessionsOf(root).map((e) => `${e.role} ${'turns' in e ? e.turns : 'none'}`), ['builder none', 'lead 3', 'builder 7', 'reviewer 0']);
+  });
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    assert.deepEqual(await runPlan(runOpts(root, fakeStart([], normal), defaults())), { state: 'done' });
+    assert.deepEqual(sessionsOf(root).map((e) => `${e.role} ${'turns' in e ? e.turns : 'none'}`), ['builder none', 'reviewer none']);
   });
 });

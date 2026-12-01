@@ -20,7 +20,8 @@ For each criterion, choose the one-line change in `mutation.file` that matches `
 
 - `find` occurs exactly once in that file. `find` and `replace` are each on one line, not empty, and differ.
 - The change alters behaviour and does not break the syntax.
-- Apply it, run the criterion's `test` command, and see it exit non-zero. Then put the file back exactly as it was.
+- Do not try a pin by hand. Write all your pins to `.selfwind/pins.json`, as the list of your reply, and run the command under `## Pins command` once. For each pin it runs the test, applies the change, sees the test fail and puts the file back, and it prints one line per pin.
+- Fix what a `FAIL` line names and run the command again, until every line says `PASS`.
 
 ## Reply
 

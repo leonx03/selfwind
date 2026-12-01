@@ -229,3 +229,36 @@ test('summary of a plan with no lines is all zeros', () => {
     tokens: 0, in: 0, out: 0, cache_read: 0, cache_write: 0, wall_ms: 0, touches: 0, sessions: 0,
   });
 });
+
+test('turns kept: a session line with its turns is valid and reads back with them, and one without stays valid', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    const counted = session({ turns: 12 });
+    assert.equal(valid(counted), true);
+    assert.equal(valid(session({ turns: 0 })), true);
+    assert.equal(valid(session()), true);
+    append(file, counted);
+    append(file, session());
+    const back = read(file);
+    assert.deepEqual(back, [counted, session()]);
+    assert.equal('turns' in back[1], false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('turns refused: a session line whose turns are no number of 0 or more is not valid, and append throws', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, '3', null, [1]]) {
+      const line = { ...session(), turns: bad } as unknown as Entry;
+      assert.equal(valid(line), false, String(bad));
+      assert.throws(() => append(file, line), /ledger: entry is not valid/);
+    }
+    assert.deepEqual(read(file), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
