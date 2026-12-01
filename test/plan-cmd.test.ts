@@ -352,7 +352,7 @@ await openSession({ prompt: 'p', cwd: ${JSON.stringify(dir)}, model: 'm', effort
   });
 
   test('readme: the plan and add commands and the plan skill are named', () => {
-    const lines = readFileSync(join(SELFWIND, 'README.md'), 'utf8').split('\n');
+    const lines = readFileSync(join(SELFWIND, 'docs', 'commands.md'), 'utf8').split('\n');
     const q = lines.findIndex((l) => l.startsWith('- `selfwind queue`'));
     assert.ok(q >= 0);
     assert.ok(lines[q + 1].startsWith('- `selfwind plan "<idea>" [--print]`'));

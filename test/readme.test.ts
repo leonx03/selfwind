@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+const readme = readFileSync(new URL('../docs/commands.md', import.meta.url), 'utf8')
   .replace(/\r\n/g, '\n')
   .split('\n');
 
