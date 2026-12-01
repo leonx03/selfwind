@@ -171,13 +171,18 @@ test('plan limit: loadPlan on the 3-checkpoint text still has no errors', () => 
   assert.deepEqual(loadPlan(sizedPlan(3, 3)).errors, []);
 });
 
-test('plan limit: the limit errors come after the existing checks', () => {
-  const errors = checkNewPlan(sizedPlan(6, 3).replace('"status": "failed"', '"status": "passed"'));
-  const at = errors.findIndex((e) => e.includes('the limit is'));
-  assert.ok(at > 0, errors.join('|'));
-  assert.ok(errors.slice(0, at).some((e) => e.includes('a new plan starts with failed criteria')), errors.join('|'));
-  assert.equal(errors.slice(at).length, 2, errors.join('|'));
-  assert.ok(errors.slice(at).every((e) => e.includes('the limit is')), errors.join('|'));
+test('checkNewPlan puts limit errors last', () => {
+  const tasks = [1, 2, 3].map((i) => ({ ...TASK, id: `t${i}`, checkpoint: `c${i}`, owns: [`src/f${i}.ts`] }));
+  const crits = [1, 2, 3].map((i) => ({ ...CRIT, id: `k${i}-a`, task: `t${i}`, mutation: { ...CRIT.mutation, file: `src/f${i}.ts` } }));
+  const cps = [
+    { ...CP, id: 'c1', commit: 'abc123' },
+    { ...CP, id: 'c2' },
+    { ...CP, id: 'c3' },
+  ];
+  assert.deepEqual(checkNewPlan(planText(tasks, cps, crits)), [
+    'c1: a new plan starts with open checkpoints',
+    'a new plan has 3 checkpoints; the limit is 2',
+  ]);
 });
 
 // list forms and round errors

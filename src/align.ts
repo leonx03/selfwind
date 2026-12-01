@@ -253,24 +253,25 @@ const MAX_CHECKPOINTS = 2;
 const MAX_TASKS = 5;
 
 export function checkNewPlan(text: string): string[] {
-  const { plan, errors } = loadPlan(text);
-  if (plan === null) return errors;
-  const out = [...errors];
+  const { plan, errors: loadErrors } = loadPlan(text);
+  if (plan === null) return loadErrors;
+  const errors: string[] = [...loadErrors];
   for (const cp of plan.checkpoints) {
     if (cp.status !== 'open' || cp.commit !== null || cp.evidence !== null) {
-      out.push(`${cp.id}: a new plan starts with open checkpoints`);
+      errors.push(`${cp.id}: a new plan starts with open checkpoints`);
     }
   }
   for (const c of plan.criteria) {
     if (c.status !== 'failed' || c.evidence !== null) {
-      out.push(`${c.id}: a new plan starts with failed criteria`);
+      errors.push(`${c.id}: a new plan starts with failed criteria`);
     }
   }
+  const limitErrors: string[] = [];
   if (plan.checkpoints.length > MAX_CHECKPOINTS) {
-    out.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);
+    limitErrors.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);
   }
   if (plan.tasks.length > MAX_TASKS) {
-    out.push(`a new plan has ${plan.tasks.length} tasks; the limit is ${MAX_TASKS}`);
+    limitErrors.push(`a new plan has ${plan.tasks.length} tasks; the limit is ${MAX_TASKS}`);
   }
-  return out;
+  return [...errors, ...limitErrors];
 }
