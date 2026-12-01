@@ -1,6 +1,22 @@
-# Selfwind
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/logo-light.svg">
+    <img alt="The Selfwind logo: the rotor that winds a self-winding watch." src="docs/img/logo-light.svg" width="112">
+  </picture>
+</p>
+
+<h1 align="center">Selfwind</h1>
 
 An open-source software factory you attach to an existing repo. It keeps a board of work moving on its own, from a ready item to a released change, and stops for a human only when the decision is really theirs.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/board-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/board-light.svg">
+    <img alt="The board has four states. Ready work is picked up at once and becomes Building. Building becomes Shipped when it is merged and released. A question only you can answer moves the work to Needs answer, and your answer moves it back to Ready." src="docs/img/board-light.svg" width="620">
+  </picture>
+</p>
 
 It is measured on three things: usage, time and autonomy.
 
