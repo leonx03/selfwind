@@ -1,14 +1,18 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { startSession } from '../adapters/claude-code.ts';
 import { ledgerFile, read } from '../ledger.ts';
+import { keepReading, lastReading, readingText } from '../readings.ts';
 import { loadSeats, seatFile, seatUse, WINDOW_MS } from '../seats.ts';
 import type { Seat } from '../seats.ts';
 
-export const summary = 'seats: list seats and their use in the window, or `seats add <name>` to add one';
+export const summary = 'seats [--fresh]: list seats and how full their logins are, or `seats add <name>` to add one';
 
-const USAGE = 'usage: selfwind seats | selfwind seats add <name>';
+const USAGE = 'usage: selfwind seats [--fresh [--bin <json array>]] | selfwind seats add <name>';
 const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+const ASK = 'Reply with the single word ok.';
+const ASK_MS = 60000;
 
 function fail(lines: string[], code: number): number {
   for (const line of lines) process.stderr.write(`${line}\n`);
@@ -22,13 +26,45 @@ function loadFile(file: string): { seats: Seat[]; errors: string[] } {
 function list(): number {
   const { seats, errors } = loadFile(seatFile());
   if (errors.length > 0) return fail(errors, 1);
-  const uses = seatUse(seats, read(ledgerFile(process.cwd())), Date.now(), WINDOW_MS);
+  const now = Date.now();
+  const uses = seatUse(seats, read(ledgerFile(process.cwd())), now, WINDOW_MS);
   const lines = uses.map((u) => {
     const state = u.limitedUntil === null ? 'free' : `limited until ${new Date(u.limitedUntil).toISOString()}`;
-    return `${u.seat.name}  ${u.tokens} tokens in window  ${state}`;
+    const reading = lastReading(u.seat.name);
+    const use = reading === null ? `${u.tokens} tokens in window` : readingText(reading, now);
+    return `${u.seat.name}  ${use}  ${state}`;
   });
   process.stdout.write(lines.length > 0 ? `${lines.join('\n')}\n` : '');
   return 0;
+}
+
+// Asks the login of each seat how full it is, with one short session per seat, keeps what it says, then lists.
+async function fresh(bin: string[] | undefined): Promise<number> {
+  const { seats, errors } = loadFile(seatFile());
+  if (errors.length > 0) return fail(errors, 1);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'selfwind-ask-'));
+  let missed = false;
+  try {
+    for (const seat of seats) {
+      const r = await startSession({
+        bin, prompt: ASK, cwd: dir, model: 'haiku', effort: 'low', role: 'reviewer',
+        seat: { name: seat.name, dir: seat.dir }, deadlineMs: ASK_MS,
+      });
+      const limits = r.limits ?? null;
+      if (limits !== null && keepReading({ seat: seat.name, at: Date.now(), five_hour: limits.five_hour, seven_day: limits.seven_day })) continue;
+      missed = true;
+      const why = limits !== null ? 'the reading could not be kept' : r.ok ? 'the harness sent no limit event' : 'the session failed';
+      process.stderr.write(`${seat.name}: no reading, ${why}\n`);
+    }
+  } finally {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // an empty temp directory that stays is harmless
+    }
+  }
+  const listed = list();
+  return listed !== 0 ? listed : missed ? 1 : 0;
 }
 
 function add(name: string | undefined): number {
@@ -60,8 +96,26 @@ function add(name: string | undefined): number {
   return 0;
 }
 
+// The command a test puts in place of the harness: a JSON array of strings, or null when it is not one.
+function binOf(text: string): string[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every((x) => typeof x === 'string')) return null;
+  return parsed as string[];
+}
+
 export async function main(args: string[]): Promise<number> {
   if (args.length === 0) return list();
   if (args[0] === 'add' && args.length <= 2) return add(args[1]);
+  if (args[0] === '--fresh' && args.length === 1) return fresh(undefined);
+  if (args[0] === '--fresh' && args.length === 3 && args[1] === '--bin') {
+    const bin = binOf(args[2]);
+    if (bin === null) return fail(['--bin must be a JSON array of strings', USAGE], 2);
+    return fresh(bin);
+  }
   return fail([USAGE], 2);
 }

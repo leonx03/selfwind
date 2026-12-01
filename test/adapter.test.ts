@@ -4,14 +4,14 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startSession, parseReset } from '../src/adapters/claude-code.ts';
+import { limitsOf, startSession, parseReset } from '../src/adapters/claude-code.ts';
 import { removeDir } from './fixtures/rm.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
 const PROMPT = 'PROMPT-TEXT-ONLY-ON-STDIN';
 const HOUR_MS = 60 * 60 * 1000;
 
-type Mode = 'ok' | 'error' | 'limit' | 'limit-text' | 'limit-plain' | 'limit-no-reset' | 'garbage' | 'hang';
+type Mode = 'ok' | 'error' | 'limit' | 'limit-text' | 'limit-plain' | 'limit-no-reset' | 'garbage' | 'hang' | 'stream' | 'stream-half' | 'stream-broken' | 'stream-quote';
 type Role = 'lead' | 'builder' | 'reviewer';
 type Opts = Parameters<typeof startSession>[0];
 interface Recorded { argv: string[]; env: Record<string, string>; stdin: string; pid: number; child: number | null }
@@ -166,7 +166,7 @@ test('command flags: the session runs headless with no settings sources', async 
     assert.ok(argv.includes('--no-session-persistence'));
     assert.ok(argv.includes('--strict-mcp-config'));
     assert.equal(argAfter(argv, '--setting-sources'), '');
-    assert.equal(argAfter(argv, '--output-format'), 'json');
+    assert.equal(argAfter(argv, '--output-format'), 'stream-json');
   });
 });
 
@@ -284,4 +284,74 @@ test('seat directory denied: every session denies its tools the seat and the har
     assert.ok(deny.includes('Read(~/.claude/**)'));
     assert.ok(deny.includes('Edit(~/.selfwind/**)'));
   });
+});
+
+const FIVE_MS = 4102444800000;
+const SEVEN_MS = 4102531200000;
+
+test('window reading: a session that prints the limit event gives both windows in milliseconds', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'stream'));
+    assert.equal(r.ok, true);
+    assert.equal(r.text, 'fake done');
+    assert.deepEqual(r.usage, { in: 11, out: 22, cache_read: 33, cache_write: 44 });
+    assert.deepEqual(r.limits, { five_hour: { used: 0.16, resetsAt: FIVE_MS }, seven_day: { used: 0.18, resetsAt: SEVEN_MS } });
+  });
+});
+
+test('window missing: a session that prints no limit event gives null', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'ok'));
+    assert.equal(r.ok, true);
+    assert.equal(r.limits, null);
+  });
+  await inDir(async (dir) => {
+    const r = await startSession({ ...opts(dir, 'ok'), bin: ['selfwind-no-such-command'] });
+    assert.equal(r.limits, null);
+  });
+});
+
+test('window half: one window that does not read is null and the other stays', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'stream-half'));
+    assert.deepEqual(r.limits, { five_hour: { used: 0.16, resetsAt: FIVE_MS }, seven_day: null });
+  });
+});
+
+test('window broken: a limit event with no window that reads gives null and the session stays ok', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'stream-broken'));
+    assert.equal(r.ok, true);
+    assert.equal(r.limits, null);
+  });
+});
+
+test('quoted limit: an assistant line that quotes the limit message does not count as a limit', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'stream-quote'));
+    assert.equal(r.ok, false);
+    assert.equal(r.limited, false);
+    assert.equal(r.resetAt, null);
+  });
+});
+
+test('stream flags: the session asks the harness for one JSON line per event', async () => {
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok'));
+    const argv = (JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8')) as { argv: string[] }).argv;
+    assert.equal(argv[argv.indexOf('--output-format') + 1], 'stream-json');
+    assert.ok(argv.includes('--verbose'));
+  });
+});
+
+test('limit event shapes: limitsOf reads seconds as milliseconds and gives null for what is no reading', () => {
+  const ev = (w: unknown): unknown => ({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: w } });
+  assert.deepEqual(limitsOf(ev({ five_hour: { utilization: 0, resetsAt: 10 } })), { five_hour: { used: 0, resetsAt: 10000 }, seven_day: null });
+  assert.deepEqual(limitsOf(ev({ seven_day: { utilization: 1.2, resetsAt: 10.4 } })), { five_hour: null, seven_day: { used: 1.2, resetsAt: 10400 } });
+  for (const bad of [null, 'x', [], {}, { rate_limit_info: null }, { rate_limit_info: {} }, ev(null), ev([]), ev({}),
+    ev({ five_hour: { utilization: -0.1, resetsAt: 10 } }), ev({ five_hour: { utilization: '0.1', resetsAt: 10 } }),
+    ev({ five_hour: { utilization: 0.1, resetsAt: 0 } }), ev({ five_hour: { utilization: 0.1 } }),
+    ev({ five_hour: { utilization: Number.NaN, resetsAt: 10 } })]) {
+    assert.equal(limitsOf(bad), null, JSON.stringify(bad));
+  }
 });

@@ -81,3 +81,11 @@ test('readme repos line: the repo list and its branch', () => {
   assert.equal(hits[0], REPOS);
   assert.ok(readme[i + 1].startsWith('- `selfwind start "<goal>"`'));
 });
+
+const SEATS = '- `selfwind seats` lists the seats and how full each login is, as the harness last said it: the share of its five-hour window and of its weekly window that is used, when each resets, and how old that reading is. `selfwind seats --fresh` asks each login first, with one short session per seat. A seat with no reading yet shows the tokens Selfwind itself used on it in this repo in the last five hours. `selfwind seats add <name>` adds one.';
+
+test('readme seats line: seats shows how full each login is and --fresh asks', () => {
+  const hits = readme.filter((l) => l.startsWith('- `selfwind seats`'));
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0], SEATS);
+});

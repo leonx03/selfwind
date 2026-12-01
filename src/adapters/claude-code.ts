@@ -5,7 +5,9 @@ import type { ChildProcess } from 'node:child_process';
 import { cleanEnv } from '../env.ts';
 
 export type Role = 'lead' | 'builder' | 'reviewer';
-export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; wallMs: number }
+export interface Window { used: number; resetsAt: number }
+export interface Limits { five_hour: Window | null; seven_day: Window | null }
+export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; wallMs: number }
 
 type Outcome = Omit<SessionResult, 'wallMs'>;
 
@@ -79,20 +81,69 @@ function usageOf(o: Record<string, unknown>): SessionResult['usage'] {
   };
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function windowOf(v: unknown): Window | null {
+  if (!isRecord(v)) return null;
+  const used = v.utilization;
+  const at = v.resetsAt;
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) return null;
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return null;
+  return { used, resetsAt: Math.round(at * 1000) };
+}
+
+// The limit event of the harness: how full the two windows of the login are. null when neither window reads.
+export function limitsOf(event: unknown): Limits | null {
+  if (!isRecord(event) || !isRecord(event.rate_limit_info)) return null;
+  const windows = event.rate_limit_info.unifiedWindows;
+  if (!isRecord(windows)) return null;
+  const five_hour = windowOf(windows.five_hour);
+  const seven_day = windowOf(windows.seven_day);
+  if (five_hour === null && seven_day === null) return null;
+  return { five_hour, seven_day };
+}
+
+// What the harness printed, line by line: its last result line, its last limit event that reads,
+// and the lines that are no JSON object.
+function sift(stdout: string): { result: Record<string, unknown> | null; limits: Limits | null; plain: string } {
+  let result: Record<string, unknown> | null = null;
+  let limits: Limits | null = null;
+  const plain: string[] = [];
+  for (const line of stdout.split('\n')) {
+    let o: unknown = null;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      o = null;
+    }
+    if (!isRecord(o)) {
+      plain.push(line);
+      continue;
+    }
+    if (o.type === 'result') result = o;
+    if (o.type === 'rate_limit_event') limits = limitsOf(o) ?? limits;
+  }
+  if (result === null) {
+    try {
+      const whole: unknown = JSON.parse(stdout.trim());
+      if (isRecord(whole)) result = whole;
+    } catch {
+      // not one JSON object either
+    }
+  }
+  return { result, limits, plain: plain.join('\n') };
+}
+
 function interpret(code: number | null, stdout: string, stderr: string, now: number): Outcome {
-  const full = stdout + stderr;
-  const tail = full.slice(-TAIL);
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(stdout.trim());
-  } catch {
-    parsed = null;
+  const tail = (stdout + stderr).slice(-TAIL);
+  const seen = sift(stdout);
+  const limits = seen.limits;
+  if (seen.result === null) {
+    const plain = seen.plain + stderr;
+    const limited = LIMIT.test(plain);
+    return { ok: false, text: tail, timedOut: false, limited, resetAt: limited ? resetFrom(plain, now) : null, usage: { ...NO_USAGE }, limits };
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    const limited = LIMIT.test(full);
-    return { ok: false, text: tail, timedOut: false, limited, resetAt: limited ? resetFrom(full, now) : null, usage: { ...NO_USAGE } };
-  }
-  const o = parsed as Record<string, unknown>;
+  const o = seen.result;
   const result = typeof o.result === 'string' ? o.result : null;
   const limited = o.is_error === true && (o.api_error_status === 429 || (result !== null && LIMIT.test(result)));
   const ok = code === 0 && o.is_error === false && result !== null;
@@ -103,6 +154,7 @@ function interpret(code: number | null, stdout: string, stderr: string, now: num
     limited,
     resetAt: limited ? resetFrom(result ?? tail, now) : null,
     usage: usageOf(o),
+    limits,
   };
 }
 
@@ -134,7 +186,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       clearTimeout(timer);
       resolve({ ...o, wallMs: Date.now() - start });
     };
-    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, resetAt: null, usage: { ...NO_USAGE } });
+    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, resetAt: null, usage: { ...NO_USAGE }, limits: null });
 
     const [cmd, ...pre] = opts.bin ?? ['claude'];
     if (!cmd) {
@@ -143,7 +195,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
     }
     const args = [
       ...pre,
-      '-p', '--output-format', 'json', '--model', opts.model, '--effort', opts.effort,
+      '-p', '--output-format', 'stream-json', '--verbose', '--model', opts.model, '--effort', opts.effort,
       '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '',
       ...toolArgs(opts.role),
       '--settings', settingsFor(opts.role, opts.seat.dir),
