@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 208" width="620" role="img" aria-labelledby="title desc">
+  <title id="title">The board</title>
+  <desc id="desc">Four states. Ready work is picked up at once and becomes Building. Building becomes Shipped when it is merged and released. A question only you can answer moves the work to Needs answer, and your answer moves it back to Ready.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#59636E"/>
+    </marker>
+  </defs>
+  <g fill="none" stroke="#59636E" stroke-width="1.5">
+    <path d="M124 38 H246" marker-end="url(#tip)"/>
+    <path d="M352 38 H474" marker-end="url(#tip)"/>
+    <path d="M300 60 V138" marker-end="url(#tip)"/>
+    <path d="M236 162 H96 Q72 162 72 138 V62" marker-end="url(#tip)"/>
+  </g>
+  <g fill="none" stroke-width="1.5">
+    <rect x="20" y="16" width="104" height="44" rx="22" stroke="#1F2328"/>
+    <rect x="248" y="16" width="104" height="44" rx="22" stroke="#1F2328"/>
+    <rect x="476" y="16" width="104" height="44" rx="22" stroke="#24478F" stroke-width="2"/>
+    <rect x="236" y="140" width="128" height="44" rx="22" stroke="#8A6714" stroke-width="2"/>
+  </g>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+    <g font-size="14" font-weight="600" text-anchor="middle" fill="#1F2328">
+      <text x="72" y="43">Ready</text>
+      <text x="300" y="43">Building</text>
+      <text x="528" y="43">Shipped</text>
+      <text x="300" y="167">Needs answer</text>
+    </g>
+    <g font-size="11" fill="#59636E">
+      <text x="186" y="30" text-anchor="middle">picked up at once</text>
+      <text x="414" y="30" text-anchor="middle">merged and released</text>
+      <text x="310" y="104">a question only you can answer</text>
+      <text x="154" y="154" text-anchor="middle">your answer</text>
+    </g>
+  </g>
+</svg>

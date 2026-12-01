@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Selfwind</title>
+  <style>
+    .rotor { transform-origin: 32px 32px; animation: settle 9s ease-in-out infinite; }
+    @keyframes settle {
+      0% { transform: rotate(0deg); }
+      5% { transform: rotate(-62deg); }
+      13% { transform: rotate(46deg); }
+      20% { transform: rotate(-32deg); }
+      27% { transform: rotate(21deg); }
+      33% { transform: rotate(-12deg); }
+      38% { transform: rotate(6deg); }
+      43% { transform: rotate(-2deg); }
+      48%, 100% { transform: rotate(0deg); }
+    }
+    @media (prefers-reduced-motion: reduce) { .rotor { animation: none; } }
+  </style>
+  <circle cx="32" cy="32" r="27" fill="none" stroke="#1F2328" stroke-width="3.5"/>
+  <path class="rotor" fill="#24478F" d="M11.5 32 A20.5 20.5 0 0 0 52.5 32 H33.9 A1.9 1.9 0 0 1 30.1 32 Z"/>
+  <circle cx="32" cy="32" r="3.7" fill="none" stroke="#1F2328" stroke-width="3.6"/>
+</svg>
