@@ -249,10 +249,19 @@ export function readReply(reply: string, answered: boolean): Reply {
   }
 }
 
+const MAX_CHECKPOINTS = 2;
+const MAX_TASKS = 5;
+
 export function checkNewPlan(text: string): string[] {
   const { plan, errors } = loadPlan(text);
   if (plan === null) return errors;
   const out = [...errors];
+  if (plan.checkpoints.length > MAX_CHECKPOINTS) {
+    out.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);
+  }
+  if (plan.tasks.length > MAX_TASKS) {
+    out.push(`a new plan has ${plan.tasks.length} tasks; the limit is ${MAX_TASKS}`);
+  }
   for (const cp of plan.checkpoints) {
     if (cp.status !== 'open' || cp.commit !== null || cp.evidence !== null) {
       out.push(`${cp.id}: a new plan starts with open checkpoints`);

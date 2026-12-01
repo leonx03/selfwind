@@ -18,8 +18,8 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id": "t1", "checkpoint": "c1", "title": "Limit the size of a new plan in checkNewPlan", "owns": ["src/align.ts", "test/align.test.ts"], "waits": [], "why": ""},
-  {"id": "t2", "checkpoint": "c1", "title": "State the two limits in the lead skill", "owns": ["skills/lead/SKILL.md", "test/lead-limits.test.ts"], "waits": [], "why": ""}
+  {"id":"t1","checkpoint":"c1","title":"Limit the size of a new plan in checkNewPlan","owns":["src/align.ts","test/align.test.ts"],"waits":[],"why":""},
+  {"id":"t2","checkpoint":"c1","title":"State the two limits in the lead skill","owns":["skills/lead/SKILL.md","test/lead-limits.test.ts"],"waits":[],"why":""}
 ]
 ```
 
@@ -45,7 +45,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id": "c1", "title": "A new plan is held to 2 checkpoints and 5 tasks", "delivers": "selfwind add and the queue refuse a new plan over the limits with a message naming count and limit; the lead skill states the limits; check and old plans are unchanged.", "use": ["node", "bin/selfwind.ts", "check"], "status": "open", "commit": null, "evidence": null}
+  {"id":"c1","title":"A new plan is held to 2 checkpoints and 5 tasks","delivers":"selfwind add and the queue refuse a new plan over the limits with a message naming count and limit; the lead skill states the limits; check and old plans are unchanged.","use":["node","bin/selfwind.ts","check"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -57,8 +57,8 @@ Both tasks run side by side: they own different files. Each builder runs its own
 
 ```json
 [
-  {"id": "c1-limit", "task": "t1", "claim": "checkNewPlan refuses a plan with more than 2 checkpoints or more than 5 tasks, naming the count and the limit, and accepts 2 and 5.", "test": ["node", "--test", "--test-name-pattern", "plan limit", "test/align.test.ts"], "mutation": {"file": "src/align.ts", "intent": "Change the task limit from 5 to 50.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "c1-skill", "task": "t2", "claim": "The lead skill names the limits of 2 checkpoints and 5 tasks.", "test": ["node", "--test", "--test-name-pattern", "lead limit", "test/lead-limits.test.ts"], "mutation": {"file": "skills/lead/SKILL.md", "intent": "Change the number of checkpoints in the sentence from 2 to 3.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+  {"id":"c1-limit","task":"t1","claim":"checkNewPlan refuses a plan with more than 2 checkpoints or more than 5 tasks, naming the count and the limit, and accepts 2 and 5.","test":["node","--test","--test-name-pattern","plan limit","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Change the task limit from 5 to 50.","find":"const MAX_TASKS = 5;","replace":"const MAX_TASKS = 50;"},"status":"failed","evidence":null},
+  {"id":"c1-skill","task":"t2","claim":"The lead skill names the limits of 2 checkpoints and 5 tasks.","test":["node","--test","--test-name-pattern","lead limit","test/lead-limits.test.ts"],"mutation":{"file":"skills/lead/SKILL.md","intent":"Change the number of checkpoints in the sentence from 2 to 3.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
 
