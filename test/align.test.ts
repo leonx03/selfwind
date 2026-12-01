@@ -142,6 +142,49 @@ test('new plan: a plan with a rule error gives that error', () => {
   assert.ok(errors.includes('c1-a: names unknown task nope'), errors.join('|'));
 });
 
+// plan limit: at most 2 checkpoints and 5 tasks, one file and one criterion per task
+
+function sizedPlan(nTasks: number, nCps: number): string {
+  const cps = Array.from({ length: nCps }, (_, i) => ({ ...CP, id: `c${i + 1}` }));
+  const tasks = Array.from({ length: nTasks }, (_, i) => ({
+    ...TASK, id: `t${i + 1}`, checkpoint: `c${(i % nCps) + 1}`, owns: [`src/f${i + 1}.ts`],
+  }));
+  const crits = Array.from({ length: nTasks }, (_, i) => ({
+    ...CRIT, id: `k${i + 1}-a`, task: `t${i + 1}`, mutation: { ...CRIT.mutation, file: `src/f${i + 1}.ts` },
+  }));
+  return planText(tasks, cps, crits);
+}
+
+test('plan limit: 2 checkpoints and 5 tasks give no errors', () => {
+  assert.deepEqual(checkNewPlan(sizedPlan(5, 2)), []);
+});
+
+test('plan limit: 3 checkpoints give exactly the checkpoint error', () => {
+  assert.deepEqual(checkNewPlan(sizedPlan(3, 3)), ['a new plan has 3 checkpoints; the limit is 2']);
+});
+
+test('plan limit: 6 tasks give exactly the task error', () => {
+  assert.deepEqual(checkNewPlan(sizedPlan(6, 2)), ['a new plan has 6 tasks; the limit is 5']);
+});
+
+test('plan limit: loadPlan on the 3-checkpoint text still has no errors', () => {
+  assert.deepEqual(loadPlan(sizedPlan(3, 3)).errors, []);
+});
+
+test('checkNewPlan puts limit errors last', () => {
+  const tasks = [1, 2, 3].map((i) => ({ ...TASK, id: `t${i}`, checkpoint: `c${i}`, owns: [`src/f${i}.ts`] }));
+  const crits = [1, 2, 3].map((i) => ({ ...CRIT, id: `k${i}-a`, task: `t${i}`, mutation: { ...CRIT.mutation, file: `src/f${i}.ts` } }));
+  const cps = [
+    { ...CP, id: 'c1', commit: 'abc123' },
+    { ...CP, id: 'c2' },
+    { ...CP, id: 'c3' },
+  ];
+  assert.deepEqual(checkNewPlan(planText(tasks, cps, crits)), [
+    'c1: a new plan starts with open checkpoints',
+    'a new plan has 3 checkpoints; the limit is 2',
+  ]);
+});
+
 // list forms and round errors
 
 test('list forms: bare, json fence, fence with no word and CRLF are all questions', () => {
