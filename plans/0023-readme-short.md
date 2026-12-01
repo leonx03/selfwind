@@ -35,7 +35,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - Lines 25 to 45 and lines 47 to 55 of `README.md` are, word for word, lines 5 to 25 and lines 27 to 35 of the block of `docs/commands.md` in task t2. This plan moves that text and changes no word of it.
   - This plan changes no code. The three pages describe Selfwind as its code is today. The sections of task t1 and task t3 name, for each thing their text says about the code, the file that shows it and the test that fails when it breaks. The text of task t2 stands in `README.md` today and moves word for word.
   - Outside this repo, tried on this PC on 2026-12-01 and held by no test: on Windows `npm` is a script, and a script does not start without a shell, so a `suite` of `["npm", "test"]` fails to start there.
-- The files of the three tasks were tried on this PC on 2026-12-01, against the code that exists with plan 0022 in it: the tests of this plan passed, every pin made its test fail, and the whole suite stayed green: 860 tests, 858 passed, 0 failed, 2 skipped. The suite ran with a home directory of its own in which no harness is logged in.
+- The files of the three tasks were tried on this PC on 2026-12-01, against the code that exists with plan 0022 in it: the tests of this plan passed, every pin made its test fail, and the whole suite stayed green: 860 tests, 858 passed, 0 failed, 2 skipped. The suite ran with a home directory of its own in which no harness is logged in. The t1 README text and the t3 FAQ text were changed after that try, so their tests and pins are not tried yet.
 
 ## Tasks
 
@@ -56,13 +56,13 @@ The README keeps its top and gets a short text under it. Two files change. Your 
 ```markdown
 ## Try it in one minute
 
-Needs [Node](https://nodejs.org) 24 or newer and git. There is nothing to install. In a clone of this repo:
+In a clone of this repo:
 
     node bin/selfwind.ts demo --adapter fake
 
-It makes a throwaway repo and carries one small plan through the whole loop without a real agent session: it builds the task, promotes its files, proves the claim, reviews the change, uses it and commits. It prints each step, and then what the plan cost: tokens, sessions, time and human touches.
+It carries one small plan through the whole loop without a real agent session: it builds the task, promotes its files, proves the claim, reviews the change, uses it and commits. It prints each step as it goes.
 
-Two more to try: `node bin/selfwind.ts status` lists the plans of this repo by their state, and `npm test` runs the suite.
+`node bin/selfwind.ts status` lists the plans of this repo by their state.
 
 ## Use it on your repo
 
@@ -117,7 +117,7 @@ Selfwind is built on ideas of others. The [charter](AGENTS.md#credits) names the
 
 The block is the text of the file. It describes Selfwind as its code is today, and this plan changes no code. What the text says about the code, each with the file that shows it and the test that exists today and fails when it breaks:
 
-- `selfwind demo --adapter fake` prints one line per move, the id of the checkpoint and the name of the move (`start-tasks`, `promote`, `prove`, `review`, `use`, `commit`), and one line with tokens, sessions, session time and human touches: `src/run.ts` and `src/cmd/demo.ts`. Test: `demo --adapter fake runs every move in order and ends done`, in `test/demo.test.ts`.
+- `selfwind demo --adapter fake` runs the moves in order and prints each one: `src/run.ts` and `src/cmd/demo.ts`. Test: `demo --adapter fake runs every move in order and ends done`, in `test/demo.test.ts`.
 - `selfwind status` lists the plans by their state: `src/status.ts`. Test: `four states: every plan is in exactly one of the four`, in `test/status.test.ts`.
 - For a remote on GitHub the merge goes through `gh pr create` and `gh pr merge`: `src/ship.ts`. Tests: the ones whose names start with `GitHub:`, in `test/ship.test.ts`.
 - The `suite` command of the config runs before a merge, and without one nothing merges: `src/ship.ts`. Tests: `merge on green: a red suite is red with its output and does not merge` and `no suite parks and main does not move`, in `test/ship.test.ts`.
@@ -153,13 +153,13 @@ const REST = [
   '',
   '## Try it in one minute',
   '',
-  'Needs [Node](https://nodejs.org) 24 or newer and git. There is nothing to install. In a clone of this repo:',
+  'In a clone of this repo:',
   '',
   '    node bin/selfwind.ts demo --adapter fake',
   '',
-  'It makes a throwaway repo and carries one small plan through the whole loop without a real agent session: it builds the task, promotes its files, proves the claim, reviews the change, uses it and commits. It prints each step, and then what the plan cost: tokens, sessions, time and human touches.',
+  'It carries one small plan through the whole loop without a real agent session: it builds the task, promotes its files, proves the claim, reviews the change, uses it and commits. It prints each step as it goes.',
   '',
-  'Two more to try: `node bin/selfwind.ts status` lists the plans of this repo by their state, and `npm test` runs the suite.',
+  '`node bin/selfwind.ts status` lists the plans of this repo by their state.',
   '',
   '## Use it on your repo',
   '',
@@ -247,18 +247,18 @@ Every command of Selfwind and what it does. Here `selfwind` stands for `node bin
 - `selfwind repos` lists the repos the daemon looks at, each with the branch it ships to. `selfwind repos add [<path>...]` puts a repo on the list with the branch that is checked out in it at that moment, and `selfwind repos remove [<path>...]` takes one off. Without a path both mean the repo you are in. The list is kept per user, in `~/.selfwind/repos.json`.
 - `selfwind start "<goal>"` writes a goal down for the queue and starts nothing itself. `selfwind queue` plans the goal, builds it, merges it and releases it.
 - `selfwind queue` carries every plan that is ready, one after the other, and plans a goal that has no plan yet. `selfwind start` and `selfwind answer` leave the building to it. Only one queue builds on this PC at a time, in whatever repo: a second one says who holds the line and exits with code 3. `selfwind queue --one` carries one plan and stops. A plan that needs an answer keeps its question and the next plan starts; a plan that stops for another reason gets the reason written down as a question.
-- `selfwind plan "<idea>" [--print]` opens a plan session for an idea: an ordinary session of your harness that follows the plan skill. It gets the intent right and waits for your yes, checks the size, splits an idea that is too big, and writes one small plan. It starts on the model and effort of `plan` in `selfwind.config.json`, `claude-fable-5-2` at `xhigh` by default. `--print` prints the session's first message and starts nothing.
+- `selfwind plan "<idea>" [--print]` opens a plan session for an idea: an ordinary session of your harness that follows the plan skill. It gets the intent right and waits for your yes, checks the size, splits an idea that is too big, and writes one small plan. It starts on the model and effort of `plan` in `selfwind.config.json`, `claude-fable-5-2` at `xhigh` by default. `--print` prints the session\'s first message and starts nothing.
 - `selfwind add <plan file>` puts a checked plan in the queue: it copies the file to `plans/` and commits it. A plan that the check rejects, or whose number is taken, is refused.
 - `selfwind answer <plan> <question id> <text> | --accept` writes the answer to a parked question down and starts nothing itself. `selfwind queue` carries the plan on with it: an accepted merge or release question approves that step, and the answer to a parked checkpoint goes to the lead. `--accept` takes the recommendation as the answer. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.
-- `selfwind status` lists the plans of the repo you are in by their four states. `selfwind status --all` shows every repo on the daemon's list in one place: whether a daemon runs, what is being built right now, and per repo the plans that are not shipped, with every open question, its recommendation and the command that answers it.
+- `selfwind status` lists the plans of the repo you are in by their four states. `selfwind status --all` shows every repo on the daemon\'s list in one place: whether a daemon runs, what is being built right now, and per repo the plans that are not shipped, with every open question, its recommendation and the command that answers it.
 - `selfwind check <plan>` validates a plan file.
 - `selfwind run [<plan>]` carries a plan through its checkpoints. With no plan it runs each plan in `plans/`. A plan with an open question is left alone, and a run that parks writes its question down.
 - `selfwind demo [--adapter fake] [--keep] [--ship]` runs the loop on a throwaway repo and prints the ledger summary. `--adapter fake` runs it without a real session; `--keep` keeps the repo; `--ship` also ships the plan to a local bare remote.
-- `selfwind ship <plan> [--approve <gate>]` merges a done plan into main, runs the suite on main, and releases. It needs a `suite` command in `selfwind.config.json`. After a finished ship it removes the plan's worktree and its branch. A ship that was cut off after its merge finishes on the next call: main is checked and the release runs then, so a release command must be safe to run twice.
+- `selfwind ship <plan> [--approve <gate>]` merges a done plan into main, runs the suite on main, and releases. It needs a `suite` command in `selfwind.config.json`. After a finished ship it removes the plan\'s worktree and its branch. A ship that was cut off after its merge finishes on the next call: main is checked and the release runs then, so a release command must be safe to run twice.
 - `selfwind heal` runs the suite on main and reverts the last ship if main is red.
-- `selfwind prove <plan> [checkpoint]` decides a plan's criteria. For each one it runs the test, applies a pinned one-line change that must make the test fail, and puts the file back.
+- `selfwind prove <plan> [checkpoint]` decides a plan\'s criteria. For each one it runs the test, applies a pinned one-line change that must make the test fail, and puts the file back.
 - `selfwind pins <plan> <task> <pins file>` tries the pins of one task in the directory you are in. For each criterion of the task it runs the test, applies the one-line change of its pin, sees the test fail and puts the file back, and it prints one line per pin: `PASS`, or `FAIL` with the step that went wrong. A builder runs it once for all its pins instead of trying each one by hand. It changes nothing in the plan.
-- `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind version` prints the version from `package.json`. `selfwind` with no arguments prints each command's summary.
+- `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind version` prints the version from `package.json`. `selfwind` with no arguments prints each command\'s summary.
 - `selfwind seats` lists the seats and how full each login is, as the harness last said it: the share of its five-hour window and of its weekly window that is used, when each resets, and how old that reading is. `selfwind seats --fresh` asks each login first, with one short session per seat. A seat with no reading yet shows the tokens Selfwind itself used on it in this repo in the last five hours. `selfwind seats add <name>` adds one.
 - `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the free seat whose login has the most room, and logs it to `.selfwind/ledger.jsonl`.
 - `selfwind brief <plan> <task>` prints the builder brief of a task.
@@ -271,9 +271,9 @@ A seat is a name, a harness and a config directory that you logged into once. Se
 
 A session goes to the free seat whose login has the most room. Each build session writes into its line of `.selfwind/ledger.jsonl` how full its login was, as the harness said it: the share that is used of the five-hour window and of the week. The fuller of the two counts, and a window whose reset has passed counts as empty. A seat with no such line in this repo counts as empty too. With the same room, the seat on which Selfwind used the fewest tokens in the last five hours goes first.
 
-To add a seat, run `selfwind seats add <name>` and then the login command it prints, for example `CLAUDE_CONFIG_DIR='<dir>' claude auth login` (on Windows, `$env:CLAUDE_CONFIG_DIR = '<dir>'; claude auth login`). Selfwind never reads or stores a login: it only points the harness at the directory.
+To add a seat, run `selfwind seats add <name>` and then the login command it prints, for example `CLAUDE_CONFIG_DIR=\'<dir>\' claude auth login` (on Windows, `$env:CLAUDE_CONFIG_DIR = \'<dir>\'; claude auth login`). Selfwind never reads or stores a login: it only points the harness at the directory.
 
-Check your own plan's terms first, before you run several seats, and keep what Anthropic told you.
+Check your own plan\'s terms first, before you run several seats, and keep what Anthropic told you.
 ```
 
 The block is the text of the file. From its line 5 on it is text that stands in `README.md` today, and this plan changes no word of it and no code. The rules of this task are about where that text stands and which tests read it, and they stand below.
@@ -395,7 +395,7 @@ The pins change these lines of `docs/commands.md`. Each pin was tried as it is w
 
 The answer to why the daemon skips a repo gets a file of its own. Two new files. Your test file is `test/faq.test.ts`: run `timeout 300 node --test test/faq.test.ts` before you reply. It has two tests and takes less than a second.
 
-**`docs/faq.md`** is new and is exactly the text below: 15 lines. Copy it; change no line.
+**`docs/faq.md`** is new and is exactly the text below: 19 lines. Copy it; change no line.
 
 ```markdown
 # FAQ
@@ -406,24 +406,20 @@ Because the repo's folder is not on the branch the repo ships to.
 
 Each repo is on the daemon's list with one branch: the one that was checked out when you ran `selfwind repos add`. `selfwind repos` shows it. Before it starts anything for a repo, the daemon looks at which branch is checked out in that repo's folder. If that is another branch, or no branch at all (a detached HEAD), it starts nothing there: no plan is built, merged or released. The other repos on the list go on.
 
-Selfwind starts a plan's branch from whatever is checked out in the folder and merges the finished plan back into it. On another branch your plans would be built on the wrong code and land in the wrong place, so the daemon waits instead.
-
-- See it: the daemon prints `skipped <path>: on <branch>, ships to <branch>` once, in its terminal and in `~/.selfwind/daemon.log`. `selfwind status --all` shows `on <branch>, ships to <branch>: the daemon skips this repo` under that repo.
+- See it: the daemon logs `skipped <path>: on <branch>, ships to <branch>` once. `selfwind status --all` shows `on <branch>, ships to <branch>: the daemon skips this repo` under that repo.
 - Fix it: check the branch out again, for example `git switch main`. The daemon picks the repo up on its next look, within five minutes.
 - Ship to another branch from now on: check that branch out, then run `selfwind repos remove` and `selfwind repos add` in the repo.
 
-Only the daemon checks this. `selfwind queue` typed by hand builds on the branch that is checked out.
 ```
 
 The block is the text of the file. It describes the daemon as its code is today, and this plan changes no code. What the text says about the code, each with the file that shows it and the test that fails when it breaks:
 
 - The daemon skips a repo that is on another branch than the one on its list, or on no branch: the round in `src/daemon.ts`. Tests: `branch guard: a repo on another branch is skipped and its queue does not run` and `no branch: a repo without a branch is skipped`, in `test/daemon.test.ts`.
-- It says `skipped <path>: on <branch>, ships to <branch>` once: `note` in `src/daemon.ts`. Test: `skip once: the same skip is logged one time over several rounds, and again after the repo ran in between`, in `test/daemon.test.ts`.
+- It logs `skipped <path>: on <branch>, ships to <branch>` once: `note` in `src/daemon.ts`. Test: `skip once: the same skip is logged one time over several rounds, and again after the repo ran in between`, in `test/daemon.test.ts`.
 - A detached HEAD counts as no branch: `branchOf` in `src/cmd/daemon.ts`. Test: `branch of: the branch of a repo, and null where there is none`, in `test/daemon-cmd.test.ts`. The log file is `~/.selfwind/daemon.log`: `src/cmd/daemon.ts`. Test: `log file: the log lives in .selfwind/daemon.log of the home`, in `test/daemon-cmd.test.ts`.
 - `selfwind status --all` prints `on <branch>, ships to <branch>: the daemon skips this repo`: `src/overview.ts`. Test: `lines skip: a repo on another branch says that the daemon skips it, and still shows its plans`, in `test/overview.test.ts`.
 - `selfwind repos add` records the branch that is checked out, and `selfwind repos` shows it: `src/cmd/repos.ts`. Test: `the repos command adds the repo you are in with its branch`, in `test/repos.test.ts`.
 - After a round in which it found nothing to carry, the daemon waits `ROUND_MS`, which is 300,000 ms: `src/daemon.ts`. Test for the wait: `wait: after a round with nothing to carry the next round comes after roundMs`, in `test/daemon.test.ts`. Test for the number: `faq five minutes`, the second test of this task.
-- A queue typed by hand reads no list of repos: `src/cmd/queue.ts` does not import `src/repos.ts`. Test: `in order: two ready plans ship one after the other`, in `test/queue.test.ts`, which ships two plans in a repo that is on no list.
 
 The two rules of this task about the text itself stand further below, each with its test.
 
@@ -447,13 +443,9 @@ const FAQ = [
   '',
   'Each repo is on the daemon\'s list with one branch: the one that was checked out when you ran `selfwind repos add`. `selfwind repos` shows it. Before it starts anything for a repo, the daemon looks at which branch is checked out in that repo\'s folder. If that is another branch, or no branch at all (a detached HEAD), it starts nothing there: no plan is built, merged or released. The other repos on the list go on.',
   '',
-  'Selfwind starts a plan\'s branch from whatever is checked out in the folder and merges the finished plan back into it. On another branch your plans would be built on the wrong code and land in the wrong place, so the daemon waits instead.',
-  '',
-  '- See it: the daemon prints `skipped <path>: on <branch>, ships to <branch>` once, in its terminal and in `~/.selfwind/daemon.log`. `selfwind status --all` shows `on <branch>, ships to <branch>: the daemon skips this repo` under that repo.',
+  '- See it: the daemon logs `skipped <path>: on <branch>, ships to <branch>` once. `selfwind status --all` shows `on <branch>, ships to <branch>: the daemon skips this repo` under that repo.',
   '- Fix it: check the branch out again, for example `git switch main`. The daemon picks the repo up on its next look, within five minutes.',
   '- Ship to another branch from now on: check that branch out, then run `selfwind repos remove` and `selfwind repos add` in the repo.',
-  '',
-  'Only the daemon checks this. `selfwind queue` typed by hand builds on the branch that is checked out.',
   '',
 ];
 
@@ -528,6 +520,7 @@ Left out on purpose, with the reason:
 - More answers in the FAQ. One answer was written; others come when the questions do.
 - The local branch `docs/faq-skipped-repo`, where the answer was first written. The owner removes it.
 - The Status section of `AGENTS.md`. A change to the charter is the owner's pull request.
+- Claims the review did not name, such as the requirements line in "Use it on your repo" and the Windows-only sentence. They stay until a plan of their own gives them a test.
 
 Next plans, in order. Each is planned when its turn comes:
 
