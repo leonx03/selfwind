@@ -547,6 +547,8 @@ The driver tells each builder the pins command, and writes the turns of a sessio
 
 `r.turns` below is the field that t1 adds to `SessionResult`. This task does not wait for t1 or t2: its tests hand in session results that carry `turns` themselves, `valid` in the ledger ignores a field it does not know, and nothing checks the types.
 
+The test of the pins command gives the builder a run of its own: a plan file `plans/p7.md` whose one task is `t7`. A prompt that names `plans/p1.md` or `t1` by hand fails it, and so does a section that names the wrong file or task.
+
 **`src/run.ts`**: three changes. Nothing else in the file changes.
 
 1. Directly after the closing brace of the function `skillBody` come one empty line and the block below. Copy it; change no line.
@@ -583,7 +585,7 @@ export function pinsSection(planFile: string, taskId: string): string {
 What the code does, rule by rule. The test that holds a rule stands behind it in brackets.
 
 - `pinsSection(planFile, taskId)` gives these lines, each ended by one line break: `## Pins command`, an empty line, the sentence that says to write the pins to `.selfwind/pins.json` and to run the command once, an empty line, a line of three backticks, the command `node "<bin>" pins <plan file> <task id> .selfwind/pins.json`, and a line of three backticks. `<bin>` is the absolute path of `bin/selfwind.ts` of the Selfwind that runs, with forward slashes on every system. (`pins command`)
-- The prompt of a builder holds that section for the plan file of the run and for its own task, after the builder brief and one empty line. In a first attempt the prompt ends with the section. In a later attempt an empty line and `## Last attempt` follow it. (`pins command`)
+- The prompt of a builder holds that section for the plan file of the run and for the task it builds, after the builder brief and one empty line. In a first attempt the prompt ends with the section. In a later attempt an empty line and `## Last attempt` follow it. (`pins command`)
 - The reviewer of a checkpoint does not get the section. (`pins command`)
 - `record` writes `turns` into the `session` line of a session whose result holds a number as its turns, 0 included. That holds for a builder, for a reviewer and for the lead of a re-plan. A session whose result holds `turns: null`, or no `turns` at all, gets a line without that field. (`turns recorded`)
 
@@ -604,22 +606,26 @@ const prompt = `${skillBody('builder')}\n\n${builderBrief(text, t.id)}\n${pinsSe
 **`test/run.test.ts`**: one line changes and a block is added. No other line changes.
 
 - The line that imports from `../src/run.ts` without `type` becomes `import { pinsSection, runPlan, skillBody } from '../src/run.ts';`
-- At the end of the file, after one empty line, comes the block below. Copy it; change no line.
+- At the end of the file, after one empty line, comes the block below. The run of the test has the plan file `plans/p7.md` and its one task `t7`: the builder reads the plan file and the task that its run gives, as `withRepo` and `runOpts` set them. Check that `withRepo` and `runOpts` take a plan file path from the test, and build the plan from `planFor(ONE_CP)` with `t1` replaced by `t7`. Copy the rest as it stands.
 
 ```ts
-test('pins command: a builder is told the pins command of the Selfwind that runs, for its plan file and its task', async () => {
+test('pins command: a builder is told the pins command of the Selfwind that runs, for the plan file and the task of its run', async () => {
   const bin = join(ROOT, 'bin', 'selfwind.ts').replace(/\\/g, '/');
-  const section = [
+  const sectionFor = (file: string, id: string) => [
     '## Pins command', '',
     'Write your pins to `.selfwind/pins.json` and run this once, from your working directory:', '',
-    FENCE, `node "${bin}" pins plans/p1.md t1 .selfwind/pins.json`, FENCE, '',
+    FENCE, `node "${bin}" pins ${file} ${id} .selfwind/pins.json`, FENCE, '',
   ].join('\n');
-  assert.equal(pinsSection(PLAN, 't1'), section);
+  assert.equal(pinsSection(PLAN, 't1'), sectionFor(PLAN, 't1'));
+  assert.equal(pinsSection('plans/p7.md', 't7'), sectionFor('plans/p7.md', 't7'));
   assert.equal(bin.includes('\\'), false);
-  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+  const PLAN7 = 'plans/p7.md';
+  const ONE_T7 = planFor(ONE_CP).replaceAll('t1', 't7');
+  await withRepo({ [PLAN7]: ONE_T7 }, async (root) => {
     const calls: Call[] = [];
     const start = fakeStart(calls, (c) => (c.role === 'builder' && c.attempt === 0 ? reply('boom', { ok: false }) : normal(c)));
     assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS))), { state: 'done' });
+    const section = sectionFor(PLAN7, 't7');
     const builds = calls.filter((c) => c.role === 'builder');
     assert.equal(builds.length, 2);
     assert.ok(builds[0].prompt.endsWith(`\n${FENCE}\n\n${section}`), builds[0].prompt.slice(-400));
@@ -756,7 +762,7 @@ The pin changes the first of the two new lines of the skill:
   {"id":"pins-one-line","task":"t3","claim":"What went wrong with a pin is printed on one line of at most 300 characters.","test":["node","--test","--test-name-pattern","one line","test/pins-cmd.test.ts"],"mutation":{"file":"src/cmd/pins.ts","intent":"Print what a failing test printed as it is.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"pins-usage","task":"t3","claim":"Any number of arguments but three prints the usage and exits 2.","test":["node","--test","--test-name-pattern","pins usage","test/pins-cmd.test.ts"],"mutation":{"file":"src/cmd/pins.ts","intent":"Take fewer than three arguments.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"readme-pins-line","task":"t3","claim":"The README says what the pins command does.","test":["node","--test","--test-name-pattern","readme pins line","test/readme.test.ts"],"mutation":{"file":"README.md","intent":"Leave out that it prints one line per pin.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-pins-command","task":"t4","claim":"The prompt of a builder holds the pins command for its plan file and its task.","test":["node","--test","--test-name-pattern","pins command","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave the pins command out of the prompt of a builder.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"run-pins-command","task":"t4","claim":"The prompt of a builder holds the pins command for the plan file and the task of its run.","test":["node","--test","--test-name-pattern","pins command","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave the pins command out of the prompt of a builder.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"run-turns","task":"t4","claim":"A session of a build that gives its turns has them in its ledger line.","test":["node","--test","--test-name-pattern","turns recorded","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave the turns out of every session line.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"skill-builder-pins","task":"t5","claim":"The builder skill tells a builder to run the pins command once and not to try a pin by hand.","test":["node","--test","--test-name-pattern","builder skill","test/builder-skill.test.ts"],"mutation":{"file":"skills/builder/SKILL.md","intent":"Let a builder try each pin by hand again.","find":"","replace":""},"status":"failed","evidence":null}
 ]
@@ -764,7 +770,7 @@ The pin changes the first of the two new lines of the skill:
 
 ## Review and hand over
 
-The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is anything secret-shaped in the diff, does every line under "Pinned lines" still stand exactly once in its file, are `src/cmd/pins.ts`, `test/pins-cmd.test.ts` and `test/builder-skill.test.ts` the code of this plan line for line, did `src/adapters/claude-code.ts`, `src/ledger.ts` and `src/run.ts` change in the places their task names and nowhere else, did `test/adapter.test.ts`, `test/ledger.test.ts`, `test/run.test.ts` and `test/readme.test.ts` get their block at the end and, next to it, only the line their task names, does the diff of `README.md` show exactly one added line, does the diff of `skills/builder/SKILL.md` show one line that became two, does any test start a real session or run the real entry point without a home of its own, and does any test leave a directory behind.
+The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is anything secret-shaped in the diff, does every line under "Pinned lines" still stand exactly once in its file, are `src/cmd/pins.ts`, `test/pins-cmd.test.ts` and `test/builder-skill.test.ts` the code of this plan line for line, did `src/adapters/claude-code.ts`, `src/ledger.ts` and `src/run.ts` change in the places their task names and nowhere else, did `test/adapter.test.ts`, `test/ledger.test.ts`, `test/run.test.ts` and `test/readme.test.ts` get their block at the end and, next to it, only the line their task names, does the diff of `README.md` show exactly one added line, does the diff of `skills/builder/SKILL.md` show one line that became two, does the pins-command test of `test/run.test.ts` use a plan file other than `plans/p1.md` and a task other than `t1`, does any test start a real session or run the real entry point without a home of its own, and does any test leave a directory behind.
 
 Hand over: the plan file and git are the whole state. What to read after this plan: the `turns` of the builder sessions in `.selfwind/ledger.jsonl` of the plans that follow, next to their tokens. Before this plan a builder session used 362,766 tokens on average, and its turns were not written down.
 
