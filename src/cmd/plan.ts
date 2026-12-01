@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSession } from '../adapters/claude-code-open.ts';
 import { modelsOf, readConfig } from '../config.ts';
+import { BIN } from '../self.ts';
 
 export const summary = 'plan "<idea>" [--print]: open a plan session for an idea';
 
@@ -45,7 +46,7 @@ export function opening(root: string, idea: string): string {
   const skill = readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8');
   const number = nextNumber(root);
   const form = join(SELFWIND, 'skills', 'lead', 'SKILL.md');
-  const bin = join(SELFWIND, 'bin', 'selfwind.ts');
+  const bin = BIN;
   const ideaLines = ['## Idea', '', idea, ''];
   const brief = [
     '# Session brief',

@@ -3,22 +3,21 @@ import type { ChildProcess } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { startDaemon } from '../daemon.ts';
 import type { Daemon, QueueRun, Target } from '../daemon.ts';
 import { claim, endpointName, knock } from '../endpoint.ts';
 import type { Held } from '../endpoint.ts';
 import { readRepos } from '../repos.ts';
+import { BIN } from '../self.ts';
 import { git } from '../tree.ts';
 
 export const summary = 'daemon [--once]: keep the line moving in every repo on the list';
 
 const USAGE = 'usage: selfwind daemon [--once]';
 const WIN = process.platform === 'win32';
-const SELFWIND = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// The command the daemon runs in a repo: this node, the bin of this checkout, queue --one.
-export const QUEUE_ONE: string[] = [process.execPath, join(SELFWIND, 'bin', 'selfwind.ts'), 'queue', '--one'];
+// The command the daemon runs in a repo: this node, the entry point of this Selfwind, queue --one.
+export const QUEUE_ONE: string[] = [process.execPath, BIN, 'queue', '--one'];
 
 // <home>/.selfwind/daemon.log
 export function logFile(home: string = os.homedir()): string {
