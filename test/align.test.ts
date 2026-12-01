@@ -171,6 +171,15 @@ test('plan limit: loadPlan on the 3-checkpoint text still has no errors', () => 
   assert.deepEqual(loadPlan(sizedPlan(3, 3)).errors, []);
 });
 
+test('plan limit: the limit errors come after the existing checks', () => {
+  const errors = checkNewPlan(sizedPlan(6, 3).replace('"status": "failed"', '"status": "passed"'));
+  const at = errors.findIndex((e) => e.includes('the limit is'));
+  assert.ok(at > 0, errors.join('|'));
+  assert.ok(errors.slice(0, at).some((e) => e.includes('a new plan starts with failed criteria')), errors.join('|'));
+  assert.equal(errors.slice(at).length, 2, errors.join('|'));
+  assert.ok(errors.slice(at).every((e) => e.includes('the limit is')), errors.join('|'));
+});
+
 // list forms and round errors
 
 test('list forms: bare, json fence, fence with no word and CRLF are all questions', () => {
