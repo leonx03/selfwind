@@ -17,6 +17,7 @@ export interface Session {
   cache_write: number;
   wall_ms: number;
   outcome: 'ok' | 'error' | 'timeout' | 'limited';
+  turns?: number;
 }
 
 export interface Limit {
@@ -94,6 +95,9 @@ export function valid(value: unknown): value is Entry {
       return false;
     }
   }
+  // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
+  const turns = rec.turns;
+  if (kind === 'session' && turns !== undefined && (typeof turns !== 'number' || !Number.isFinite(turns) || turns < 0)) return false;
   return true;
 }
 
