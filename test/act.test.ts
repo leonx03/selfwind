@@ -30,20 +30,20 @@ const act = (steps: Step[], id = 'demo'): Action => ({ id, what: 'Do it', why: '
 test('runs in order: every step runs in its order, an asked value reaches the commands of the later run steps, and no line says it, not even the line of an open step', () => {
   const action = act([
     { kind: 'ask', name: 'otp', prompt: 'the one-time code' },
-    { kind: 'open', url: 'https://example.com/login', fill: [{ field: 'Code', value: '{otp}' }] },
+    { kind: 'open', url: 'https://example.com/login?code={otp}', fill: [{ field: 'Code', value: '{otp}' }] },
     { kind: 'run', command: ['tool', 'login', '--code', '{otp}'] },
     { kind: 'run', command: ['tool', 'done'] },
   ]);
-  const { io, said, ran } = playIo(['  123456  ', '']);
+  const { io, said, ran } = playIo(['  zq-probe-7  ', '']);
   const outcome = runAction(action, io);
 
   assert.deepEqual(outcome, { ok: true, failedAt: null });
-  assert.deepEqual(ran, [['tool', 'login', '--code', '123456'], ['tool', 'done']]);
+  assert.deepEqual(ran, [['tool', 'login', '--code', 'zq-probe-7'], ['tool', 'done']]);
   assert.ok(said.includes(stepLines(action)[0]));
   assert.ok(said.includes(stepLines(action)[1]));
   assert.ok(said.includes('press Enter when it is done'));
   assert.ok(said.some((l) => l.includes('{otp}')), 'the open step shows the name as written');
-  assert.ok(said.every((l) => !l.includes('123456')), said.join('\n'));
+  assert.ok(said.every((l) => !l.includes('zq-probe-7')), said.join('\n'));
   assert.equal(said.at(-1), 'done demo');
 });
 
@@ -114,6 +114,12 @@ test('logs out: after a failed step the logout runs at once, a logout that fails
   assert.deepEqual(clean.ran.at(-1), ['tool', 'logout']);
   assert.ok(!clean.said.includes('logging out'));
 
+  const ownLogout = playIo([], (argv) => (argv[1] === 'logout' ? 1 : 0));
+  assert.deepEqual(runAction(action, ownLogout.io), { ok: false, failedAt: 4 });
+  assert.deepEqual(ownLogout.ran, [['tool', 'login'], ['tool', 'fail'], ['tool', 'more'], ['tool', 'logout']]);
+  assert.ok(ownLogout.said.includes('step 4 failed: exit code 1'));
+  assert.ok(!ownLogout.said.includes('logging out'), 'a failed logout is not logged out of again');
+
   const noLogin = act([
     { kind: 'run', command: ['tool', 'login'], login: true },
     { kind: 'run', command: ['tool', 'logout'], logout: true },
@@ -140,10 +146,10 @@ test('goes on at: a rerun skips the steps before the failed one, logs in again a
     { kind: 'run', command: ['tool', 'fail'] },
     { kind: 'run', command: ['tool', 'logout'], logout: true },
   ]);
-  const rerun = playIo(['654321'], () => 0);
+  const rerun = playIo(['zq-probe-8'], () => 0);
   assert.deepEqual(runAction(action, rerun.io, 5), { ok: true, failedAt: null });
   assert.equal(rerun.said[0], 'going on at step 5');
-  assert.deepEqual(rerun.ran, [['tool', 'login', '654321'], ['tool', 'fail'], ['tool', 'logout']]);
+  assert.deepEqual(rerun.ran, [['tool', 'login', 'zq-probe-8'], ['tool', 'fail'], ['tool', 'logout']]);
   assert.equal(rerun.asks(), 1);
   assert.ok(!rerun.said.includes(stepLines(action)[0]), 'the step before k is skipped');
   assert.ok(!rerun.said.includes(stepLines(action)[2]), 'the open step before k is skipped');
@@ -153,10 +159,21 @@ test('goes on at: a rerun skips the steps before the failed one, logs in again a
     { kind: 'run', command: ['tool', 'use', '{pin}'] },
     { kind: 'run', command: ['tool', 'fail'] },
   ]);
-  const skipAsk = playIo(['9999']);
+  const skipAsk = playIo(['zq-probe-9']);
   assert.deepEqual(runAction(unneeded, skipAsk.io, 3), { ok: true, failedAt: null });
   assert.equal(skipAsk.asks(), 0);
   assert.deepEqual(skipAsk.ran, [['tool', 'fail']]);
+
+  // An open step before k holds the name, but an open step never asks again: only a run step does.
+  const openOnly = act([
+    { kind: 'ask', name: 'code', prompt: 'code' },
+    { kind: 'open', url: 'https://example.com/{code}', fill: [] },
+    { kind: 'run', command: ['tool', 'fail'] },
+  ]);
+  const openSkip = playIo(['zq-probe-10']);
+  assert.deepEqual(runAction(openOnly, openSkip.io, 3), { ok: true, failedAt: null });
+  assert.equal(openSkip.asks(), 0);
+  assert.deepEqual(openSkip.ran, [['tool', 'fail']]);
 
   const again = act([
     { kind: 'run', command: ['tool', 'login'], login: true },
