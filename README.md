@@ -25,6 +25,7 @@ It is measured on three things: usage, time and autonomy.
 - `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the seat with the least use, and logs it to `.selfwind/ledger.jsonl`.
 - `selfwind brief <plan> <task>` prints the builder brief of a task.
 - The three role skills in `skills/` (`lead`, `builder`, `reviewer`) are the instructions each role starts from. The plan skill (`plan`) is what a plan session with a human follows.
+- Before a build starts, one fresh session with read-only tools reads the new plan: does every rule of a task have a test, can every test, pin and `use` command work, and does the plan agree with the code. When it fails the plan, a lead rewrites the plan once and it is read once more. A plan that still fails is built as it is, with the reasons in `.selfwind/ledger.jsonl`: the proof and the review of each checkpoint stay the gates. Its skill is `skills/plan-reviewer`.
 
 ## Seats
 
