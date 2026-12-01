@@ -23,7 +23,7 @@ It is measured on three things: usage, time and autonomy.
 - `selfwind pins <plan> <task> <pins file>` tries the pins of one task in the directory you are in. For each criterion of the task it runs the test, applies the one-line change of its pin, sees the test fail and puts the file back, and it prints one line per pin: `PASS`, or `FAIL` with the step that went wrong. A builder runs it once for all its pins instead of trying each one by hand. It changes nothing in the plan.
 - `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind version` prints the version from `package.json`. `selfwind` with no arguments prints each command's summary.
 - `selfwind seats` lists the seats and how full each login is, as the harness last said it: the share of its five-hour window and of its weekly window that is used, when each resets, and how old that reading is. `selfwind seats --fresh` asks each login first, with one short session per seat. A seat with no reading yet shows the tokens Selfwind itself used on it in this repo in the last five hours. `selfwind seats add <name>` adds one.
-- `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the seat with the least use, and logs it to `.selfwind/ledger.jsonl`.
+- `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the free seat whose login has the most room, and logs it to `.selfwind/ledger.jsonl`.
 - `selfwind brief <plan> <task>` prints the builder brief of a task.
 - The three role skills in `skills/` (`lead`, `builder`, `reviewer`) are the instructions each role starts from. The plan skill (`plan`) is what a plan session with a human follows.
 - Before a build starts, one fresh session with read-only tools reads the new plan once, with the files its tasks own in its prompt: does every rule of a task have a test, can every test, pin and `use` command work, and does the plan agree with the code. When it fails the plan, a lead rewrites the plan once and the build starts: nobody reads the rewrite. The reasons stand in `.selfwind/ledger.jsonl`, and the proof and the review of each checkpoint stay the gates. Its skill is `skills/plan-reviewer`.
@@ -31,6 +31,8 @@ It is measured on three things: usage, time and autonomy.
 ## Seats
 
 A seat is a name, a harness and a config directory that you logged into once. Selfwind spreads sessions over the seats, so one seat at its limit does not stop the line.
+
+A session goes to the free seat whose login has the most room. Each build session writes into its line of `.selfwind/ledger.jsonl` how full its login was, as the harness said it: the share that is used of the five-hour window and of the week. The fuller of the two counts, and a window whose reset has passed counts as empty. A seat with no such line in this repo counts as empty too. With the same room, the seat on which Selfwind used the fewest tokens in the last five hours goes first.
 
 To add a seat, run `selfwind seats add <name>` and then the login command it prints, for example `CLAUDE_CONFIG_DIR='<dir>' claude auth login` (on Windows, `$env:CLAUDE_CONFIG_DIR = '<dir>'; claude auth login`). Selfwind never reads or stores a login: it only points the harness at the directory.
 
