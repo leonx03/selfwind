@@ -10,7 +10,7 @@ import { cleanEnv } from '../src/env.ts';
 import { stepLines } from '../src/actions.ts';
 import type { Action } from '../src/actions.ts';
 import { readLine } from '../src/cmd/act.ts';
-import { agentMark, startOf } from '../src/cmd/act.ts';
+import { agentMark, startOf, summary } from '../src/cmd/act.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -284,13 +284,17 @@ test('act refuses: without a plan and an action it prints its usage, and it name
   withDirs((dir, home) => {
     const none = act(dir, home, []);
     assert.equal(none.status, 2);
-    assert.equal(none.stderr, 'usage: selfwind act <plan> <action> [--dry-run]\n');
+    assert.equal(none.stderr, 'usage: selfwind act <plan> <action> [--dry-run] [--no-report]\n');
     assert.equal(act(dir, home, ['0001-demo']).status, 2);
     assert.equal(act(dir, home, ['0001-demo', 'demo', '--dry-run', '--dry-run']).status, 2);
+    const twice = act(dir, home, ['0001-demo', 'demo', '--no-report', '--no-report']);
+    assert.equal(twice.status, 2);
+    assert.equal(twice.stderr, 'usage: selfwind act <plan> <action> [--dry-run] [--no-report]\n');
+    assert.equal(summary, 'act <plan> <action> [--dry-run] [--no-report]: run a manual action of a plan yourself, step by step');
     for (const args of [['0001-DEMO', 'demo'], ['0001-demo', 'De mo'], ['plans/Bad.md', 'demo'], ['--x', 'demo']]) {
       const r = act(dir, home, args);
       assert.equal(r.status, 2, args.join(' '));
-      assert.equal(r.stderr, 'usage: selfwind act <plan> <action> [--dry-run]\n', args.join(' '));
+      assert.equal(r.stderr, 'usage: selfwind act <plan> <action> [--dry-run] [--no-report]\n', args.join(' '));
     }
 
     const missing = act(dir, home, ['plans/0001-demo.md', 'demo']);

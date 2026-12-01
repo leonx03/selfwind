@@ -1,16 +1,19 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readActions, stepLines, actionsFile } from '../actions.ts';
 import type { Action } from '../actions.ts';
 import { runAction } from '../act.ts';
-import type { Io } from '../act.ts';
+import type { Failed, Io } from '../act.ts';
+import { errTail, failureGoal } from '../failure.ts';
+import { startGoal } from './start.ts';
+import { handOver, readyLine } from '../signal.ts';
 
-export const summary = 'act <plan> <action> [--dry-run]: run a manual action of a plan yourself, step by step';
+export const summary = 'act <plan> <action> [--dry-run] [--no-report]: run a manual action of a plan yourself, step by step';
 
 const ID = /^[a-z0-9][a-z0-9.-]*$/;
-const USAGE = 'usage: selfwind act <plan> <action> [--dry-run]';
+const USAGE = 'usage: selfwind act <plan> <action> [--dry-run] [--no-report]';
 const AGENT = 'selfwind act is started by a human, never by an agent or by Selfwind itself (charter rule 17)';
 const MARKS = ['SELFWIND_FACTORY', 'CLAUDECODE'];
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
@@ -18,6 +21,7 @@ const CMD_FILE = /\.(cmd|bat)$/i;
 const CMD_CHARS = /["%!^&|<>\r\n]/;
 const CR = 0x0d;
 const LF = 0x0a;
+type Tail = ReturnType<typeof errTail>;
 
 export type Start = { file: string; args: string[]; verbatim: boolean } | { error: string };
 
@@ -122,6 +126,35 @@ function keptStep(path: string, action: Action): number | null {
   return step;
 }
 
+// Starts a command. Its standard input and output are those of selfwind act. With a tail, its standard error is a pipe:
+// every chunk goes on to the standard error of selfwind act at once, and into the tail. Gives the exit code, 1 for a
+// signal, or null when the command did not start (the first of the error and the close decides).
+function runCommand(start: { file: string; args: string[]; verbatim: boolean }, root: string, tail: Tail | null): Promise<number | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (code: number | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve(code);
+    };
+    const child = spawn(start.file, start.args, {
+      cwd: root,
+      env: process.env as NodeJS.ProcessEnv,
+      stdio: tail === null ? 'inherit' : ['inherit', 'inherit', 'pipe'],
+      windowsVerbatimArguments: start.verbatim,
+      windowsHide: true,
+    });
+    child.on('error', () => done(null));
+    if (tail !== null && child.stderr !== null) {
+      child.stderr.on('data', (chunk: Buffer) => {
+        process.stderr.write(chunk);
+        tail.add(chunk);
+      });
+    }
+    child.on('close', (code) => done(code ?? 1));
+  });
+}
+
 function refuse(message: string, code: number): number {
   process.stderr.write(`${message}\n`);
   return code;
@@ -132,8 +165,9 @@ export async function main(args: string[]): Promise<number> {
   if (agentMark(process.env) !== null) return refuse(AGENT, 1);
 
   const flags = args.filter((a) => a === '--dry-run');
-  const rest = args.filter((a) => a !== '--dry-run');
-  if (flags.length > 1 || rest.length !== 2) return refuse(USAGE, 2);
+  const offs = args.filter((a) => a === '--no-report');
+  const rest = args.filter((a) => a !== '--dry-run' && a !== '--no-report');
+  if (flags.length > 1 || offs.length > 1 || rest.length !== 2) return refuse(USAGE, 2);
   const [planArg, actionId] = rest;
   const path = planArg.replace(/\\/g, '/');
   const planId = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '');
@@ -160,33 +194,45 @@ export async function main(args: string[]): Promise<number> {
 
   const keep = join(root, '.selfwind', 'act', planId, `${action.id}.json`);
   const say = (line: string): void => { process.stdout.write(`${line}\n`); };
+  // With a report, the standard error of each command is kept; a failed run step is remembered with the text of its tail.
+  const report = offs.length === 0;
+  let tail: Tail | null = null;
+  const seen: { failed: (Failed & { stderr: string }) | null } = { failed: null };
   const io: Io = {
     say,
     ask: () => readLine((one) => readSync(0, one, 0, 1, null)),
-    run: (command) => {
+    run: async (command) => {
       const start = startOf(command, process.env, process.platform);
       if ('error' in start) {
         say(start.error);
         return null;
       }
-      const r = spawnSync(start.file, start.args, {
-        cwd: root,
-        env: process.env as NodeJS.ProcessEnv,
-        stdio: 'inherit',
-        windowsVerbatimArguments: start.verbatim,
-        windowsHide: true,
-      });
-      if (r.error) return null;
-      return r.status ?? 1;
+      tail = report ? errTail() : null;
+      return runCommand(start, root, tail);
     },
+    ...(report ? {
+      failed: (f: Failed) => {
+        seen.failed = { ...f, stderr: tail === null ? '' : tail.text() };
+      },
+    } : {}),
   };
 
-  const outcome = runAction(action, io, keptStep(keep, action) ?? 1);
+  const outcome = await runAction(action, io, keptStep(keep, action) ?? 1);
   if (outcome.ok) {
     rmSync(keep, { force: true });
     return 0;
   }
   mkdirSync(dirname(keep), { recursive: true });
   writeFileSync(keep, `${JSON.stringify({ step: outcome.failedAt, of: hashOf(action) })}\n`);
+  const f = seen.failed;
+  if (f !== null) {
+    try {
+      const goal = failureGoal({ plan: planId, action, step: f.step, code: f.code, stderr: f.stderr, asked: f.asked });
+      const { plan } = await startGoal({ root, goal, log: say });
+      say(readyLine(plan, await handOver(root)));
+    } catch (err) {
+      return refuse((err as Error).message, 1);
+    }
+  }
   return 1;
 }
