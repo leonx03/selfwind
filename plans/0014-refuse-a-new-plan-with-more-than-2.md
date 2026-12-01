@@ -1,0 +1,67 @@
+# Plan 0014: refuse a big new plan
+
+## Goal
+
+A new plan may have at most 2 checkpoints and at most 5 tasks. `checkNewPlan` in `src/align.ts` refuses a plan over either limit. `selfwind add` and the queue both call it, so both refuse. The message names the count and the limit. `selfwind check` uses `loadPlan` and not `checkNewPlan`, so it is not affected, and neither are the plans already in `plans/`. `skills/lead/SKILL.md` states the two numbers so a lead plans within them.
+
+## Read first
+
+A builder reads Goal, Read first, How it runs and its own task. Nothing else.
+
+- TypeScript that Node 24 runs directly. No build step, no dependencies. Erasable syntax only. Imports carry the `.ts` extension.
+- Tests use `node:test` and `node:assert/strict`. Cap a test run at 120 s (`timeout 120 node --test ...`).
+- The name of a criterion's test contains the pattern from its `test` command, and no other test in that file does.
+- No secret-shaped text. Everything is in English.
+- Read `checkNewPlan` in `src/align.ts` and the `new plan:` tests with `planText` in `test/align.test.ts`.
+
+## Tasks
+
+```json
+[
+  {"id": "t1", "checkpoint": "c1", "title": "Limit the size of a new plan in checkNewPlan", "owns": ["src/align.ts", "test/align.test.ts"], "waits": [], "why": ""},
+  {"id": "t2", "checkpoint": "c1", "title": "State the two limits in the lead skill", "owns": ["skills/lead/SKILL.md", "test/lead-limits.test.ts"], "waits": [], "why": ""}
+]
+```
+
+### t1
+
+- In `checkNewPlan(text: string): string[]`, after the `loadPlan` call has given a plan, push one error for each limit that is passed, after the existing checks:
+  - `a new plan has ${n} checkpoints; the limit is 2` when `plan.checkpoints.length > 2`.
+  - `a new plan has ${n} tasks; the limit is 5` when `plan.tasks.length > 5`.
+- Name the limits as two constants (`MAX_CHECKPOINTS = 2`, `MAX_TASKS = 5`) and use them in the message.
+- Exactly 2 checkpoints and exactly 5 tasks are allowed. Text that is no plan still gives only the errors of `loadPlan`. `loadPlan` and `selfwind check` do not change.
+- In `test/align.test.ts` add tests whose names start with `plan limit:`. Build plans with `planText`, giving each task its own file, and one criterion per task so that no other rule fails. Cases:
+  - 2 checkpoints and 5 tasks give `[]`.
+  - 3 checkpoints give exactly the checkpoint error.
+  - 6 tasks give exactly the task error.
+  - `loadPlan` on the 3-checkpoint text still has no errors.
+
+### t2
+
+- In `skills/lead/SKILL.md`, in "Plan rules", add one sentence: a new plan has at most 2 checkpoints and at most 5 tasks, and `selfwind add` refuses one with more.
+- Add `test/lead-limits.test.ts`. It reads `skills/lead/SKILL.md` relative to the repo root, from `import.meta.url`. The test name starts with `lead limit:`. It asserts that the text holds `at most 2 checkpoints` and `at most 5 tasks`.
+
+## Checkpoints
+
+```json
+[
+  {"id": "c1", "title": "A new plan is held to 2 checkpoints and 5 tasks", "delivers": "selfwind add and the queue refuse a new plan over the limits with a message naming count and limit; the lead skill states the limits; check and old plans are unchanged.", "use": ["node", "bin/selfwind.ts", "check"], "status": "open", "commit": null, "evidence": null}
+]
+```
+
+## How it runs
+
+Both tasks run side by side: they own different files. Each builder runs its own test file while it builds. The driver runs the whole suite and the git steps.
+
+## The proof
+
+```json
+[
+  {"id": "c1-limit", "task": "t1", "claim": "checkNewPlan refuses a plan with more than 2 checkpoints or more than 5 tasks, naming the count and the limit, and accepts 2 and 5.", "test": ["node", "--test", "--test-name-pattern", "plan limit", "test/align.test.ts"], "mutation": {"file": "src/align.ts", "intent": "Change the task limit from 5 to 50.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "c1-skill", "task": "t2", "claim": "The lead skill names the limits of 2 checkpoints and 5 tasks.", "test": ["node", "--test", "--test-name-pattern", "lead limit", "test/lead-limits.test.ts"], "mutation": {"file": "skills/lead/SKILL.md", "intent": "Change the number of checkpoints in the sentence from 2 to 3.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+]
+```
+
+## Review and hand over
+
+Check that `selfwind check` on a plan with more than 2 checkpoints still passes, and that the plans in `plans/` still load. Hand over with the diff of `src/align.ts` and `skills/lead/SKILL.md`.
