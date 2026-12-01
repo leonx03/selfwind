@@ -19,7 +19,7 @@ import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
 import { scanDiff } from './scan.ts';
-import { loadSeats, pickSeat, seatFile } from './seats.ts';
+import { loadSeats, pickSeat, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
 import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
 import { parsePins, parseSkipped, parseVerdict } from './verdict.ts';
@@ -140,6 +140,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       kind: 'session', at, plan: planId, checkpoint: cpId, task, role, seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+      ...readingFields(r.limits),
     });
     if (r.limited) append(ledger, { kind: 'limit', at: now(), seat: seat.name, until: r.resetAt ?? now() + HOUR_MS });
   };
