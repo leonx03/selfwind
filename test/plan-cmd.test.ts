@@ -361,3 +361,13 @@ await openSession({ prompt: 'p', cwd: ${JSON.stringify(dir)}, model: 'm', effort
     assert.ok(roles !== undefined);
     assert.ok(roles.endsWith('The plan skill (`plan`) is what a plan session with a human follows.'));
 });
+
+test('planner pair: the plan session starts on the first pair of the planner list, also when the config names a plan pair', async () => {
+  const root = tempDir();
+  writeTree(root, { 'selfwind.config.json': '{"plan":["m1","high"],"models":{"planner":[["m2","max"],["m3","low"]]}}' });
+  const fake = fakeOpen();
+  await planSession({ root, idea: 'x', open: fake.open });
+  assert.equal(fake.calls.length, 1);
+  assert.equal(fake.calls[0].model, 'm2');
+  assert.equal(fake.calls[0].effort, 'max');
+});
