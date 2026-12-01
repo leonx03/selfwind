@@ -42,6 +42,14 @@ The rules the plan check holds you to:
 - `test` and `use` are non-empty lists of non-empty strings, a command and its arguments.
 - `mutation.file` is a file its task owns, and `find` and `replace` hold no line break.
 
+A step that only a human can do (create an account, log in, a first publish by hand, a setting on a web page) is never a task. Name it in one fenced block with the info word `actions`, in the section How it runs. Selfwind asks the human one question about each action, and the human starts it, never an agent.
+
+```actions
+[{"id": "first-publish", "what": "Publish the package to npm for the first time.", "why": "Only the owner of the npm account can log in to it.", "steps": [{"kind": "run", "command": ["npm", "login"], "login": true}, {"kind": "ask", "name": "otp", "prompt": "The six digits of your authenticator app"}, {"kind": "run", "command": ["npm", "publish", "--otp", "{otp}"], "destructive": true}, {"kind": "open", "url": "https://www.npmjs.com/package/selfwind", "fill": []}, {"kind": "run", "command": ["npm", "logout"], "logout": true}]}]
+```
+
+A step is `run` (a command as a list), `open` (a web address and the values to fill in) or `ask` (a value the human gives, used later as `{name}`). Mark a run step that logs in with `"login": true` and end such an action with a run step marked `"logout": true`. Mark a run step that cannot be undone with `"destructive": true`. No plan holds a secret: an `ask` step asks for it when the action runs.
+
 ## Plan rules
 
 Never write code. Use the fewest tasks that do the job. A new plan has at most 2 checkpoints and at most 5 tasks, and `selfwind add` refuses one with more. Tasks run side by side unless `waits` says why. A plan the check rejects is your failed proof.

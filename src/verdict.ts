@@ -1,3 +1,6 @@
+import { checkActions } from './actions.ts';
+import type { Action } from './actions.ts';
+
 export interface Verdict { pass: boolean; reasons: string[] }
 export interface Pin { id: string; find: string; replace: string }
 
@@ -60,10 +63,11 @@ function fencedBlocks(lines: string[]): string[][] {
 }
 
 // The reply of a builder: one record with its pins and what it skipped, or, as before, a bare list of pins.
-interface BuilderReply { pins: unknown[]; skipped: unknown[] }
+interface BuilderReply { pins: unknown[]; skipped: unknown[]; actions: unknown[] }
 
 const SKIPPED_MAX = 20;
 const SKIPPED_LINE_MAX = 300;
+const ACTIONS_MAX = 5;
 
 function parseJson(text: string): unknown {
   try {
@@ -75,11 +79,11 @@ function parseJson(text: string): unknown {
 
 // A list is a reply with nothing skipped. A record is a reply when it holds a list `pins`.
 function asReply(value: unknown): BuilderReply | null {
-  if (Array.isArray(value)) return { pins: value, skipped: [] };
+  if (Array.isArray(value)) return { pins: value, skipped: [], actions: [] };
   if (typeof value !== 'object' || value === null) return null;
-  const { pins, skipped } = value as Record<string, unknown>;
+  const { pins, skipped, actions } = value as Record<string, unknown>;
   if (!Array.isArray(pins)) return null;
-  return { pins, skipped: Array.isArray(skipped) ? skipped : [] };
+  return { pins, skipped: Array.isArray(skipped) ? skipped : [], actions: Array.isArray(actions) ? actions : [] };
 }
 
 // The last fenced block that reads as a reply, or else the whole text. A text that holds no reply gives two empty lists.
@@ -90,7 +94,7 @@ function builderReply(text: string): BuilderReply {
     const reply = asReply(parseJson(blocks[i].join('\n')));
     if (reply !== null) return reply;
   }
-  return asReply(parseJson(normalized.trim())) ?? { pins: [], skipped: [] };
+  return asReply(parseJson(normalized.trim())) ?? { pins: [], skipped: [], actions: [] };
 }
 
 export function parsePins(text: string, ids: string[]): Pin[] {
@@ -130,6 +134,27 @@ export function parseSkipped(text: string): string[] {
       if (lines.length < SKIPPED_MAX) lines.push(line.slice(0, SKIPPED_LINE_MAX));
     }
     return lines;
+  } catch {
+    return [];
+  }
+}
+
+// The manual actions a builder names in its reply: a list `actions`. An item is kept when the check of actions gives it no line,
+// the first of two with one id is kept, and at most ACTIONS_MAX are kept. A text that is no reply gives none.
+export function parseActions(text: string): Action[] {
+  try {
+    if (typeof text !== 'string') return [];
+    const out: Action[] = [];
+    const ids = new Set<string>();
+    for (const item of builderReply(text).actions) {
+      if (out.length >= ACTIONS_MAX) break;
+      if (checkActions([item]).length > 0) continue;
+      const action = item as Action;
+      if (ids.has(action.id)) continue;
+      ids.add(action.id);
+      out.push(action);
+    }
+    return out;
   } catch {
     return [];
   }
