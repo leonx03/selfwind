@@ -2,10 +2,18 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { nodeLine } from '../src/self.ts';
 
 interface Command {
   summary: string;
   main(args: string[]): Promise<number>;
+}
+
+// A Node that is too old gets one line and no command.
+const old = nodeLine(process.versions.node);
+if (old !== null) {
+  process.stderr.write(`${old}\n`);
+  process.exit(1);
 }
 
 const here = fileURLToPath(import.meta.url);
