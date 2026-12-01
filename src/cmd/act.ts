@@ -159,13 +159,14 @@ export async function main(args: string[]): Promise<number> {
   }
 
   const keep = join(root, '.selfwind', 'act', planId, `${action.id}.json`);
+  const say = (line: string): void => { process.stdout.write(`${line}\n`); };
   const io: Io = {
-    say: (line) => { process.stdout.write(`${line}\n`); },
+    say,
     ask: () => readLine((one) => readSync(0, one, 0, 1, null)),
     run: (command) => {
       const start = startOf(command, process.env, process.platform);
       if ('error' in start) {
-        process.stdout.write(`${start.error}\n`);
+        say(start.error);
         return null;
       }
       const r = spawnSync(start.file, start.args, {

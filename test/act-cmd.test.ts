@@ -222,15 +222,27 @@ test('cmd file: on Windows a .cmd or .bat is found through PATH and PATHEXT, als
     const lower = startOf(['tool', 'x'], { Path: `${dirA};${dirB}`, pathext: '.CMD', comspec }, 'win32');
     assert.deepEqual(lower, { file: comspec, args: ['/d', '/s', '/c', `""${fileB}" "x""`], verbatim: true });
 
-    writeFileSync(join(dirA, 'bare.CMD'), '');
-    const noExt = startOf(['bare'], { PATH: dirA, ComSpec: comspec }, 'win32');
-    assert.equal(noExt.file, comspec);
-    assert.deepEqual(noExt, { file: comspec, args: ['/d', '/s', '/c', `""${join(dirA, 'bare.CMD')}""`], verbatim: true });
+    // Without PATHEXT the endings are .COM, .EXE, .BAT and .CMD, and an empty part of PATH is skipped.
+    const noExt = startOf(['tool', 'x'], { PATH: `;${dirB};`, ComSpec: comspec }, 'win32');
+    assert.deepEqual(noExt, { file: comspec, args: ['/d', '/s', '/c', `""${fileB}" "x""`], verbatim: true });
 
-    const refused = startOf(['tool', 'a&b'], env, 'win32');
-    assert.deepEqual(refused, {
-      error: 'argument 1 of tool holds a character that cmd.exe reads as its own, and it is a .cmd file: do this step by hand',
+    // A bare name that already ends in an ending is looked for as it is, and a .bat file goes through cmd.exe too.
+    const named = startOf(['tool.CMD', 'x'], { PATH: dirB, ComSpec: comspec }, 'win32');
+    assert.deepEqual(named, { file: comspec, args: ['/d', '/s', '/c', `""${fileB}" "x""`], verbatim: true });
+    writeFileSync(join(dirA, 'task.BAT'), '');
+    const bat = startOf(['task', 'x'], { PATH: dirA, ComSpec: comspec }, 'win32');
+    assert.deepEqual(bat, {
+      file: comspec, args: ['/d', '/s', '/c', `""${join(dirA, 'task.BAT')}" "x""`], verbatim: true,
     });
+
+    const cmdChar = (n: number) => ({
+      error: `argument ${n} of tool holds a character that cmd.exe reads as its own, and it is a .cmd file: do this step by hand`,
+    });
+    assert.deepEqual(startOf(['tool', 'a&b'], env, 'win32'), cmdChar(1));
+    for (const ch of ['"', '%', '!', '^', '|', '<', '>', '\r', '\n']) {
+      assert.deepEqual(startOf(['tool', `a${ch}b`], env, 'win32'), cmdChar(1), JSON.stringify(ch));
+    }
+    assert.deepEqual(startOf(['tool', 'ok', 'x&y'], env, 'win32'), cmdChar(2));
 
     if (process.platform === 'win32') {
       writeFileSync(join(dirA, 'show.cmd'), '@echo off\r\necho got %~1\r\n');
@@ -253,13 +265,15 @@ test('cmd file: on Windows a .cmd or .bat is found through PATH and PATHEXT, als
 test('plain start: on another platform, for a first word that is a path and for a name that no directory of PATH holds, a command starts as it is written', () => {
   const dir = mkdtempSync(join(tmpdir(), 'act-plain-'));
   try {
-    writeFileSync(join(dir, 'tool.cmd'), '');
+    // The file has the ending the lookup tries, so a lookup on another platform would find it.
+    writeFileSync(join(dir, 'tool.CMD'), '');
     mkdirSync(join(dir, 'sub'));
     writeFileSync(join(dir, 'sub', 'tool.cmd'), '');
     const empty = join(dir, 'empty');
     mkdirSync(empty);
     assert.deepEqual(startOf(['tool', 'a'], { PATH: dir }, 'linux'), { file: 'tool', args: ['a'], verbatim: false });
     assert.deepEqual(startOf(['sub/tool', 'a'], { PATH: dir }, 'win32'), { file: 'sub/tool', args: ['a'], verbatim: false });
+    assert.deepEqual(startOf(['sub\\tool', 'a'], { PATH: dir }, 'win32'), { file: 'sub\\tool', args: ['a'], verbatim: false });
     assert.deepEqual(startOf(['tool', 'a'], { PATH: empty }, 'win32'), { file: 'tool', args: ['a'], verbatim: false });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -273,6 +287,11 @@ test('act refuses: without a plan and an action it prints its usage, and it name
     assert.equal(none.stderr, 'usage: selfwind act <plan> <action> [--dry-run]\n');
     assert.equal(act(dir, home, ['0001-demo']).status, 2);
     assert.equal(act(dir, home, ['0001-demo', 'demo', '--dry-run', '--dry-run']).status, 2);
+    for (const args of [['0001-DEMO', 'demo'], ['0001-demo', 'De mo'], ['plans/Bad.md', 'demo'], ['--x', 'demo']]) {
+      const r = act(dir, home, args);
+      assert.equal(r.status, 2, args.join(' '));
+      assert.equal(r.stderr, 'usage: selfwind act <plan> <action> [--dry-run]\n', args.join(' '));
+    }
 
     const missing = act(dir, home, ['plans/0001-demo.md', 'demo']);
     assert.equal(missing.status, 1);
@@ -285,6 +304,9 @@ test('act refuses: without a plan and an action it prints its usage, and it name
     assert.equal(unreadable.stderr, 'cannot read plans/0001-demo.actions.json: the actions file is not JSON\n');
 
     writeActions(dir, [DEMO]);
+    const windowsPath = act(dir, home, ['plans\\0001-demo.md', 'nope']);
+    assert.equal(windowsPath.status, 1, windowsPath.stderr);
+    assert.equal(windowsPath.stderr, 'unknown action nope: plans/0001-demo.actions.json has demo\n');
     const unknown = act(dir, home, ['0001-demo', 'nope']);
     assert.equal(unknown.status, 1);
     assert.equal(unknown.stderr, 'unknown action nope: plans/0001-demo.actions.json has demo\n');
