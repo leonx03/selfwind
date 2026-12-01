@@ -128,7 +128,7 @@ test('review pass: one session with the skill and the plan review brief reads th
     };
     assert.equal(await reviewPlan(optsOf(root, h, lines, { start, now: () => clock })), 'passed');
     assert.equal(clock, NOW + 250);
-    assert.deepEqual(lines, ['plan review round 1', 'plan review passed']);
+    assert.deepEqual(lines, ['plan review round 1: files shown 0, not there yet 2, not shown 0', 'plan review passed']);
     assert.equal(h.calls.length, 1);
     const c = h.calls[0];
     assert.deepEqual(
@@ -193,7 +193,7 @@ test('no verdict: a session that is not ok, a reply that is no verdict and a fai
       const h = harness([first]);
       const lines: string[] = [];
       assert.equal(await reviewPlan(optsOf(root, h, lines)), 'no-verdict');
-      assert.deepEqual(lines, ['plan review round 1', 'plan review: no verdict']);
+      assert.deepEqual(lines, ['plan review round 1: files shown 0, not there yet 2, not shown 0', 'plan review: no verdict']);
       assert.equal(h.calls.length, 1);
       assert.deepEqual(read(ledgerFile(root)).map((e) => e.kind), ['session']);
       assert.equal(planOf(root), planOne());
@@ -204,16 +204,15 @@ test('no verdict: a session that is not ok, a reply that is no verdict and a fai
 test('review fail recorded: a failed review is written to the ledger with its reasons and goes to a lead', async () => {
   await withRepo(async (root) => {
     const reasons = ['t1: the rule about a missing file has no test.', 'c1: the use command can never exit 0.'];
-    const h = harness([verdict(false, reasons), verdict(true, [])], [planOne('Second goal.')]);
+    const h = harness([verdict(false, reasons)], [planOne('Second goal.')]);
     const lines: string[] = [];
-    assert.equal(await reviewPlan(optsOf(root, h, lines)), 'passed');
+    assert.equal(await reviewPlan(optsOf(root, h, lines)), 'rewritten');
     assert.deepEqual(lines, [
-      'plan review round 1', 'plan review failed (2)', 'plan fix level 0', 'plan rewritten after review',
-      'plan review round 2', 'plan review passed',
+      'plan review round 1: files shown 0, not there yet 2, not shown 0', 'plan review failed (2)', 'plan fix level 0', 'plan rewritten after review',
     ]);
     const failed = read(ledgerFile(root)).filter((e) => e.kind === 'review');
     assert.deepEqual(failed, [{ kind: 'review', at: NOW, plan: 'p1', checkpoint: '', reasons: reasons.join('\n') }]);
-    assert.deepEqual(rolesIn(root), ['plan-reviewer', 'lead', 'plan-reviewer']);
+    assert.deepEqual(rolesIn(root), ['plan-reviewer', 'lead']);
     assert.deepEqual(read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'lead'), {
       kind: 'session', at: NOW, plan: 'p1', checkpoint: '', task: '', role: 'lead', seat: 'a', model: 'haiku', effort: 'low',
       in: 10, out: 5, cache_read: 2, cache_write: 1, wall_ms: 100, outcome: 'ok',
@@ -230,20 +229,16 @@ test('review fail recorded: a failed review is written to the ledger with its re
   });
 });
 
-test('plan rewrite: the plan a lead rewrites is committed, and it is the plan the second round reads', async () => {
+test('plan rewrite: the plan a lead rewrites is committed, with nothing else in that commit', async () => {
   await withRepo(async (root) => {
-    const h = harness([verdict(false, ['t1: a rule has no test.']), verdict(true, [])], [planOne('Second goal.')]);
+    const h = harness([verdict(false, ['t1: a rule has no test.'])], [planOne('Second goal.')]);
     const before = head(root);
-    assert.equal(await reviewPlan(optsOf(root, h, [])), 'passed');
+    assert.equal(await reviewPlan(optsOf(root, h, [])), 'rewritten');
     assert.equal(planOf(root), planOne('Second goal.'));
     assert.equal(subject(root), 'selfwind: plan p1 after review');
     assert.equal(git(root, ['rev-parse', 'HEAD~1']).trim(), before);
     assert.equal(git(root, ['show', '--format=', '--name-only', 'HEAD']).trim(), 'plans/p1.md');
     assert.equal(git(root, ['status', '--porcelain']), '');
-    const second = h.calls[2];
-    assert.equal(second.role, 'reviewer');
-    assert.ok(second.prompt.includes('## Goal\n\nSecond goal.\n'));
-    assert.equal(second.prompt.includes('First goal.'), false);
   });
 });
 
@@ -255,7 +250,7 @@ test('refused rewrite: a lead that is not ok, a reply that is no plan, a plan th
     const before = head(root);
     assert.equal(await reviewPlan(optsOf(root, h, lines)), 'failed');
     assert.deepEqual(lines, [
-      'plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan fix level 1', 'plan fix level 2', 'plan fix level 3',
+      'plan review round 1: files shown 0, not there yet 2, not shown 0', 'plan review failed (1)', 'plan fix level 0', 'plan fix level 1', 'plan fix level 2', 'plan fix level 3',
       'plan review: no rewrite, building as it is',
     ]);
     assert.deepEqual(h.calls.slice(1).map((c) => `${c.role} ${c.model}/${c.effort}`), ['lead haiku/low', 'lead sonnet/high', 'lead opus/high', 'lead opus/max']);
@@ -265,15 +260,16 @@ test('refused rewrite: a lead that is not ok, a reply that is no plan, a plan th
   });
 });
 
-test('still failing: a plan that fails its second review is built as it is, with both reviews in the ledger', async () => {
+test('one read: a plan that fails its read is rewritten once, and no session reads the rewrite', async () => {
   await withRepo(async (root) => {
-    const h = harness([verdict(false, ['t1: first.']), verdict(false, ['t1: second.', 'c1: third.'])], [planOne('Second goal.')]);
+    // A second read would ask the harness for a reply that is not queued, and that throws.
+    const h = harness([verdict(false, ['t1: first.'])], [planOne('Second goal.')]);
     const lines: string[] = [];
-    assert.equal(await reviewPlan(optsOf(root, h, lines)), 'failed');
-    assert.deepEqual(lines.slice(-3), ['plan review round 2', 'plan review failed (2)', 'plan review: still failing, building as it is']);
-    assert.deepEqual(h.calls.map((c) => c.role), ['reviewer', 'lead', 'reviewer']);
+    assert.equal(await reviewPlan(optsOf(root, h, lines)), 'rewritten');
+    assert.deepEqual(lines.slice(-3), ['plan review failed (1)', 'plan fix level 0', 'plan rewritten after review']);
+    assert.deepEqual(h.calls.map((c) => c.role), ['reviewer', 'lead']);
     const failed = read(ledgerFile(root)).flatMap((e) => (e.kind === 'review' ? [e.reasons] : []));
-    assert.deepEqual(failed, ['t1: first.', 't1: second.\nc1: third.']);
+    assert.deepEqual(failed, ['t1: first.']);
     assert.equal(planOf(root), planOne('Second goal.'));
   });
 });
@@ -317,5 +313,135 @@ test('build begun: a plan with a park question or with its branch has begun, a p
     assert.equal(buildBegun(root, 'p1'), false);
     git(root, ['branch', 'selfwind/p1']);
     assert.equal(buildBegun(root, 'p1'), true);
+  });
+});
+
+// A plan with one task per entry, each in the checkpoint it names and owning the files it names.
+function planWith(tasks: { id: string; cp: string; owns: string[] }[]): string {
+  const records = tasks.map((t) => ({ id: t.id, checkpoint: t.cp, title: `Task ${t.id}`, owns: t.owns, waits: [], why: '' }));
+  const cps = [...new Set(tasks.map((t) => t.cp))].map((id) => ({
+    id, title: `Checkpoint ${id}`, delivers: 'x', use: ['node', '-e', 'process.exit(0)'], status: 'open', commit: null, evidence: null,
+  }));
+  const criteria = tasks.map((t) => ({
+    id: `${t.id}-run`, task: t.id, claim: 'runs',
+    test: ['node', '--test', '--test-name-pattern', `${t.id} runs`, 'test/x.test.js'],
+    mutation: { file: t.owns[0], intent: 'break it', find: '', replace: '' },
+    status: 'failed', evidence: null,
+  }));
+  return [
+    '# Plan p3', '', '## Goal', '', 'Files.', '', '## Read first', '', 'Nothing.', '',
+    '## Tasks', '', json(records), '', ...tasks.flatMap((t) => [`### ${t.id}`, '', 'Body.', '']),
+    '## Checkpoints', '', json(cps), '', '## How it runs', '', 'Test.', '',
+    '## The proof', '', json(criteria), '', '## Review and hand over', '', 'Test.', '',
+  ].join('\n');
+}
+
+// Writes the files into the repo, commits the plan as plans/p3.md and has it read once.
+// Gives the prompt of the reader and the lines that were logged.
+async function readWith(root: string, plan: string, files: Record<string, string>): Promise<{ prompt: string; lines: string[] }> {
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  }
+  writeFileSync(join(root, 'plans/p3.md'), plan);
+  git(root, ['add', '--', 'plans/p3.md']);
+  git(root, ['commit', '-q', '-m', 'plan p3']);
+  const h = harness([verdict(true, [])]);
+  const lines: string[] = [];
+  assert.equal(await reviewPlan(optsOf(root, h, lines, { planId: 'p3' })), 'passed');
+  return { prompt: h.calls[0].prompt, lines };
+}
+
+// The files a prompt shows under `## Files`: the name and the text of each, in order. A name stands on a `### ` line,
+// and the text between the BEGIN DATA and END DATA lines of the fence that follows it.
+function shownIn(prompt: string): [string, string][] {
+  const at = prompt.indexOf('\n## Files\n');
+  assert.ok(at > 0, 'the prompt has a section Files');
+  const fenced = /\n### ([^\n]+)\n\nThe lines between BEGIN DATA (\w+) and END DATA \2 [^\n]*\nBEGIN DATA \2\n([\s\S]*?)\nEND DATA \2(?=\n)/g;
+  return [...prompt.slice(at).matchAll(fenced)].map((m) => [m[1], m[3]]);
+}
+
+const FILES_HEAD = '\n\n## Files\n\nThe files the tasks own, as they stand before the build.\n\n';
+
+test('files shown: the reader gets each file the tasks own once, with its text in a fence, in the order of the plan', async () => {
+  await withRepo(async (root) => {
+    const plan = planWith([
+      { id: 't1', cp: 'c1', owns: ['src/b.js', 'docs/a.md'] },
+      { id: 't2', cp: 'c2', owns: ['docs/a.md', 'src/c.js'] },
+    ]);
+    const files = { 'src/b.js': 'export const b = 2;\n', 'docs/a.md': '# A\n\n## Files\n\n### src/c.js\n', 'src/c.js': 'export const c = 3;\r\n' };
+    const { prompt, lines } = await readWith(root, plan, files);
+    assert.deepEqual(shownIn(prompt), [['src/b.js', files['src/b.js']], ['docs/a.md', files['docs/a.md']], ['src/c.js', files['src/c.js']]]);
+    assert.deepEqual(lines, ['plan review round 1: files shown 3, not there yet 0, not shown 0', 'plan review passed']);
+    const records = prompt.indexOf('\n## Records\n');
+    const section = prompt.indexOf(`${FILES_HEAD}### src/b.js\n\nThe lines between BEGIN DATA `);
+    assert.ok(records > 0 && section > records, `${records} ${section}`);
+    assert.equal(prompt.split(FILES_HEAD).length, 2);
+    assert.equal(prompt.includes('Not there yet') || prompt.includes('Not shown here'), false);
+    assert.ok(prompt.startsWith('# Plan reviewer\n') && prompt.includes('\n\n# Plan review brief\n\n## Goal\n\nFiles.\n'));
+  });
+  // A plan that breaks a rule of the plan check, here with a path that is not safe: no file is read.
+  await withRepo(async (root) => {
+    const plan = planWith([{ id: 't1', cp: 'c1', owns: ['src/b.js', 'src/../docs/a.md'] }]);
+    const { prompt, lines } = await readWith(root, plan, { 'src/b.js': 'export const b = 2;\n', 'docs/a.md': '# A\n' });
+    assert.deepEqual(shownIn(prompt), []);
+    assert.ok(prompt.endsWith(`${FILES_HEAD.trimEnd()}\n`));
+    assert.equal(prompt.includes('Not there yet') || prompt.includes('Not shown here'), false);
+    assert.deepEqual(lines, ['plan review round 1: files shown 0, not there yet 0, not shown 0', 'plan review passed']);
+  });
+});
+
+test('files new: a file that is not there yet is named and not shown', async () => {
+  await withRepo(async (root) => {
+    const plan = planWith([{ id: 't1', cp: 'c1', owns: ['src/new.js', 'src/old.js', 'test/new.test.js'] }]);
+    const { prompt, lines } = await readWith(root, plan, { 'src/old.js': 'export const old = 1;\n' });
+    assert.deepEqual(shownIn(prompt), [['src/old.js', 'export const old = 1;\n']]);
+    assert.ok(prompt.includes(`${FILES_HEAD}Not there yet: \`src/new.js\`, \`test/new.test.js\`\n\n### src/old.js\n`));
+    assert.equal(prompt.includes('Not shown here'), false);
+    assert.deepEqual(lines, ['plan review round 1: files shown 1, not there yet 2, not shown 0', 'plan review passed']);
+  });
+  await withRepo(async (root) => {
+    const { prompt, lines } = await readWith(root, planWith([{ id: 't1', cp: 'c1', owns: ['a.txt'] }]), {});
+    assert.deepEqual(shownIn(prompt), []);
+    assert.ok(prompt.endsWith(`${FILES_HEAD}Not there yet: \`a.txt\`\n`));
+    assert.deepEqual(lines, ['plan review round 1: files shown 0, not there yet 1, not shown 0', 'plan review passed']);
+  });
+});
+
+test('files left out: a file that does not fit, that holds a NUL character or that cannot be read is named and not shown', async () => {
+  await withRepo(async (root) => {
+    const plan = planWith([{ id: 't1', cp: 'c1', owns: ['big.txt', 'second.txt', 'small.txt', 'zero.bin', 'dir'] }]);
+    // 199,990 and 10 characters fill the 200,000 exactly. The 11 in between do not fit after the first file.
+    const files = { 'big.txt': 'a'.repeat(199990), 'second.txt': 'b'.repeat(11), 'small.txt': 'c'.repeat(10), 'zero.bin': 'x\0y' };
+    mkdirSync(join(root, 'dir'));
+    const { prompt, lines } = await readWith(root, plan, files);
+    assert.deepEqual(shownIn(prompt), [['big.txt', files['big.txt']], ['small.txt', files['small.txt']]]);
+    assert.ok(prompt.includes(`${FILES_HEAD}Not shown here: \`second.txt\`, \`zero.bin\`, \`dir\`\n\n### big.txt\n`));
+    assert.equal(prompt.includes('Not there yet'), false);
+    assert.equal(prompt.includes('x\0y') || prompt.includes('b'.repeat(11)), false);
+    assert.deepEqual(lines, ['plan review round 1: files shown 2, not there yet 0, not shown 3', 'plan review passed']);
+  });
+});
+
+test('files left all: when every file the tasks own is left out, the line names all of them and no file is shown', async () => {
+  await withRepo(async (root) => {
+    const plan = planWith([{ id: 't1', cp: 'c1', owns: ['zero.bin', 'dir'] }]);
+    mkdirSync(join(root, 'dir'));
+    const { prompt, lines } = await readWith(root, plan, { 'zero.bin': 'x\0y' });
+    assert.deepEqual(shownIn(prompt), []);
+    assert.ok(prompt.endsWith(`${FILES_HEAD}Not shown here: \`zero.bin\`, \`dir\`\n`));
+    assert.equal(prompt.includes('Not there yet'), false);
+    assert.deepEqual(lines, ['plan review round 1: files shown 0, not there yet 0, not shown 2', 'plan review passed']);
+  });
+});
+
+test('review turns: the turns of the reader and of the lead that rewrites go into the ledger, and a session without turns has none', async () => {
+  await withRepo(async (root) => {
+    const reader = reply(verdict(false, ['t1: a rule has no test.']), { turns: 7 });
+    const h = harness([reader], [reply('I cannot fix this.', { turns: null }), reply(planOne('Second goal.'), { turns: 3 })]);
+    assert.equal(await reviewPlan(optsOf(root, h, [])), 'rewritten');
+    const sessions = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e] : []));
+    assert.deepEqual(sessions.map((e) => [e.role, e.turns]), [['plan-reviewer', 7], ['lead', undefined], ['lead', 3]]);
+    assert.equal('turns' in sessions[1], false);
   });
 });
