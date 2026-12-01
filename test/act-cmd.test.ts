@@ -10,7 +10,7 @@ import { cleanEnv } from '../src/env.ts';
 import { stepLines } from '../src/actions.ts';
 import type { Action } from '../src/actions.ts';
 import { readLine } from '../src/cmd/act.ts';
-import { agentMark, startOf, summary } from '../src/cmd/act.ts';
+import { agentMark, startOf } from '../src/cmd/act.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -280,7 +280,8 @@ test('plain start: on another platform, for a first word that is a path and for 
   }
 });
 
-test('act refuses: without a plan and an action it prints its usage, and it names a missing file, a file that does not read and an unknown action', () => {
+test('act refuses: without a plan and an action it prints its usage, and it names a missing file, a file that does not read and an unknown action', async () => {
+  const { summary } = await import('../src/cmd/act.ts');
   withDirs((dir, home) => {
     const none = act(dir, home, []);
     assert.equal(none.status, 2);
