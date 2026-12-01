@@ -47,7 +47,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id":"c1","title":"A new plan is held to 2 checkpoints and 5 tasks","delivers":"selfwind add and the queue refuse a new plan over the limits with a message naming count and limit, with the limit errors last; the lead skill states the limits; check and old plans are unchanged.","use":["node","bin/selfwind.ts","check","plans/0014-refuse-a-new-plan-with-more-than-2.md"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"A new plan is held to 2 checkpoints and 5 tasks","delivers":"selfwind add and the queue refuse a new plan over the limits with a message naming count and limit, with the limit errors last; the lead skill states the limits; check and old plans are unchanged.","use":["node","bin/selfwind.ts","check","plans/0014-refuse-a-new-plan-with-more-than-2.md"],"status":"done","commit":"e5e95bec50532e1844fcb5896f53fc237d143478","evidence":"2026-12-01T08:27:16.832Z: 3 of 3 criteria proved. Tokens 1387806, wall clock 241 s, human touches 0. Levels: t1 haiku/low, t2 haiku/low, reviewer haiku/high."}
 ]
 ```
 
@@ -60,7 +60,7 @@ Both tasks run side by side: they own different files. Each builder runs its own
 ```json
 [
   {"id":"c1-limit","task":"t1","claim":"checkNewPlan refuses a plan with more than 2 checkpoints or more than 5 tasks, naming the count and the limit, and accepts 2 and 5.","test":["node","--test","--test-name-pattern","plan limit","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Change the task limit from 5 to 50.","find":"const MAX_TASKS = 5;","replace":"const MAX_TASKS = 50;"},"status":"passed","evidence":"2026-12-01T08:25:39.458Z test 154 ms, changed run exit 1"},
-  {"id":"c1-order","task":"t1","claim":"checkNewPlan returns the limit errors after the existing check errors, so a plan with an open checkpoint and 3 checkpoints lists the open-checkpoint error first.","test":["node","--test","--test-name-pattern","limit errors last","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Return the limit errors before the existing check errors.","find":"return [...errors, ...limitErrors];","replace":"return [...limitErrors, ...errors];"},"status":"failed","evidence":null},
+  {"id":"c1-order","task":"t1","claim":"checkNewPlan returns the limit errors after the existing check errors, so a plan with an open checkpoint and 3 checkpoints lists the open-checkpoint error first.","test":["node","--test","--test-name-pattern","limit errors last","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Return the limit errors before the existing check errors.","find":"return [...errors, ...limitErrors];","replace":"return [...limitErrors, ...errors];"},"status":"passed","evidence":"2026-12-01T08:26:51.331Z test 126 ms, changed run exit 1"},
   {"id":"c1-skill","task":"t2","claim":"The lead skill names the limits of 2 checkpoints and 5 tasks.","test":["node","--test","--test-name-pattern","lead limit","test/lead-limits.test.ts"],"mutation":{"file":"skills/lead/SKILL.md","intent":"Change the number of checkpoints in the sentence from 2 to 3.","find":"A new plan has at most 2 checkpoints","replace":"A new plan has at most 3 checkpoints"},"status":"passed","evidence":"2026-12-01T08:25:39.669Z test 101 ms, changed run exit 1"}
 ]
 ```
