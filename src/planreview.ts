@@ -103,15 +103,12 @@ async function rewrite(o: ReviewOpts, planFile: string, text: string, reasons: s
   return false;
 }
 
-// The files the tasks of a plan own, as they stand in `root` before the build: each once, in the order of the task records.
+// Files as they stand in `root`, in the order of the list.
 // `shown` holds a file while its text still fits in what is left of FILES_MAX characters. `fresh` names a file that is not
-// there yet. `left` names a file that does not fit, that holds a NUL character or that cannot be read.
-// For a plan that breaks a rule of the plan check no file is read: its paths are not known to be safe.
-interface Owned { shown: { file: string; text: string }[]; fresh: string[]; left: string[] }
+// there. `left` names a file that does not fit, that holds a NUL character or that cannot be read.
+export interface Owned { shown: { file: string; text: string }[]; fresh: string[]; left: string[] }
 
-function ownedFiles(root: string, planText: string): Owned {
-  const { plan, errors } = loadPlan(planText);
-  const files = plan !== null && errors.length === 0 ? [...new Set(plan.tasks.flatMap((t) => t.owns))] : [];
+export function readFiles(root: string, files: string[]): Owned {
   const owned: Owned = { shown: [], fresh: [], left: [] };
   let room = FILES_MAX;
   for (const file of files) {
@@ -129,11 +126,19 @@ function ownedFiles(root: string, planText: string): Owned {
   return owned;
 }
 
-// The part of the prompt that hands those files to the reader, so it does not fetch them one by one.
-function filesSection(owned: Owned): string {
+// The files the tasks of a plan own, as they stand in `root` before the build: each once, in the order of the task records.
+// For a plan that breaks a rule of the plan check no file is read: its paths are not known to be safe.
+function ownedFiles(root: string, planText: string): Owned {
+  const { plan, errors } = loadPlan(planText);
+  return readFiles(root, plan !== null && errors.length === 0 ? [...new Set(plan.tasks.flatMap((t) => t.owns))] : []);
+}
+
+// The part of a prompt that hands files to a reader, so it does not fetch them one by one.
+// `what` is the line that says which files they are, and `gone` the words that go before the files that are not there.
+export function filesSection(owned: Owned, what: string, gone: string): string {
   const names = (list: string[]): string => list.map((file) => `\`${file}\``).join(', ');
-  const parts = ['## Files\n\nThe files the tasks own, as they stand before the build.'];
-  if (owned.fresh.length > 0) parts.push(`Not there yet: ${names(owned.fresh)}`);
+  const parts = [`## Files\n\n${what}`];
+  if (owned.fresh.length > 0) parts.push(`${gone}: ${names(owned.fresh)}`);
   if (owned.left.length > 0) parts.push(`Not shown here: ${names(owned.left)}`);
   for (const { file, text } of owned.shown) parts.push(`### ${file}\n\n${fence(text)}`);
   return parts.join('\n\n') + '\n';
@@ -152,7 +157,8 @@ export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
   const text = readFileSync(join(o.root, planFile), 'utf8').replace(/\r\n/g, '\n');
   const owned = ownedFiles(o.root, text);
   o.log(`plan review round 1: files shown ${owned.shown.length}, not there yet ${owned.fresh.length}, not shown ${owned.left.length}`);
-  const r = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}\n${filesSection(owned)}`, model, effort);
+  const shown = filesSection(owned, 'The files the tasks own, as they stand before the build.', 'Not there yet');
+  const r = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}\n${shown}`, model, effort);
   const verdict = r.ok ? parseVerdict(r.text) : null;
   if (verdict !== null && verdict.pass) {
     o.log('plan review passed');
