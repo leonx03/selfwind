@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePins, parseVerdict } from '../src/verdict.ts';
+import { parsePins, parseSkipped, parseVerdict } from '../src/verdict.ts';
 
 const UNREADABLE = { pass: false, reasons: ['unreadable verdict'] };
 
@@ -125,4 +125,59 @@ test('pins - CRLF line ends and fence lines with trailing spaces are read', () =
 test('pins - non-string input gives no pins and does not throw', () => {
   assert.deepEqual(parsePins(undefined as unknown as string, ['a']), []);
   assert.deepEqual(parsePins('[]', undefined as unknown as string[]), []);
+});
+
+const PIN_A = { id: 'a', find: 'x', replace: 'y' };
+const PIN_B = { id: 'a', find: 'p', replace: 'q' };
+const fenced = (value: unknown): string => '```json\n' + JSON.stringify(value, null, 2) + '\n```';
+
+test('reply record: the pins of a reply record are read, bare or in a fenced block of a longer text', () => {
+  const record = { pins: [PIN_A, { id: 'zzz', find: 'x', replace: 'y' }, { id: 'a', find: 'x', replace: 'x' }], skipped: ['did not check Windows paths'] };
+  assert.deepEqual(parsePins(JSON.stringify(record), ['a']), [PIN_A]);
+  assert.deepEqual(parsePins(`Done.\r\n${fenced(record).replace(/\n/g, '\r\n')}\r\nThat is all.\r\n`, ['a']), [PIN_A]);
+  assert.deepEqual(parsePins(JSON.stringify({ pins: [PIN_A] }), ['a']), [PIN_A]);
+  // A record is a reply only when it holds a list `pins`.
+  for (const none of [{ pins: PIN_A, skipped: ['x'] }, { skipped: ['x'] }, { pins: 'a', skipped: ['x'] }, {}]) {
+    assert.deepEqual(parsePins(JSON.stringify(none), ['a']), [], JSON.stringify(none));
+    assert.deepEqual(parseSkipped(JSON.stringify(none)), [], JSON.stringify(none));
+  }
+  // The last block that reads as a reply wins, and a block that is no reply is passed over.
+  const later = `${fenced([PIN_A])}\nthen\n${fenced({ pins: [PIN_B], skipped: ['second'] })}\nand\n${fenced({ note: 'no reply' })}`;
+  assert.deepEqual(parsePins(later, ['a']), [PIN_B]);
+  assert.deepEqual(parseSkipped(later), ['second']);
+  const earlier = `${fenced({ pins: [PIN_B], skipped: ['first'] })}\nthen\n${fenced([PIN_A])}`;
+  assert.deepEqual(parsePins(earlier, ['a']), [PIN_A]);
+  assert.deepEqual(parseSkipped(earlier), []);
+});
+
+test('bare list kept: a reply that is a bare list of pins still reads, and nothing is skipped', () => {
+  assert.deepEqual(parsePins(JSON.stringify([PIN_A]), ['a']), [PIN_A]);
+  assert.deepEqual(parsePins(fenced([PIN_A]), ['a']), [PIN_A]);
+  assert.deepEqual(parseSkipped(JSON.stringify([PIN_A])), []);
+  assert.deepEqual(parseSkipped(fenced(['not skipped: this is a list'])), []);
+});
+
+test('skipped lines: what a builder skipped is read line by line, trimmed and in order', () => {
+  const skipped = ['  did not check Windows paths  ', 7, '', '   ', 'two\nlines', 'a\r\nb', null, ['x'], { line: 'y' }, 'left the retry out\n', 'last'];
+  const record = { pins: [PIN_A], skipped };
+  const want = ['did not check Windows paths', 'left the retry out', 'last'];
+  assert.deepEqual(parseSkipped(JSON.stringify(record)), want);
+  assert.deepEqual(parseSkipped(`Built.\n${fenced(record)}\n`), want);
+  assert.deepEqual(parseSkipped(JSON.stringify({ pins: [PIN_A] })), []);
+  assert.deepEqual(parseSkipped(JSON.stringify({ pins: [PIN_A], skipped: 'nothing' })), []);
+  assert.deepEqual(parseSkipped(JSON.stringify({ pins: [PIN_A], skipped: [] })), []);
+  for (const none of ['no reply here', '', '{"pins":', undefined, null, 42]) {
+    assert.deepEqual(parseSkipped(none as unknown as string), [], String(none));
+  }
+});
+
+test('skipped cap: at most 20 lines are kept, each cut to 300 characters', () => {
+  const many = Array.from({ length: 25 }, (_, i) => (i === 3 ? '' : `line ${i}`));
+  const kept = parseSkipped(JSON.stringify({ pins: [], skipped: many }));
+  assert.equal(kept.length, 20);
+  assert.equal(kept[0], 'line 0');
+  assert.equal(kept[3], 'line 4');
+  assert.equal(kept[19], 'line 20');
+  const long = parseSkipped(JSON.stringify({ pins: [], skipped: [`  ${'a'.repeat(299)}bc`, 'b'.repeat(300)] }));
+  assert.deepEqual(long, [`${'a'.repeat(299)}b`, 'b'.repeat(300)]);
 });
