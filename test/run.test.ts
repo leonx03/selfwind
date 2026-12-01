@@ -971,3 +971,87 @@ test('skipped rebuilt: a task that is built again shows what its last build skip
     assert.equal(saidIn(reviews[1].prompt), null);
   });
 });
+
+
+const REVIEW_FILES = '\n\n## Files\n\nThe files the diff names, as they stand after the build.\n\n';
+
+// The files a reviewer's prompt shows under `## Files`: the name and the text of each, in order. A name stands on a `### ` line,
+// and the text between the BEGIN DATA and END DATA lines of the fence that follows it.
+function filesIn(prompt: string): [string, string][] {
+  const at = prompt.indexOf(REVIEW_FILES);
+  assert.ok(at > 0, 'the prompt has a section Files');
+  const fenced = /\n### ([^\n]+)\n\nThe lines between BEGIN DATA (\w+) and END DATA \2 [^\n]*\nBEGIN DATA \2\n([\s\S]*?)\nEND DATA \2(?=\n)/g;
+  return [...prompt.slice(at).matchAll(fenced)].map((m) => [m[1], m[3]]);
+}
+
+// Runs the plan with these sessions. Gives the prompts of its reviewers and the lines that were logged.
+async function reviewsOf(root: string, behave: (c: Call) => SessionResult): Promise<{ prompts: string[]; lines: string[] }> {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  const r = await runPlan({ ...runOpts(root, fakeStart(calls, behave), defaults()), log: (line) => { lines.push(line); } });
+  assert.deepEqual(r, { state: 'done' });
+  return { prompts: calls.filter((c) => c.role === 'reviewer').map((c) => c.prompt), lines };
+}
+
+test('review files shown: the reviewer of a checkpoint gets each file its diff names, with its text in a fence, after the diff', async () => {
+  const spec: Spec = { cps: [{ id: 'c1' }, { id: 'c2' }], tasks: [{ id: 't1', cp: 'c1' }, { id: 't2', cp: 'c1' }, { id: 't3', cp: 'c2' }] };
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const { prompts, lines } = await reviewsOf(root, normal);
+    assert.equal(prompts.length, 2);
+    assert.deepEqual(filesIn(prompts[0]), [
+      ['src/t1.js', moduleSource('t1', 1)], ['src/t2.js', moduleSource('t2', 1)],
+      ['test/t1.test.js', testSource('t1')], ['test/t2.test.js', testSource('t2')],
+    ]);
+    assert.deepEqual(filesIn(prompts[1]), [['src/t3.js', moduleSource('t3', 1)], ['test/t3.test.js', testSource('t3')]]);
+    for (const prompt of prompts) {
+      assert.ok(prompt.startsWith('# Reviewer\n') && prompt.includes('\n\n# Reviewer brief: c'));
+      assert.equal(prompt.split(REVIEW_FILES).length, 2);
+      const diff = prompt.indexOf('\n## Diff\n');
+      assert.ok(diff > 0 && prompt.indexOf(`${REVIEW_FILES}### src/t`) > diff);
+      assert.equal(prompt.includes('Not there any more') || prompt.includes('Not shown here'), false);
+    }
+    assert.deepEqual(lines.filter((l) => l.startsWith('review of ')), [
+      'review of c1: files shown 4, not there 0, not shown 0', 'review of c2: files shown 2, not there 0, not shown 0',
+    ]);
+  });
+});
+
+test('review files gone: a file that the build removed is named as not there any more and is not shown', async () => {
+  // Task t1 also owns docs/old.md, which stands in the repo before the build. Its builder removes it.
+  const plan = planFor(ONE_CP).replace('"src/t1.js",', '"src/t1.js",\n      "docs/old.md",');
+  await withRepo({ [PLAN]: plan, 'docs/old.md': '# Old\n' }, async (root) => {
+    const { prompts, lines } = await reviewsOf(root, (c) => {
+      if (c.role === 'builder') rmSync(join(c.cwd, 'docs', 'old.md'));
+      return normal(c);
+    });
+    assert.equal(prompts.length, 1);
+    assert.equal(exists(root, 'selfwind/p1:docs/old.md'), false);
+    assert.deepEqual(filesIn(prompts[0]), [['src/t1.js', moduleSource('t1', 1)], ['test/t1.test.js', testSource('t1')]]);
+    assert.ok(prompts[0].includes(`${REVIEW_FILES}Not there any more: \`docs/old.md\`\n\n### src/t1.js\n`));
+    assert.equal(prompts[0].includes('Not there yet') || prompts[0].includes('Not shown here'), false);
+    assert.deepEqual(lines.filter((l) => l.startsWith('review of ')), ['review of c1: files shown 2, not there 1, not shown 0']);
+  });
+});
+
+test('review files left: a file that holds a NUL character, or does not fit in what is left of the 200,000 characters, is named as not shown, and a smaller file after it is shown', async () => {
+  // Task t1 also owns docs/bin.md and docs/mid.md, which its builder writes. The diff names them in this order, then src/t1.js and test/t1.test.js.
+  // docs/bin.md holds a NUL character. docs/mid.md takes 150,000 characters, so src/t1.js of about 60,000 does not fit in the 50,000 left.
+  const plan = planFor(ONE_CP).replace('"src/t1.js",', '"docs/bin.md",\n      "docs/mid.md",\n      "src/t1.js",');
+  await withRepo({ [PLAN]: plan }, async (root) => {
+    const big = moduleSource('t1', 1, '// filler\n'.repeat(6000));
+    assert.ok(big.length > 50000 && big.length < 200000);
+    const { prompts, lines } = await reviewsOf(root, (c) => {
+      if (c.role !== 'builder') return normal(c);
+      mkdirSync(join(c.cwd, 'docs'), { recursive: true });
+      writeFileSync(join(c.cwd, 'docs', 'bin.md'), 'a\0b\n');
+      writeFileSync(join(c.cwd, 'docs', 'mid.md'), 'x'.repeat(150000));
+      writeBuild(c.cwd, c.task, big);
+      return reply(pins(c.task));
+    });
+    assert.equal(prompts.length, 1);
+    assert.deepEqual(filesIn(prompts[0]), [['docs/mid.md', 'x'.repeat(150000)], ['test/t1.test.js', testSource('t1')]]);
+    assert.ok(prompts[0].includes(`${REVIEW_FILES}Not shown here: \`docs/bin.md\`, \`src/t1.js\`\n\n### docs/mid.md\n`));
+    assert.equal(prompts[0].includes('Not there any more'), false);
+    assert.deepEqual(lines.filter((l) => l.startsWith('review of ')), ['review of c1: files shown 2, not there 0, not shown 2']);
+  });
+});

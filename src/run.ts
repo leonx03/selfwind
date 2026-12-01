@@ -14,6 +14,7 @@ import type { Move, State } from './moves.ts';
 import { safePath } from './paths.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import type { Checkpoint, Plan } from './plan.ts';
+import { filesSection, readFiles } from './planreview.ts';
 import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
@@ -272,11 +273,16 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       '-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv',
       base, 'HEAD', '--', '.', `:(exclude)${planFile}`,
     ]);
+    // The files the diff names, as they stand in the work tree, so the reviewer does not fetch them one by one.
+    const names = git(work, ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--', '.', `:(exclude)${planFile}`]);
+    const files = readFiles(work, names.split('\0').filter((name) => name !== ''));
+    const shown = filesSection(files, 'The files the diff names, as they stand after the build.', 'Not there any more');
+    log(`review of ${cp.id}: files shown ${files.shown.length}, not there ${files.fresh.length}, not shown ${files.left.length}`);
     const said = plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => ({ task: t.id, lines: skipped.get(t.id) ?? [] }));
     const [model, effort] = config.ladder[level];
     const at = now();
     const r = await start({
-      prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff, said)}`,
+      prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff, said)}\n${shown}`,
       cwd: work, model, effort, role: 'reviewer', seat: { name: picked.seat.name, dir: picked.seat.dir }, deadlineMs,
     });
     pending = [];
