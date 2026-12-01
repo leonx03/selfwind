@@ -26,10 +26,10 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 - Pinned lines, by file:
   - `README.md`: `writes a goal down for the queue and starts nothing itself`, `writes the answer to a parked question down and starts nothing itself`, `exits with code 3`, `Only one daemon runs at a time.`, `with the branch that is checked out in it at that moment`, `and at once when`, `with every open question, its recommendation and the command that answers it.`, `asks each login first, with one short session per seat`, `` and it prints one line per pin: `PASS` ``, `nobody reads the rewrite`, `runs one session on the free seat whose login has the most room, and logs`, `The fuller of the two counts, and a window whose reset has passed counts as empty.`
 - What exists, read on 2026-12-01:
-  - `README.md` starts with the line `# Selfwind`, then an empty line, then one line that starts with `An open-source software factory you attach to an existing repo. `, then an empty line, then the line `It is measured on three things: usage, time and autonomy.` No other line of it starts with `# `.
+  - `README.md` starts with the line `# Selfwind`, then an empty line, then one line that starts with `An open-source software factory you attach to an existing repo. `, then an empty line, then the line `It is measured on three things: usage, time and autonomy.` No other line of it starts with `# `. It has 57 lines.
   - There is no folder `docs/` in the repo. `.gitattributes` gives every text file line breaks of one character, and an SVG file is a text file.
   - Outside this repo, read by the plan session on 2026-12-01 and held by no test: the READMEs of other repos on GitHub show a logo with `<picture>`, a `<source>` with `media="(prefers-color-scheme: dark)"` for the dark page and an `<img>`, inside a `<p align="center">`. GitHub sends a raw SVG file with a header that allows a `<style>` inside the file and nothing from outside it: no font, no script, no other file. So the logo holds its swing in a `<style>`, and the drawing of the board uses no `<style>` at all. Whether the swing shows on the page of the repo is seen after the ship.
-- The files of the three tasks were tried on this PC on 2026-12-01, against the code that exists with plan 0021 in it: the tests of this plan passed, every pin made its test fail, and the whole suite stayed green: 855 tests, 853 passed, none failed, 2 skipped; the same 2 are skipped without this plan. The suite ran with a home directory of its own in which no harness is logged in.
+- The first try of these files, on this PC on 2026-12-01, failed the plan review before anything was built. The SVG files and the pins are as they were tried. The test files gained checks since then, so the suite numbers of that try no longer hold: the driver runs the tests and the whole suite again. The suite ran with a home directory of its own in which no harness is logged in.
 
 ## Tasks
 
@@ -110,6 +110,8 @@ const file = (name: string): string => readFileSync(new URL(`../docs/img/${name}
 const LIGHT = { name: 'logo-light.svg', ink: '#1F2328', rotor: '#24478F' };
 const DARK = { name: 'logo-dark.svg', ink: '#E6EDF3', rotor: '#8FB0F0' };
 const count = (text: string, part: string): number => text.split(part).length - 1;
+// A colour given by name, or a style attribute, anywhere in the file.
+const NAMED = /style=|currentColor|\b(black|white|red|blue|green|gray|grey|navy|silver|yellow|orange|purple|transparent)\b/i;
 
 test('logo files: each logo is one SVG of 64 by 64 with a title, in the two colours of its page, and it loads nothing', () => {
   for (const [logo, other] of [[LIGHT, DARK], [DARK, LIGHT]]) {
@@ -129,6 +131,8 @@ test('logo files: each logo is one SVG of 64 by 64 with a title, in the two colo
     assert.equal(text.includes(other.ink) || text.includes(other.rotor), false, logo.name);
     assert.equal(/<script|href|url\(|@import/.test(text), false, logo.name);
     assert.equal(count(text, 'http'), 1, logo.name);
+    // No colour by name and no style attribute outside the style of the file.
+    assert.equal(NAMED.test(text.slice(0, text.indexOf('<style>')) + text.slice(text.indexOf('</style>'))), false, logo.name);
   }
 });
 
@@ -154,7 +158,7 @@ test('logo moves: the rotor swings in ever smaller swings, rests where it starte
 
 What the files are, rule by rule. The test that holds a rule stands behind it in brackets; all of them are in `test/logo.test.ts`.
 
-- Each logo is one SVG of 64 by 64 with the title `Selfwind`. It holds two circles, the ring and the hub, each drawn as a line in the ink of its page with nothing filled in, and one filled part, the rotor, in the colour of the rotor. No other element names a colour, the style inside the file names none, and it holds no colour of the other page, no script and no link. The one address in it is the name of the SVG format. It ends with one line break. (`logo files`)
+- Each logo is one SVG of 64 by 64 with the title `Selfwind`. It holds two circles, the ring and the hub, each drawn as a line in the ink of its page with nothing filled in, and one filled part, the rotor, in the colour of the rotor. No element outside the style names a colour by name or by a `style` attribute, the style inside the file names no colour, and it holds no colour of the other page, no script and no link. The one address in it is the name of the SVG format. It ends with one line break. (`logo files`)
 - The dark logo is the light logo with its two colours changed, and nothing else. (`logo same`)
 - The rotor is the one part with the class `rotor`. Its loop takes nine seconds and goes on without end: it starts at rest, at 0 degrees, swings seven times to one side and the other, each swing smaller than the one before, from 62 degrees down to 2, and from 48% of the loop to its end it is at rest again. The file holds no other turn. For a reader who asked for less motion it has no animation. (`logo moves`)
 
@@ -277,6 +281,8 @@ const DARK = ['#E6EDF3', '#9198A1', '#8FB0F0', '#D9B55C'];
 const STATES = ['Ready', 'Building', 'Shipped', 'Needs answer'];
 const MOVES = ['picked up at once', 'merged and released', 'a question only you can answer', 'your answer'];
 const count = (text: string, part: string): number => text.split(part).length - 1;
+// A colour given by name, a style attribute or a style element, anywhere in the file.
+const NAMED = /style=|<style|currentColor|\b(black|white|red|blue|green|gray|grey|navy|silver|yellow|orange|purple|transparent)\b/i;
 
 test('board drawing: each drawing is one SVG that names the four states and the four moves once each, and it loads nothing', () => {
   for (const name of ['board-light.svg', 'board-dark.svg']) {
@@ -298,6 +304,7 @@ test('board drawing: each drawing is one SVG that names the four states and the 
     assert.equal(count(text, 'stroke="'), 5, name);
     assert.equal(count(text, '#'), 12, name);
     assert.equal(/<script|<style|href|@import/.test(text), false, name);
+    assert.equal(NAMED.test(text), false, name);
     assert.equal(count(text, 'url('), 4, name);
     assert.equal(count(text, 'http'), 1, name);
   }
@@ -314,7 +321,7 @@ test('board inks: the dark drawing is the light drawing with its four colours ch
 
 What the files are, rule by rule. The test that holds a rule stands behind it in brackets; both are in `test/board-drawing.test.ts`.
 
-- Each drawing is one SVG of 600 by 208 with the title `The board` and a description that starts with `Four states. `. It holds eight texts: the four states `Ready`, `Building`, `Shipped` and `Needs answer`, and the four moves `picked up at once`, `merged and released`, `a question only you can answer` and `your answer`, each once. It holds four boxes, each with round ends, and four arrows that end in the one arrow tip the file defines. Five elements name what fills them, two of them nothing, and five name the colour of their line. With the four arrows that name the tip, the file holds twelve `#` signs, so no element has a colour outside the four of its page. It holds no script, no style and no link, and the one address in it is the name of the SVG format. It ends with one line break. (`board drawing`)
+- Each drawing is one SVG of 600 by 208 with the title `The board` and a description that starts with `Four states. `. It holds eight texts: the four states `Ready`, `Building`, `Shipped` and `Needs answer`, and the four moves `picked up at once`, `merged and released`, `a question only you can answer` and `your answer`, each once. It holds four boxes, each with round ends, and four arrows that end in the one arrow tip the file defines. Five elements name what fills them, two of them nothing, and five name the colour of their line. With the four arrows that name the tip, the file holds twelve `#` signs, so no element has a colour outside the four of its page. No colour is given by name, by a `style` attribute or by a `<style>` element. It holds no script, no style and no link, and the one address in it is the name of the SVG format. It ends with one line break. (`board drawing`)
 - The light drawing holds its ink three times, its soft ink three times, the colour of Shipped once and the colour of the question once, and none of the dark colours. The dark drawing is the light drawing with its four colours changed, and nothing else. (`board inks`)
 
 The pins change these lines. Each block shows the line as this plan writes it. Each pin was tried as it is written here and makes its test fail: hand it in as it stands.
@@ -370,7 +377,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n').split('\n');
+const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const readme = text.split('\n');
 
 // The first lines of the README: the logo for the dark and the light page of GitHub, then the name.
 const LOGO = [
@@ -411,12 +419,17 @@ test('top board: the drawing of the board stands between the first paragraph and
   assert.equal(readme[first + 3 + BOARD.length], MEASURES);
   assert.equal(readme.filter((line) => line.includes('docs/img/board-')).length, 3);
 });
+
+test('top rest: the README has the 57 lines it had and the 16 that the two blocks add', () => {
+  assert.equal(text.replace(/\n$/, '').split('\n').length, 73);
+});
 ```
 
-What the README is, rule by rule. The test that holds a rule stands behind it in brackets; both are in `test/readme-top.test.ts`.
+What the README is, rule by rule. The test that holds a rule stands behind it in brackets; all three are in `test/readme-top.test.ts`.
 
 - The README starts with a centred picture of the logo: the dark file for the dark page, the light file for the light page and as the picture itself, 112 wide, with a text for a reader who cannot see it. Then an empty line, the name as a centred heading, an empty line, and the paragraph that says what Selfwind is. The name is the one heading of the first level in the file. (`top logo`)
 - The drawing of the board stands directly under that paragraph, as a centred picture of 620 wide with the dark and the light file and a text that says what the drawing shows, with one empty line above it and one below it. The line about the three measures follows. Three lines of the file name a file of the drawing. (`top board`)
+- The README has 73 lines: the 57 it had, and the 16 the two blocks add. A line added or removed anywhere else fails the count. (`top rest`) A changed word in an old line is not seen by a test, since no test holds the old text; the reviewer checks it in the diff.
 
 The pins change these lines of `README.md`. Each block shows the line as this plan writes it. Each pin was tried as it is written here and makes its test fail: hand it in as it stands.
 
@@ -436,7 +449,7 @@ The pins change these lines of `README.md`. Each block shows the line as this pl
 
 ```json
 [
-  {"id":"c1","title":"The README opens with a logo and a drawing of the board","delivers":"`README.md` opens with the logo and the name and shows the drawing of the board under its first paragraph, each with a file for the light and one for the dark page of GitHub under `docs/img/`.","use":["node","-e","const fs=require('node:fs');const names=[...new Set(fs.readFileSync('README.md','utf8').match(/docs\\/img\\/[^\\s\"'<>)]+/g)||[])].sort();const want=['docs/img/board-dark.svg','docs/img/board-light.svg','docs/img/logo-dark.svg','docs/img/logo-light.svg'];let ok=JSON.stringify(names)===JSON.stringify(want);for(const name of names){const text=fs.existsSync(name)?fs.readFileSync(name,'utf8'):'';const good=text.startsWith('<svg xmlns=\"http://www.w3.org/2000/svg\" ')&&text.trimEnd().endsWith('</svg>');console.log((good?'ok   ':'BAD  ')+name);ok=ok&&good}console.log(ok?'the README names 4 drawings and each is there':'the README does not name the 4 drawings, or one is not there');process.exit(ok?0:1)"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The README opens with a logo and a drawing of the board","delivers":"`README.md` opens with the logo and the name and shows the drawing of the board under its first paragraph, each with a file for the light and one for the dark page of GitHub under `docs/img/`.","use":["node","--test","test/logo.test.ts","test/board-drawing.test.ts","test/readme-top.test.ts"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -444,7 +457,7 @@ The pins change these lines of `README.md`. Each block shows the line as this pl
 
 1. One checkpoint. The three tasks run side by side: no task reads what another one writes.
 2. The driver does the rest in its fixed order: build each task in a scratch worktree, promote the files the task owns, prove the criteria, have a fresh reviewer with no write tools read the diff, run the `use` command, commit.
-3. The driver runs the `use` command in the root of the plan's work tree. No command of Selfwind shows a README, so this checkpoint is used without one, and that is the exception: the command does what GitHub does first. It reads `README.md`, takes every path under `docs/img/` that the README names, and opens each one. It passes when the README names exactly the four files `docs/img/board-dark.svg`, `docs/img/board-light.svg`, `docs/img/logo-dark.svg` and `docs/img/logo-light.svg`, and each of them is there, starts with the opening of an SVG and ends with its closing. It prints one line per file. On the code of before this plan it exits 1, because the README names no such file. It takes less than a second.
+3. The driver runs the `use` command in the root of the plan's work tree. It is `node --test` on the three test files of the checkpoint, the real test runner of the repo, and no check of its own. The three files read `README.md` and the four SVG files from disk. The command passes when the README opens with the logo and shows the drawing, the README names exactly the four files `docs/img/board-dark.svg`, `docs/img/board-light.svg`, `docs/img/logo-dark.svg` and `docs/img/logo-light.svg`, and each of them is there, starts with the opening of an SVG and ends with its closing. It takes less than a second. On the code of before this plan it exits 1, because the three test files and the four SVG files do not exist yet.
 4. Whether the pictures look right on GitHub, and whether the rotor swings there, is seen on the page of the repo after the ship. When the swing does not show, the logo stands still at rest, which is the logo.
 5. The daemon carries the plan and ships it, or `node bin/selfwind.ts queue` when no daemon runs.
 
@@ -464,7 +477,7 @@ The pins change these lines of `README.md`. Each block shows the line as this pl
 
 ## Review and hand over
 
-The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is anything secret-shaped in the diff, does every line under "Pinned lines" still stand exactly once in its file, are the four SVG files and the three test files the text of this plan line for line, did `README.md` change in the two places its task names and nowhere else, and does any file load a script, a font or a file from another place.
+The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is anything secret-shaped in the diff, does every line under "Pinned lines" still stand exactly once in its file, are the four SVG files and the three test files the text of this plan line for line, did `README.md` change in the two places its task names and nowhere else (the README has 73 lines, and no old line has a changed word), and does any file load a script, a font or a file from another place, or name a colour by name or in a style attribute.
 
 Hand over: the plan file and git are the whole state. What to look at after this plan: the page of the repo on GitHub, on its light and on its dark page. The logo stands above the name, the drawing of the board under the first paragraph, and the rotor swings and comes to rest.
 
