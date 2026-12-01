@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { builderBrief, fence, leadBrief, reviewerBrief } from '../src/brief.ts';
+import { builderBrief, fence, leadBrief, planFixBrief, planReviewBrief, reviewerBrief } from '../src/brief.ts';
 import { loadPlan } from '../src/plan.ts';
 
 const tasks = [
@@ -303,4 +303,51 @@ test('lead brief: an empty answer list gives a brief without answers', () => {
   assert.ok(!brief.includes('## Answers'));
   assert.deepEqual(fenceBodies(brief), [goal]);
   assert.equal(brief.split('\n').at(-2), 'Ask your one round of questions, or reply with the plan.');
+});
+
+test('plan review brief: holds Goal, Read first, How it runs, every task section and the records of the whole plan', () => {
+  const second = { id: 'c5', title: 'Second checkpoint', delivers: 'More', use: ['node', '--version'], status: 'open', commit: null, evidence: null };
+  const late = { id: 't16', checkpoint: 'c5', title: 'Late', owns: ['src/late.ts'], waits: [], why: '' };
+  const text = planText({
+    tasks: [...tasks, stray, late],
+    tasksBody: [...TASKS_BODY, '', '### t16', '', 'Task sixteen body.'],
+    checkpoints: [...checkpoints, second],
+    criteria: [...criteria, strayCrit, crit('late-one', 't16')],
+  });
+  withPlan(text, (plan) => {
+    const brief = planReviewBrief(plan);
+    assert.ok(brief.startsWith('# Plan review brief\n\n## Goal\n\nGoal line one.\nGoal line two.\n\n## Read first\n\nRead this.\n\n## How it runs\n\nRun it.\n\n## Tasks\n\n### t13\n\nTask thirteen body.\n\n### t14\n\nTask fourteen body.\n\n### t16\n\nTask sixteen body.\n\n## Records\n\n'));
+    const rec = recordsOf(brief);
+    assert.deepEqual(Object.keys(rec), ['checkpoints', 'tasks', 'criteria']);
+    assert.deepEqual(rec.checkpoints.map((c: any) => c.id), ['c4', 'c5']);
+    assert.deepEqual(rec.tasks.map((t: any) => t.id), ['t13', 't14', 't15', 't16']);
+    assert.deepEqual(rec.criteria.map((c: any) => c.id), ['brief-scope', 'brief-fence', 'brief-review', 'brief-lead', 'other-one', 'stray-one', 'late-one']);
+    assert.ok(brief.endsWith('\n```\n') && !brief.includes('BEGIN DATA'));
+    assert.equal(planReviewBrief(plan.replace(/\n/g, '\r\n')), brief);
+  });
+  const first = loadPlan('not a plan').errors[0];
+  assert.ok(first.length > 0);
+  assert.throws(() => planReviewBrief('not a plan'), { message: `cannot read the plan: ${first}` });
+});
+
+test('plan review silence: nothing of Review and hand over and no prose of The proof reaches the reviewer', () => {
+  const text = planText().replace('## Review and hand over', 'Prose under the proof.\n\n## Review and hand over');
+  withPlan(text, (plan) => {
+    assert.ok(plan.includes('Prose under the proof.') && plan.includes('Hand over.'));
+    const brief = planReviewBrief(plan);
+    for (const kept of ['Hand over.', 'Review and hand over', 'Prose under the proof.', '## The proof', '## Checkpoints']) {
+      assert.equal(brief.includes(kept), false, kept);
+    }
+  });
+});
+
+test('plan fix brief: fences the plan and the reasons, and asks for the whole corrected plan', () => {
+  withPlan(planText(), (plan) => {
+    const reasons = ['t13: the rule about a missing file has no test.', 'c4: the use command can never exit 0.'];
+    const brief = planFixBrief(plan, reasons);
+    assert.ok(brief.startsWith('# Plan fix brief\n\n## Plan\n\nThe lines between BEGIN DATA '));
+    assert.deepEqual(fenceBodies(brief), [plan, reasons.join('\n')]);
+    assert.ok(brief.includes('\n\n## What the plan review found\n\nThe lines between BEGIN DATA '));
+    assert.ok(brief.endsWith('\n\nThe plan review failed before anything was built. Change only what these reasons name. Reply with the whole corrected plan file.\n'));
+  });
 });

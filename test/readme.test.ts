@@ -89,3 +89,12 @@ test('readme seats line: seats shows how full each login is and --fresh asks', (
   assert.equal(hits.length, 1);
   assert.equal(hits[0], SEATS);
 });
+
+const PLAN_REVIEW = '- Before a build starts, one fresh session with read-only tools reads the new plan: does every rule of a task have a test, can every test, pin and `use` command work, and does the plan agree with the code. When it fails the plan, a lead rewrites the plan once and it is read once more. A plan that still fails is built as it is, with the reasons in `.selfwind/ledger.jsonl`: the proof and the review of each checkpoint stay the gates. Its skill is `skills/plan-reviewer`.';
+
+test('readme plan review: a new plan is read before its build, rewritten once on a fail, and built either way', () => {
+  const hits = readme.filter((l) => l.startsWith('- Before a build starts,'));
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0], PLAN_REVIEW);
+  assert.ok(readme[readme.indexOf(hits[0]) - 1].includes('The three role skills'));
+});

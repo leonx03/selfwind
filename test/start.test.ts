@@ -221,7 +221,7 @@ test('a goal is carried from the lead to a shipped change', async () => {
     ]);
     const last = lines[lines.length - 1];
     assert.ok(last.startsWith('tokens '), last);
-    assert.ok(last.includes('sessions 3'), last);
+    assert.ok(last.includes('sessions 4'), last);
     assert.ok(last.includes('human touches 0'), last);
     assert.equal(subject(root), `selfwind: ship ${id}`);
     assert.ok(git(root, ['log', '--format=%s']).split('\n').includes(`selfwind: plan ${id}`));
@@ -1075,4 +1075,107 @@ test('selfwind with no arguments lists start and answer with their summaries', (
   } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
+});
+
+const planReviews = (h: Harness): Call[] => h.calls.filter((c) => c.prompt.includes('# Plan review brief'));
+
+// Like harness, but the first review of a plan fails with the given reasons.
+function failingPlanReview(h: Harness, reasons: string[]): Harness {
+  let failed = false;
+  const start: Start = async (o) => {
+    if (!failed && o.prompt.includes('# Plan review brief')) {
+      failed = true;
+      h.calls.push({ role: o.role, task: '', cwd: o.cwd, prompt: o.prompt, model: o.model, effort: o.effort, seat: o.seat.name, deadlineMs: o.deadlineMs });
+      return reply(verdict(false, reasons));
+    }
+    return h.start(o);
+  };
+  return { calls: h.calls, start };
+}
+
+test('plan review first: a new plan is read by one review session before its first builder', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(h.calls.map((c) => c.role), ['reviewer', 'builder', 'reviewer']);
+    assert.equal(planReviews(h).length, 1);
+    assert.equal(planReviews(h)[0], h.calls[0]);
+    assert.equal(h.calls[0].cwd, root);
+    inOrder(lines, ['plan review round 1', 'plan review passed', 'c1 start-tasks t1']);
+    const sessions = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [`${e.role} ${e.plan}`] : []));
+    assert.equal(sessions[0], 'plan-reviewer 0001-manual');
+  });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()]);
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(h.calls.map((c) => c.role), ['lead', 'reviewer', 'builder', 'reviewer']);
+    assert.equal(planReviews(h)[0], h.calls[1]);
+  });
+});
+
+test('plan review skipped: a plan whose branch exists and a plan with a park question are not read again', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    git(root, ['branch', 'selfwind/0001-manual']);
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.equal(planReviews(h).length, 0);
+    assert.equal(lines.some((l) => l.startsWith('plan review')), false);
+    assert.equal(h.calls[0].role, 'builder');
+  });
+  const spent = { id: 'park-c1', question: 'Which?', recommendation: 'A', answer: 'split t1', asked_at: 1, answered_at: 2, used_at: 3 };
+  await withRepo({ ...s.files, 'plans/p1.md': planOne(), 'plans/p1.questions.json': JSON.stringify([spent]) }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: 'p1', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.equal(planReviews(h).length, 0);
+    assert.equal(lines.some((l) => l.startsWith('plan review')), false);
+    assert.equal(h.calls[0].role, 'builder');
+  });
+});
+
+test('plan review rewrite: the plan a lead rewrote after a failed review is the plan that is built', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const rewritten = planOne().replace('Test goal.', 'Rewritten goal.');
+    const h = failingPlanReview(harness([rewritten]), ['t1: a rule has no test.']);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    inOrder(lines, [
+      'plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan rewritten after review',
+      'plan review round 2', 'plan review passed', 'c1 start-tasks t1',
+    ]);
+    assert.equal(planReviews(h).length, 2);
+    assert.ok(builderCalls(h)[0].prompt.includes('Rewritten goal.'));
+    assert.ok(git(root, ['show', 'HEAD:plans/0001-manual.md']).includes('Rewritten goal.'));
+    assert.ok(git(root, ['log', '--format=%s']).split('\n').includes('selfwind: plan 0001-manual after review'));
+  });
+});
+
+test('plan review is no gate: a plan that fails its review and gets no rewrite is still built and ships', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = failingPlanReview(harness(['I cannot fix this.', 'Neither can I.']), ['t1: a rule has no test.']);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    inOrder(lines, [
+      'plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan fix level 1',
+      'plan review: no rewrite, building as it is', 'c1 start-tasks t1', 'shipped 0001-manual ',
+    ]);
+    assert.equal(planReviews(h).length, 1);
+    assert.equal(builderCalls(h).length, 1);
+    assert.equal(git(root, ['log', '--format=%s']).split('\n').includes('selfwind: plan 0001-manual after review'), false);
+    const failed = read(ledgerFile(root)).filter((e) => e.kind === 'review');
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].kind === 'review' ? `${failed[0].plan} ${failed[0].checkpoint}|${failed[0].reasons}` : '', '0001-manual |t1: a rule has no test.');
+  });
 });
