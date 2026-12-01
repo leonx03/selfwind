@@ -20,53 +20,61 @@ An open-source software factory you attach to an existing repo. It keeps a board
 
 It is measured on three things: usage, time and autonomy.
 
-**Status: the loop works and has shipped three plans on this repo.** Selfwind built and merged the last two itself, the first of them from a one-line goal. It has run on Windows only, and only on this repo. What works today:
+## Try it in one minute
 
-- `selfwind daemon` keeps the line moving on this PC: start it once in a terminal and leave it open. It goes through the repos on its list in turn and lets `selfwind queue --one` carry one plan per repo and turn, as a process of its own. It looks when it starts, every five minutes, and at once when `selfwind add`, `selfwind answer`, `selfwind start` or `selfwind repos add` tells it. A repo whose root is on another branch than the one it ships to is skipped, and the daemon says so. It prints what it does and keeps it in `~/.selfwind/daemon.log`. Ctrl+C stops it cleanly: the running build ends with it, and the next start goes on from where the plan stood. Only one daemon runs at a time. `selfwind daemon --once` does one round and stops.
-- `selfwind repos` lists the repos the daemon looks at, each with the branch it ships to. `selfwind repos add [<path>...]` puts a repo on the list with the branch that is checked out in it at that moment, and `selfwind repos remove [<path>...]` takes one off. Without a path both mean the repo you are in. The list is kept per user, in `~/.selfwind/repos.json`.
-- `selfwind start "<goal>"` writes a goal down for the queue and starts nothing itself. `selfwind queue` plans the goal, builds it, merges it and releases it.
-- `selfwind queue` carries every plan that is ready, one after the other, and plans a goal that has no plan yet. `selfwind start` and `selfwind answer` leave the building to it. Only one queue builds on this PC at a time, in whatever repo: a second one says who holds the line and exits with code 3. `selfwind queue --one` carries one plan and stops. A plan that needs an answer keeps its question and the next plan starts; a plan that stops for another reason gets the reason written down as a question.
-- `selfwind plan "<idea>" [--print]` opens a plan session for an idea: an ordinary session of your harness that follows the plan skill. It gets the intent right and waits for your yes, checks the size, splits an idea that is too big, and writes one small plan. It starts on the model and effort of `plan` in `selfwind.config.json`, `claude-fable-5-2` at `xhigh` by default. `--print` prints the session's first message and starts nothing.
-- `selfwind add <plan file>` puts a checked plan in the queue: it copies the file to `plans/` and commits it. A plan that the check rejects, or whose number is taken, is refused.
-- `selfwind answer <plan> <question id> <text> | --accept` writes the answer to a parked question down and starts nothing itself. `selfwind queue` carries the plan on with it: an accepted merge or release question approves that step, and the answer to a parked checkpoint goes to the lead. `--accept` takes the recommendation as the answer. A question is kept in `plans/<plan id>.questions.json` and parks only its own plan.
-- `selfwind status` lists the plans of the repo you are in by their four states. `selfwind status --all` shows every repo on the daemon's list in one place: whether a daemon runs, what is being built right now, and per repo the plans that are not shipped, with every open question, its recommendation and the command that answers it.
-- `selfwind check <plan>` validates a plan file.
-- `selfwind run [<plan>]` carries a plan through its checkpoints. With no plan it runs each plan in `plans/`. A plan with an open question is left alone, and a run that parks writes its question down.
-- `selfwind demo [--adapter fake] [--keep] [--ship]` runs the loop on a throwaway repo and prints the ledger summary. `--adapter fake` runs it without a real session; `--keep` keeps the repo; `--ship` also ships the plan to a local bare remote.
-- `selfwind ship <plan> [--approve <gate>]` merges a done plan into main, runs the suite on main, and releases. It needs a `suite` command in `selfwind.config.json`. After a finished ship it removes the plan's worktree and its branch. A ship that was cut off after its merge finishes on the next call: main is checked and the release runs then, so a release command must be safe to run twice.
-- `selfwind heal` runs the suite on main and reverts the last ship if main is red.
-- `selfwind prove <plan> [checkpoint]` decides a plan's criteria. For each one it runs the test, applies a pinned one-line change that must make the test fail, and puts the file back.
-- `selfwind pins <plan> <task> <pins file>` tries the pins of one task in the directory you are in. For each criterion of the task it runs the test, applies the one-line change of its pin, sees the test fail and puts the file back, and it prints one line per pin: `PASS`, or `FAIL` with the step that went wrong. A builder runs it once for all its pins instead of trying each one by hand. It changes nothing in the plan.
-- `selfwind env` prints the names of the variables a session would get, never a value. `selfwind scan` scans the working diff and the untracked files for secret shapes. `selfwind version` prints the version from `package.json`. `selfwind` with no arguments prints each command's summary.
-- `selfwind seats` lists the seats and how full each login is, as the harness last said it: the share of its five-hour window and of its weekly window that is used, when each resets, and how old that reading is. `selfwind seats --fresh` asks each login first, with one short session per seat. A seat with no reading yet shows the tokens Selfwind itself used on it in this repo in the last five hours. `selfwind seats add <name>` adds one.
-- `selfwind session --role <lead|builder|reviewer> --prompt <text>` runs one session on the free seat whose login has the most room, and logs it to `.selfwind/ledger.jsonl`.
-- `selfwind brief <plan> <task>` prints the builder brief of a task.
-- The three role skills in `skills/` (`lead`, `builder`, `reviewer`) are the instructions each role starts from. The plan skill (`plan`) is what a plan session with a human follows.
-- Before a build starts, one fresh session with read-only tools reads the new plan once, with the files its tasks own in its prompt: does every rule of a task have a test, can every test, pin and `use` command work, and does the plan agree with the code. When it fails the plan, a lead rewrites the plan once and the build starts: nobody reads the rewrite. The reasons stand in `.selfwind/ledger.jsonl`, and the proof and the review of each checkpoint stay the gates. Its skill is `skills/plan-reviewer`.
+In a clone of this repo:
 
-## Seats
+    node bin/selfwind.ts demo --adapter fake
 
-A seat is a name, a harness and a config directory that you logged into once. Selfwind spreads sessions over the seats, so one seat at its limit does not stop the line.
+It carries one small plan through the whole loop without a real agent session: it builds the task, promotes its files, proves the claim, reviews the change, uses it and commits. It prints each step as it goes.
 
-A session goes to the free seat whose login has the most room. Each build session writes into its line of `.selfwind/ledger.jsonl` how full its login was, as the harness said it: the share that is used of the five-hour window and of the week. The fuller of the two counts, and a window whose reset has passed counts as empty. A seat with no such line in this repo counts as empty too. With the same room, the seat on which Selfwind used the fewest tokens in the last five hours goes first.
+`node bin/selfwind.ts status` lists the plans of this repo by their state.
 
-To add a seat, run `selfwind seats add <name>` and then the login command it prints, for example `CLAUDE_CONFIG_DIR='<dir>' claude auth login` (on Windows, `$env:CLAUDE_CONFIG_DIR = '<dir>'; claude auth login`). Selfwind never reads or stores a login: it only points the harness at the directory.
+## Use it on your repo
 
-Check your own plan's terms first, before you run several seats, and keep what Anthropic told you.
+There is no attach command yet, so you set a repo up by hand, and Selfwind has run on Windows only. You need Node 24 or newer, git, and [Claude Code](https://claude.com/claude-code) logged in. For a repo on GitHub you also need the `gh` command logged in, because Selfwind merges there through a pull request. Below, `selfwind` stands for `node <path to your clone of Selfwind>/bin/selfwind.ts`.
 
-The charter in [`AGENTS.md`](AGENTS.md) says what Selfwind is and the rules it is built by. The plans in [`plans/`](plans/) say what was built and how each claim was proved. `selfwind status` lists them.
+1. **Say how your repo is checked.** In the root of your repo, commit a file `selfwind.config.json` that names the command of your whole test suite, for example `{ "suite": ["node", "--test"] }`. Selfwind starts it without a shell, so name the program itself: `npm` does not start that way on Windows. Add the line `.selfwind/` to your `.gitignore`: that folder holds Selfwind's work trees and its ledger.
+2. **Put the repo on the list.** Run `selfwind repos add` in your repo, on the branch your changes land on.
+3. **Start the daemon.** Run `selfwind daemon` in a terminal of its own and leave it open. It builds what is ready in every repo on the list.
+4. **Give it work.** `selfwind start "<goal>"` takes one line, and Selfwind writes the plan itself. Or plan together first: `selfwind plan "<idea>"` opens a session in which you and an agent write one small plan, and `selfwind add <plan file>` puts a plan in the queue. A plan is a file in the folder `plans/` of your repo.
+5. **Answer when it asks.** `selfwind status --all` shows what is being built and every open question, each with a recommendation and the command that answers it.
 
-## Try it
+Know this before you start it on a repo you care about:
 
-Needs Node 24 or newer. There is nothing to install.
+- **It does not ask before it merges.** When a plan is built and your suite is green, Selfwind merges it into your branch, and pushes it when the repo has a remote. To be asked first, add `"gates": ["merge"]` to the config: the merge then waits as a question.
+- **Its build sessions edit files and run commands on your PC without asking.** Each one works in a work tree of its own under `.selfwind/` and starts from a short list of environment variables in place of yours (`selfwind env` prints their names), but no sandbox holds it there.
 
-```
-node bin/selfwind.ts status
-node bin/selfwind.ts check plans/0001-the-loop.md
-node bin/selfwind.ts prove plans/0001-the-loop.md c1
-node bin/selfwind.ts demo --adapter fake
-npm test
-```
+## Commands
+
+The eight you use most:
+
+| Command | What it does |
+|---|---|
+| `selfwind daemon` | Builds what is ready in every repo on its list, until you stop it. |
+| `selfwind repos add` | Puts the repo you are in on that list. |
+| `selfwind start "<goal>"` | Writes a goal down. Selfwind plans it and builds it. |
+| `selfwind plan "<idea>"` | Opens a session in which you and an agent write one small plan. |
+| `selfwind add <plan file>` | Puts a finished plan in the queue. |
+| `selfwind status --all` | Shows every repo on the list: what is being built and which questions are open. |
+| `selfwind answer <plan> <question id> --accept` | Takes the recommendation as your answer, and the plan goes on. |
+| `selfwind seats` | Shows how full each login is. |
+
+Every command, and how Selfwind spreads its sessions over several logins: [`docs/commands.md`](docs/commands.md).
+
+## Read on
+
+- [`docs/faq.md`](docs/faq.md): why the daemon skips a repo, and what to do then.
+- [`AGENTS.md`](AGENTS.md): the charter. What Selfwind is and the rules it is built by.
+- [`plans/`](plans/): what was built, and how each claim was proved.
+
+## Status
+
+Early. The loop works, and Selfwind uses it to build itself: the newest plans in [`plans/`](plans/) were built, proved and merged by the daemon without a human touch. It has run on Windows only, with Claude Code as the harness. It has no board of its own yet, so the plan files are the board.
+
+## Credits
+
+Selfwind is built on ideas of others. The [charter](AGENTS.md#credits) names them.
 
 ## License
 
