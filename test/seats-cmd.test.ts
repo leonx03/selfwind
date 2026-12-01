@@ -183,3 +183,28 @@ test('seats summary: selfwind with no arguments lists the summary of seats', () 
     assert.ok(r.stderr.includes('seats [--fresh]: list seats and how full their logins are, or `seats add <name>` to add one'));
   } finally { sb.cleanup(); }
 });
+
+test('seats ledger reading: a seat shows the reading of its newest session line in this repo, unless the kept reading is newer', () => {
+  const sb = sandbox();
+  try {
+    const line = (ageMs: number, used: number): string => JSON.stringify({
+      kind: 'session', at: Date.now() - ageMs, plan: 'p', checkpoint: 'c1', task: 't1', role: 'builder', seat: 'default', model: 'haiku', effort: 'low',
+      in: 1, out: 1, cache_read: 0, cache_write: 0, wall_ms: 1, outcome: 'ok',
+      five_hour: { used, resetsAt: FIVE_MS }, seven_day: { used: 0.5, resetsAt: SEVEN_MS },
+    });
+    // Two session lines of the seat: the one of fifteen minutes ago says 75%, the one of two minutes ago says 25%.
+    mkdirSync(join(sb.project, '.selfwind'), { recursive: true });
+    writeFileSync(join(sb.project, '.selfwind', 'ledger.jsonl'), `${line(900000, 0.75)}\n${line(130000, 0.25)}\n`);
+    const fromLedger = /^default  5h 25% \(resets .+\)  week 50% \(resets .+\)  read 2 min ago  free\n$/;
+    const kept = (ageMs: number) => ({ seat: 'default', at: Date.now() - ageMs, five_hour: { used: 0.16, resetsAt: FIVE_MS }, seven_day: { used: 0.18, resetsAt: SEVEN_MS } });
+
+    // No kept reading: the newest line of the ledger shows.
+    assert.match(run(sb, ['seats']).stdout, fromLedger);
+    // A kept reading of ten minutes ago is older than that line: the line still shows.
+    assert.equal(keepReading(kept(600000), sb.home), true);
+    assert.match(run(sb, ['seats']).stdout, fromLedger);
+    // A kept reading of five seconds ago is newer than that line: the kept reading shows.
+    assert.equal(keepReading(kept(5000), sb.home), true);
+    assert.match(run(sb, ['seats']).stdout.split('\n')[0], LINE('default', 'just now'));
+  } finally { sb.cleanup(); }
+});

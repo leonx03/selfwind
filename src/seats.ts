@@ -5,8 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 export interface Seat { name: string; harness: string; dir: string | null }
-export interface SeatEvent { kind: string; at: number; seat?: string; until?: number; in?: number; out?: number; cache_read?: number; cache_write?: number }
-export interface SeatUse { seat: Seat; tokens: number; limitedUntil: number | null }
+// One window of a login: the share of it that is used, where 1 is all of it, and the moment it resets, in milliseconds.
+export interface Window { used: number; resetsAt: number }
+export interface SeatEvent { kind: string; at: number; seat?: string; until?: number; in?: number; out?: number; cache_read?: number; cache_write?: number; five_hour?: unknown; seven_day?: unknown }
+// What the newest session line of a seat with a reading says: how full its login was, and when.
+export interface SeatReading { at: number; five_hour: Window | null; seven_day: Window | null }
+export interface SeatUse { seat: Seat; tokens: number; limitedUntil: number | null; reading: SeatReading | null; room: number }
 
 export const WINDOW_MS = 18000000; // five hours
 
@@ -76,13 +80,42 @@ export function loadSeats(text: string | null): { seats: Seat[]; errors: string[
   return { seats, errors: [] };
 }
 
+function windowOf(v: unknown): Window | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const w = v as Record<string, unknown>;
+  if (typeof w.used !== 'number' || !Number.isFinite(w.used) || w.used < 0) return null;
+  if (typeof w.resetsAt !== 'number' || !Number.isFinite(w.resetsAt) || w.resetsAt <= 0) return null;
+  return { used: w.used, resetsAt: w.resetsAt };
+}
+
+// The part of a session line that keeps what the harness said about the login: its two windows, or nothing when it said nothing.
+export function readingFields(limits: { five_hour: Window | null; seven_day: Window | null } | null | undefined): { five_hour?: Window | null; seven_day?: Window | null } {
+  if (limits === null || limits === undefined) return {};
+  return { five_hour: limits.five_hour, seven_day: limits.seven_day };
+}
+
+// The share of a login that is still free, from 0 to 1: 1 minus the fuller of its two windows.
+// A window whose reset has passed counts as empty, and so does a window that is null. Without a reading the room is 1.
+export function roomOf(reading: SeatReading | null, now: number): number {
+  if (reading === null) return 1;
+  const used = (w: Window | null): number => (w === null || w.resetsAt <= now ? 0 : Math.min(1, w.used));
+  return 1 - Math.max(used(reading.five_hour), used(reading.seven_day));
+}
+
 export function seatUse(seats: Seat[], events: SeatEvent[], now: number, windowMs: number): SeatUse[] {
   const since = now - windowMs;
   return seats.map((seat) => {
     let tokens = 0;
     let limitedUntil: number | null = null;
+    let reading: SeatReading | null = null;
     for (const e of events) {
       if (e.seat !== seat.name) continue;
+      if (e.kind === 'session') {
+        const five_hour = windowOf(e.five_hour);
+        const seven_day = windowOf(e.seven_day);
+        const reads = five_hour !== null || seven_day !== null;
+        if (reads && (reading === null || e.at >= reading.at)) reading = { at: e.at, five_hour, seven_day };
+      }
       if (e.kind === 'session' && e.at > since) {
         for (const k of TOKEN_FIELDS) {
           const v = e[k];
@@ -92,7 +125,7 @@ export function seatUse(seats: Seat[], events: SeatEvent[], now: number, windowM
         if (limitedUntil === null || e.until > limitedUntil) limitedUntil = e.until;
       }
     }
-    return { seat, tokens, limitedUntil };
+    return { seat, tokens, limitedUntil, reading, room: roomOf(reading, now) };
   });
 }
 
@@ -101,6 +134,6 @@ export function pickSeat(seats: Seat[], events: SeatEvent[], now: number, window
   const uses = seatUse(seats, events, now, windowMs);
   const free = uses.filter((u) => u.limitedUntil === null);
   if (free.length === 0) return { waitUntil: Math.min(...uses.map((u) => u.limitedUntil as number)) };
-  free.sort((a, b) => a.tokens - b.tokens || (a.seat.name < b.seat.name ? -1 : a.seat.name > b.seat.name ? 1 : 0));
+  free.sort((a, b) => b.room - a.room || a.tokens - b.tokens || (a.seat.name < b.seat.name ? -1 : a.seat.name > b.seat.name ? 1 : 0));
   return { seat: free[0].seat };
 }

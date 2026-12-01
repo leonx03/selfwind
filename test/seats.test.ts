@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WINDOW_MS, loadSeats, pickSeat, seatFile, seatUse } from '../src/seats.ts';
+import { WINDOW_MS, loadSeats, pickSeat, readingFields, roomOf, seatFile, seatUse } from '../src/seats.ts';
 import type { Seat, SeatEvent } from '../src/seats.ts';
 
 const NOW = 1_000_000_000_000;
@@ -121,4 +121,71 @@ test('with all limited the pool returns the earliest reset, not a seat', () => {
 
 test('pickSeat throws on an empty list of seats', () => {
   assert.throws(() => pickSeat([], [], NOW, WINDOW_MS));
+});
+
+const HOUR = 3_600_000;
+// A session line of a seat with a reading: the share that is used of the five-hour window and of the week. Both windows reset after NOW.
+const reading = (who: string, at: number, five: number | null, week: number | null, tokens = 0): SeatEvent => ({
+  kind: 'session', at, seat: who, in: tokens,
+  five_hour: five === null ? null : { used: five, resetsAt: NOW + HOUR },
+  seven_day: week === null ? null : { used: week, resetsAt: NOW + 24 * HOUR },
+});
+
+test('reading fields: a session line gets the two windows the harness sent, and nothing when it sent none', () => {
+  const five_hour = { used: 0.5, resetsAt: NOW + HOUR };
+  assert.deepEqual(readingFields({ five_hour, seven_day: null }), { five_hour, seven_day: null });
+  assert.deepEqual(readingFields(null), {});
+  assert.deepEqual(readingFields(undefined), {});
+});
+
+test('room of a login: 1 minus the fuller of its two windows, where a window that has reset or is null counts as empty', () => {
+  const at = NOW - 10;
+  const win = (used: number, resetsAt: number = NOW + HOUR) => ({ used, resetsAt });
+  assert.equal(roomOf(null, NOW), 1);
+  assert.equal(roomOf({ at, five_hour: win(0.75), seven_day: win(0.25) }, NOW), 0.25);
+  assert.equal(roomOf({ at, five_hour: win(0.25), seven_day: win(0.5) }, NOW), 0.5);
+  // The five-hour window reset at NOW, or a moment before it: only the week counts.
+  assert.equal(roomOf({ at, five_hour: win(0.75, NOW), seven_day: win(0.5) }, NOW), 0.5);
+  assert.equal(roomOf({ at, five_hour: win(0.75, NOW - 1), seven_day: win(0.5) }, NOW), 0.5);
+  assert.equal(roomOf({ at, five_hour: null, seven_day: win(0.75) }, NOW), 0.25);
+  // A window that says more than all of it is used leaves no room.
+  assert.equal(roomOf({ at, five_hour: win(1.5), seven_day: null }, NOW), 0);
+});
+
+test('seat reading: seatUse gives the reading of the newest session line of a seat that holds one, and the room it leaves', () => {
+  const seats = [seat('a'), seat('b'), seat('c')];
+  const events: SeatEvent[] = [
+    reading('a', NOW - 300, 0.75, 0.25),
+    reading('a', NOW - 100, 0.25, 0.5),
+    // Newer and without a reading: the reading of NOW - 100 stays.
+    session('a', NOW - 50, 7),
+    // Before the five hours of the token count: its tokens are not counted, its reading is.
+    reading('b', NOW - WINDOW_MS - 5, 0.5, null, 1000),
+    // No window that reads: none of these seven lines is a reading.
+    ...[{ used: 'x', resetsAt: NOW + HOUR }, { used: -0.5, resetsAt: NOW + HOUR }, { used: Number.NaN, resetsAt: NOW + HOUR }, { used: 0.5, resetsAt: 0 }, [0.5], 5, null]
+      .map((w): SeatEvent => ({ kind: 'session', at: NOW - 20, seat: 'c', in: 1, five_hour: w, seven_day: w })),
+  ];
+  const uses = seatUse(seats, events, NOW, WINDOW_MS);
+  assert.deepEqual(uses.map((u) => u.reading), [
+    { at: NOW - 100, five_hour: { used: 0.25, resetsAt: NOW + HOUR }, seven_day: { used: 0.5, resetsAt: NOW + 24 * HOUR } },
+    { at: NOW - WINDOW_MS - 5, five_hour: { used: 0.5, resetsAt: NOW + HOUR }, seven_day: null },
+    null,
+  ]);
+  assert.deepEqual(uses.map((u) => u.room), [0.5, 0.5, 1]);
+  assert.deepEqual(uses.map((u) => u.tokens), [7, 0, 7]);
+  // A window of which nothing is used reads too.
+  const empty = seatUse([seat('d')], [reading('d', NOW - 5, 0, null)], NOW, WINDOW_MS)[0];
+  assert.deepEqual(empty.reading, { at: NOW - 5, five_hour: { used: 0, resetsAt: NOW + HOUR }, seven_day: null });
+  assert.equal(empty.room, 1);
+});
+
+test('most room: the free seat whose login has the most room is picked whatever its tokens, and with the same room the fewest tokens win', () => {
+  const seats = [seat('a'), seat('b'), seat('c')];
+  // The room is 0.25 for a, 0.5 for b and 0.25 for c. b used by far the most tokens, and c the fewest.
+  const events = [reading('a', NOW - 10, 0.75, 0.25, 10), reading('b', NOW - 10, 0.25, 0.5, 5000), reading('c', NOW - 10, 0.5, 0.75, 5)];
+  assert.deepEqual(pickSeat(seats, events, NOW, WINDOW_MS), { seat: seat('b') });
+  // d has no reading, so its room is 1.
+  assert.deepEqual(pickSeat([...seats, seat('d')], [...events, session('d', NOW - 10, 9000)], NOW, WINDOW_MS), { seat: seat('d') });
+  // With b at its limit, a and c are left with the same room: c used fewer tokens, although a comes first by name.
+  assert.deepEqual(pickSeat(seats, [...events, limit('b', NOW + 1000)], NOW, WINDOW_MS), { seat: seat('c') });
 });

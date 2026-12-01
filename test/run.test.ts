@@ -1055,3 +1055,35 @@ test('review files left: a file that holds a NUL character, or does not fit in w
     assert.deepEqual(lines.filter((l) => l.startsWith('review of ')), ['review of c1: files shown 2, not there 0, not shown 2']);
   });
 });
+
+// What the harness says with a session about the login: the share that is used of the five-hour window and of the week.
+const windows = (five: number, week: number): SessionResult['limits'] => ({
+  five_hour: { used: five, resetsAt: 4102444800000 }, seven_day: { used: week, resetsAt: 4102531200000 },
+});
+
+test('reading written: the line of a session holds the two windows the harness sent, and the line of a session without them holds neither', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart([], (c) => (c.role === 'builder' ? { ...normal(c), limits: windows(0.25, 0.5) } : normal(c)));
+    assert.deepEqual(await runPlan(runOpts(root, start, defaults())), { state: 'done' });
+    const lines = read(ledgerFile(root)).filter((e) => e.kind === 'session') as unknown as Record<string, unknown>[];
+    assert.deepEqual(lines.map((l) => l.role), ['builder', 'reviewer']);
+    assert.deepEqual(lines[0].five_hour, { used: 0.25, resetsAt: 4102444800000 });
+    assert.deepEqual(lines[0].seven_day, { used: 0.5, resetsAt: 4102531200000 });
+    assert.equal('five_hour' in lines[1] || 'seven_day' in lines[1], false);
+  });
+});
+
+test('roomier seat: a run sends a session to the seat with the most room, from the readings its own sessions wrote', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    const calls: Call[] = [];
+    // The login of the first seat is three quarters full. The login of the second is half full, and each session on it uses 10,000 tokens.
+    const [first, second] = TWO_SEATS.map((s) => s.name);
+    const start = fakeStart(calls, (c) => (c.seat === first
+      ? { ...normal(c), limits: windows(0.75, 0.25) }
+      : { ...normal(c), limits: windows(0.25, 0.5), usage: { in: 10000, out: 0, cache_read: 0, cache_write: 0 } }));
+    assert.deepEqual(await runPlan(runOpts(root, start, defaults(), TWO_SEATS)), { state: 'done' });
+    assert.deepEqual(calls.map((c) => c.role), ['builder', 'reviewer', 'builder', 'reviewer']);
+    // No reading yet: the first name. Then the seat without a reading. Then the seat with the most room, which used the most tokens.
+    assert.deepEqual(calls.map((c) => c.seat), [first, second, second, second]);
+  });
+});

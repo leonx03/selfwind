@@ -30,7 +30,9 @@ function list(): number {
   const uses = seatUse(seats, read(ledgerFile(process.cwd())), now, WINDOW_MS);
   const lines = uses.map((u) => {
     const state = u.limitedUntil === null ? 'free' : `limited until ${new Date(u.limitedUntil).toISOString()}`;
-    const reading = lastReading(u.seat.name);
+    const kept = lastReading(u.seat.name);
+    // The reading of the newest session line of the seat in this repo's ledger, unless the reading kept in the home is newer.
+    const reading = u.reading !== null && (kept === null || u.reading.at > kept.at) ? { seat: u.seat.name, ...u.reading } : kept;
     const use = reading === null ? `${u.tokens} tokens in window` : readingText(reading, now);
     return `${u.seat.name}  ${use}  ${state}`;
   });
