@@ -2,7 +2,7 @@
 
 ## Goal
 
-The review of a checkpoint costs less. After the build of a checkpoint one fresh session with read-only tools reads the work. Today it gets the task sections of the plan and the diff, and then opens every changed file itself, one per step, and at each step it reads its whole context again. It is the most expensive session of a plan now: 692,881 tokens in 18 turns for plan 0019, of which 534,784 were cache reads, and 638,986 tokens in 17 turns for plan 0018. This plan puts the files that the diff of a checkpoint names into the prompt of its reviewer, each inside a fence, the way plan 0018 did for the reader of a new plan. The reviewer skill then says to read the files there and to ask for other files in one step. The reader of a new plan has worked that way since plan 0018: its read of plan 0019 took 271,895 tokens in 3 turns, against 1,144,039 and 546,495 tokens for the first reads of plans 0017 and 0018, which fetched their files themselves. The prompt of the reviewer of plan 0019 was 87,941 characters and the 15 files of its diff hold 137,109 characters together, so each turn becomes about 2.5 times as large: the change pays only when the turns drop, and at about 7 turns it gains nothing. What the reviewer checks, and when it fails a checkpoint, does not change.
+The review of a checkpoint costs less. After the build of a checkpoint, one fresh session with read-only tools reads the work. Today it gets the task sections of the plan and the diff, then opens every changed file itself, one per step, and at each step it reads its whole context again. It is the most expensive session of a plan now: 692,881 tokens in 18 turns for plan 0019, of which 534,784 were cache reads, and 638,986 tokens in 17 turns for plan 0018. This plan puts the files that the diff of a checkpoint names into the prompt of its reviewer, each inside a fence, the way plan 0018 did for the reader of a new plan. The reviewer skill then says to read the files there and to ask for other files in one step. The reader of a new plan has worked that way since plan 0018: its read of plan 0019 took 271,895 tokens in 3 turns, against 1,144,039 and 546,495 tokens for the first reads of plans 0017 and 0018, which fetched their files themselves. The prompt of the reviewer of plan 0019 was 87,941 characters and the 15 files of its diff hold 137,109 characters together, so each turn becomes about 2.5 times as large: the change pays only when the turns drop, and at about 7 turns it gains nothing. What the reviewer checks, and when it fails a checkpoint, does not change.
 
 ## Read first
 
@@ -30,7 +30,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `src/planreview.ts`: `if (!committed(o.root, planFile)) {`, `${skill}\n\n${planReviewBrief(text)}`, `if (reasons.length === 0) {`, `reasons: reasons.join('\n') });`, `writeFileSync(join(o.root, planFile), got.text);`, `if (checkNewPlan(got.text).length > 0) continue;`, `if (!r.limited) return r;`, `if (readQuestions(root, planId).some((q) => q.id.startsWith('park-'))) return true;`, `if (await rewrite(o, planFile, text, reasons)) return 'rewritten';`, `` parts.push(`### ${file}\n\n${fence(text)}`); ``, `((e as { code?: string }).code === 'ENOENT' ? owned.fresh : owned.left).push(file);`, `if (text.includes('\0') || text.length > room) {`, `if (owned.left.length > 0) parts.push(`, `...(typeof r.turns === 'number' ? { turns: r.turns } : {}),`
   - `skills/reviewer/SKILL.md`: `"verdict"`, `A line there that names a rule of the task, or a part the task asks for, is a reason.`
 - What exists, read on 2026-12-01:
-  - In `src/run.ts`, `runPlan` builds a plan checkpoint by checkpoint, and `reviewStep` starts the reviewer of a checkpoint. In `reviewStep`, `work` is the work tree of the plan, where every task of the checkpoint is promoted and committed; `base` is the commit the checkpoint started from; `diff` is the text of `git diff` from `base` to `HEAD` without the plan file; `planFile` is the path of the plan file; `cp` is the checkpoint; and `log(line)` writes one line to the log of the run. `git(cwd, args)`, imported there from `src/tree.ts`, gives the standard output of git as one text. The prompt of the reviewer is the reviewer skill, an empty line and `reviewerBrief(planText(), cp.id, diff, said)`, which ends with the section `## Diff` and one line break.
+  - In `src/run.ts`, `runPlan` builds a plan checkpoint by checkpoint, and `reviewStep` starts the reviewer of a checkpoint. In `reviewStep`, `work` is the work tree of the plan, where every task of the checkpoint is promoted and committed; `base` is the commit the checkpoint started from; `diff` is the text of `git diff` from `base` to `HEAD` without the plan file; `planFile` is the path of the plan file; `cp` is the checkpoint; and `log(line)` writes one line to the log of the run. `git(cwd, args)`, imported there from `src/tree.ts`, gives the standard output of git as one text. The prompt of the reviewer is the reviewer skill, an empty line and `reviewerBrief(planText(), cp.id, diff, said)`. `reviewerBrief` in `src/brief.ts` ends with the section `## Diff` followed by the diff in a fence.
   - When the builder of a task removes a file the task owns, `promoteTask` removes it in the work tree and commits that, so the diff of the checkpoint names a file that is not there any more.
   - In `src/planreview.ts`, `ownedFiles(root, planText)` reads the files the tasks of a plan own and `filesSection(owned)` makes the section `## Files` of the prompt of the reader of a new plan. `FILES_MAX` is 200,000. The tests `files shown`, `files new`, `files left out` and `files left all` in `test/planreview.test.ts` hold what that section looks like; the test `files new` holds its first line, `The files the tasks own, as they stand before the build.`, and the line `Not there yet: ` for a file that is not there.
   - `src/planreview.ts` imports `skillBody` from `src/run.ts`. With this plan `src/run.ts` imports two functions from `src/planreview.ts`, so the two files import each other. Node runs that, because neither file calls the other while it loads. Keep both import lines as this plan gives them.
@@ -264,7 +264,7 @@ What the code does, rule by rule. The test that holds a rule stands behind it in
 - After the reviewer brief, the prompt of the reviewer of a checkpoint holds an empty line and the section `## Files`. The section stands once, after `## Diff`, and the prompt still starts with the line `# Reviewer`. (`review files shown`)
 - The section starts with the line `The files the diff names, as they stand after the build.` After it comes each file that the diff of the checkpoint names and that is there in the work tree of the plan: a line `### <path>`, an empty line, and the text of the file as the build left it, inside `fence`. The files stand in the order in which git names them, by path. The plan file is not among them, and the reviewer of a second checkpoint gets the files of the diff of that checkpoint only. (`review files shown`)
 - A file that the diff names and that the build removed is not shown. One line names it, before the first file that is shown: `Not there any more: `, then its path between backticks. (`review files gone`)
-- The texts that are shown hold at most 200,000 characters together, as for the reader of a new plan. A file whose text does not fit is not shown, and a smaller file after it still is. One line names the file that is not shown, before the first file that is shown: `Not shown here: `, then its path between backticks. (`review files left`)
+- The texts that are shown hold at most 200,000 characters together, as for the reader of a new plan. A file whose text does not fit in what is left is not shown, and a smaller file after it still is. One line names the files that are not shown, before the first file that is shown: `Not shown here: `, then their paths between backticks, separated by commas. A file that holds a NUL character is not shown either. (`review files left`)
 - For each review the driver logs the line `review of <checkpoint id>: files shown <n>, not there <n>, not shown <n>`, with the three counts. (`review files shown`, `review files gone`, `review files left`)
 - The section of the reader of a new plan does not change: it starts with the line `The files the tasks own, as they stand before the build.` and names a file that is not there after `Not there yet: `. (`files new` in `test/planreview.test.ts`)
 
@@ -294,9 +294,11 @@ if (text.includes('\0') || text.length > room) { owned.left.push(file); continue
 const shown = filesSection(owned, 'The files the tasks own, as they stand before the build.', 'Not there yet');
 ```
 
-**`test/run.test.ts`**: at the end of the file, after one empty line, comes the block below. Copy it; change no line. No line that is there today changes.
+**`test/run.test.ts`**: at the end of the file, after one empty line, comes the block below. Copy it; change no line. No line that is there today changes. The block starts with one import line; ES modules take an import at any place on the top level of the file, and this one is the only new line that is not a test or a helper.
 
 ```ts
+import { mkdirSync, writeFileSync } from 'node:fs';
+
 const REVIEW_FILES = '\n\n## Files\n\nThe files the diff names, as they stand after the build.\n\n';
 
 // The files a reviewer's prompt shows under `## Files`: the name and the text of each, in order. A name stands on a `### ` line,
@@ -357,20 +359,26 @@ test('review files gone: a file that the build removed is named as not there any
   });
 });
 
-test('review files left: a file that does not fit in the 200,000 characters is named as not shown, and a smaller file after it is shown', async () => {
-  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
-    const big = moduleSource('t1', 1, '// filler\n'.repeat(20000));
-    assert.ok(big.length > 200000);
+test('review files left: a file that holds a NUL character, or does not fit in what is left of the 200,000 characters, is named as not shown, and a smaller file after it is shown', async () => {
+  // Task t1 also owns docs/bin.md and docs/mid.md, which its builder writes. The diff names them in this order, then src/t1.js and test/t1.test.js.
+  // docs/bin.md holds a NUL character. docs/mid.md takes 150,000 characters, so src/t1.js of about 60,000 does not fit in the 50,000 left.
+  const plan = planFor(ONE_CP).replace('"src/t1.js",', '"docs/bin.md",\n      "docs/mid.md",\n      "src/t1.js",');
+  await withRepo({ [PLAN]: plan }, async (root) => {
+    const big = moduleSource('t1', 1, '// filler\n'.repeat(6000));
+    assert.ok(big.length > 50000 && big.length < 200000);
     const { prompts, lines } = await reviewsOf(root, (c) => {
       if (c.role !== 'builder') return normal(c);
+      mkdirSync(join(c.cwd, 'docs'), { recursive: true });
+      writeFileSync(join(c.cwd, 'docs', 'bin.md'), 'a\0b\n');
+      writeFileSync(join(c.cwd, 'docs', 'mid.md'), 'x'.repeat(150000));
       writeBuild(c.cwd, c.task, big);
       return reply(pins(c.task));
     });
     assert.equal(prompts.length, 1);
-    assert.deepEqual(filesIn(prompts[0]), [['test/t1.test.js', testSource('t1')]]);
-    assert.ok(prompts[0].includes(`${REVIEW_FILES}Not shown here: \`src/t1.js\`\n\n### test/t1.test.js\n`));
+    assert.deepEqual(filesIn(prompts[0]), [['docs/mid.md', 'x'.repeat(150000)], ['test/t1.test.js', testSource('t1')]]);
+    assert.ok(prompts[0].includes(`${REVIEW_FILES}Not shown here: \`docs/bin.md\`, \`src/t1.js\`\n\n### docs/mid.md\n`));
     assert.equal(prompts[0].includes('Not there any more'), false);
-    assert.deepEqual(lines.filter((l) => l.startsWith('review of ')), ['review of c1: files shown 1, not there 0, not shown 1']);
+    assert.deepEqual(lines.filter((l) => l.startsWith('review of ')), ['review of c1: files shown 2, not there 0, not shown 2']);
   });
 });
 ```
@@ -477,7 +485,7 @@ The pin changes this line of the skill file:
 [
   {"id":"checkpoint-files-shown","task":"t1","claim":"The reviewer of a checkpoint gets each file its diff names, with its text in a fence.","test":["node","--test","--test-name-pattern","review files shown","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave the files out of the prompt of the reviewer.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"checkpoint-files-gone","task":"t1","claim":"A file that the build removed is named as not there any more and is not shown.","test":["node","--test","--test-name-pattern","review files gone","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Name a removed file with the words for a file that is not there yet.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"checkpoint-files-left","task":"t1","claim":"A file of the diff that does not fit in the 200,000 characters is named as not shown.","test":["node","--test","--test-name-pattern","review files left","test/run.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Show a file however large it is.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"checkpoint-files-left","task":"t1","claim":"A file of the diff that holds a NUL character, or does not fit in what is left of the 200,000 characters, is named as not shown, and a smaller file after it is shown.","test":["node","--test","--test-name-pattern","review files left","test/run.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Show a file however large it is.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"plan-read-same","task":"t1","claim":"The reader of a new plan still gets its files under its own two lines.","test":["node","--test","--test-name-pattern","files new","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Name a file that is not there yet with the words for a removed file.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"skill-reviewer-files","task":"t2","claim":"The reviewer skill says that the files the diff names stand in the brief.","test":["node","--test","--test-name-pattern","reviewer skill","test/reviewer-skill.test.ts"],"mutation":{"file":"skills/reviewer/SKILL.md","intent":"Tell the reviewer to open every file itself.","find":"","replace":""},"status":"failed","evidence":null}
 ]
@@ -496,6 +504,7 @@ Left out on purpose, with the reason:
 - A real review on a copy before this plan, to measure it. It costs about what one plan can save, and the plan after this one shows the number.
 - A line in the README. The README has no line about the review of a checkpoint today.
 - The 200,000 characters as a setting in the config. Nobody asked for it.
+- The unreadable branch of `readFiles` (a file that exists but cannot be read) has no test. A diff names only files that git reads, and no test in this plan can reach that branch without a file of the diff that the reviewer cannot open. The branch stays as the code gives it.
 - Nothing was run on Linux.
 
 Next plans, in order. Each is planned when its turn comes:
