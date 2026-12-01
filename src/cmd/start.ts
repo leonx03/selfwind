@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { startSession } from '../adapters/claude-code.ts';
 import type { SessionResult } from '../adapters/claude-code.ts';
+import { actionQuestion, planActions } from '../actions.ts';
 import { addQuestions, approvals, checkNewPlan, goalFile, markUsed, openQuestions, parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions } from '../align.ts';
 import type { Asked, Question } from '../align.ts';
 import { fence, leadBrief } from '../brief.ts';
@@ -97,6 +98,19 @@ function parkedState(root: string, planId: string, log: (line: string) => void):
     log(`recommendation: ${q.recommendation}`);
   }
   return { state: 'parked', questions: open };
+}
+
+// Asks one question for each action the plan names that has none yet. The plan is read as the build has it.
+export function askPlanActions(root: string, planId: string, now: number): string[] {
+  const built = join(root, '.selfwind', 'work', planId, 'plans', `${planId}.md`);
+  const file = existsSync(built) ? built : join(root, `plans/${planId}.md`);
+  const { actions, errors } = planActions(readFileSync(file, 'utf8'));
+  if (errors.length > 0) throw new Error(`the actions of ${planId} do not read: ${errors[0]}`);
+  const have = new Set(readQuestions(root, planId).map((q) => q.id));
+  const fresh = actions.map(actionQuestion).filter((q) => !have.has(q.id));
+  if (fresh.length === 0) return [];
+  writeQuestions(root, planId, addQuestions(readQuestions(root, planId), fresh, now));
+  return fresh.map((q) => q.id);
 }
 
 function accept(root: string, planId: string, text: string, log: (line: string) => void): void {
@@ -218,6 +232,8 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   if (!existsSync(join(root, planFile))) {
     if ((await align(root, planId, d, ledger)) === 'parked') return parkedState(root, planId, d.log);
   }
+  askPlanActions(root, planId, d.now());
+  if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
   if (!buildBegun(root, planId)) await reviewPlan({ root, planId, ledger, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log });
 
   const parks = parkAnswers(readQuestions(root, planId));
@@ -230,6 +246,9 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
     writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [asked], d.now()));
     return parkedState(root, planId, d.log);
   }
+  askPlanActions(root, planId, d.now());
+  const waiting = openQuestions(readQuestions(root, planId));
+  if (waiting.length > 0) return parkedState(root, planId, d.log);
   return shipIt(root, planId, d, ledger);
 }
 

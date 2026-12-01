@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkActions, planActions } from './actions.ts';
+import type { Action } from './actions.ts';
 import { loadPlan } from './plan.ts';
 
-export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number }
-export interface Asked { id: string; question: string; recommendation: string }
+export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number; action?: Action }
+export interface Asked { id: string; question: string; recommendation: string; action?: Action }
 export type Reply =
   | { kind: 'questions'; questions: Asked[] }
   | { kind: 'plan'; text: string }
@@ -55,7 +57,7 @@ export function loadQuestions(text: string | null): { questions: Question[]; err
     }
     const label = isStr(item.id) && ID.test(item.id) ? item.id : `question ${n}`;
     const missing = QUESTION_KEYS.filter((k) => !(k in item));
-    const extra = Object.keys(item).filter((k) => !QUESTION_KEYS.includes(k) && k !== 'used_at');
+    const extra = Object.keys(item).filter((k) => !QUESTION_KEYS.includes(k) && k !== 'used_at' && k !== 'action');
     if (missing.length > 0 || extra.length > 0) {
       for (const k of missing) errors.push(`${label}: missing field ${k}`);
       for (const k of extra) errors.push(`${label}: unknown field ${k}`);
@@ -80,6 +82,10 @@ export function loadQuestions(text: string | null): { questions: Question[]; err
     if ('used_at' in item) {
       if (!num0(item.used_at)) errors.push(`${label}: used_at must be a number of 0 or more`);
       else if (item.answer === null) errors.push(`${label}: used_at needs an answer`);
+    }
+    if ('action' in item) {
+      const bad = checkActions([item.action]);
+      if (bad.length > 0) errors.push(`${label}: action is not a valid action: ${bad[0]}`);
     }
   });
 
@@ -146,7 +152,9 @@ export function addQuestions(questions: Question[], asked: Asked[], now: number)
     let id = a.id;
     for (let k = 2; taken.has(id); k++) id = `${a.id}-${k}`;
     taken.add(id);
-    out.push({ id, question: a.question, recommendation: a.recommendation, answer: null, asked_at: now, answered_at: null });
+    const q: Question = { id, question: a.question, recommendation: a.recommendation, answer: null, asked_at: now, answered_at: null };
+    if (a.action !== undefined) q.action = a.action;
+    out.push(q);
   }
   return out;
 }
@@ -266,6 +274,7 @@ export function checkNewPlan(text: string): string[] {
       errors.push(`${c.id}: a new plan starts with failed criteria`);
     }
   }
+  for (const e of planActions(text).errors) errors.push(`actions: ${e}`);
   const limitErrors: string[] = [];
   if (plan.checkpoints.length > MAX_CHECKPOINTS) {
     limitErrors.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);

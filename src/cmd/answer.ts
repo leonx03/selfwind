@@ -1,5 +1,7 @@
 import { answerQuestion, openQuestions, readQuestions, writeQuestions } from '../align.ts';
 import type { Question } from '../align.ts';
+import { stepLines, writeAction } from '../actions.ts';
+import type { Action } from '../actions.ts';
 import { append, ledgerFile } from '../ledger.ts';
 import { handOver, readyLine } from '../signal.ts';
 
@@ -8,17 +10,26 @@ export const summary = 'answer <plan> <question id> <text> | --accept: write an 
 const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
 const USAGE = 'usage: selfwind answer <plan> <question id> <text> | --accept';
 
-export type Answered = { state: 'answered'; open: Question[] } | { state: 'refused'; detail: string };
+export interface ActionResult { id: string; scripted: boolean; steps: string[] }
+export type Answered = { state: 'answered'; open: Question[]; action?: ActionResult } | { state: 'refused'; detail: string };
 
 // Writes the answer down and logs one human touch. Starts nothing: the queue carries the plan on.
+// An answer that starts with script writes the action of the question to the actions file first.
 export function answer(opts: { root: string; planId: string; questionId: string; text: string | null; now?: () => number }): Answered {
   const { root, planId, questionId, text } = opts;
   const now = opts.now ?? (() => Date.now());
-  const r = answerQuestion(readQuestions(root, planId), questionId, text, now());
+  const questions = readQuestions(root, planId);
+  const r = answerQuestion(questions, questionId, text, now());
   if ('error' in r) return { state: 'refused', detail: r.error };
+  const action: Action | undefined = (questions.find((q) => q.id === questionId) as Question).action;
+  const given = (r.questions.find((q) => q.id === questionId) as Question).answer ?? '';
+  const scripted = action !== undefined && given.toLowerCase().startsWith('script');
+  if (action !== undefined && scripted) writeAction(root, planId, action);
   writeQuestions(root, planId, r.questions);
   append(ledgerFile(root), { kind: 'touch', at: now(), plan: planId, what: `answer ${questionId}` });
-  return { state: 'answered', open: openQuestions(r.questions) };
+  const out: Answered = { state: 'answered', open: openQuestions(r.questions) };
+  if (action !== undefined) out.action = { id: action.id, scripted, steps: stepLines(action) };
+  return out;
 }
 
 export async function main(args: string[]): Promise<number> {
@@ -48,6 +59,13 @@ export async function main(args: string[]): Promise<number> {
       return 1;
     }
     log(`answered ${planId} ${questionId}`);
+    if (r.action !== undefined && r.action.scripted) {
+      log(`scripted ${planId} ${r.action.id}: plans/${planId}.actions.json`);
+      log(`start it yourself: selfwind act ${planId} ${r.action.id}`);
+    } else if (r.action !== undefined) {
+      log(`do it yourself, ${planId} ${r.action.id}:`);
+      for (const line of r.action.steps) log(`  ${line}`);
+    }
     if (r.open.length === 0) {
       log(readyLine(planId, await handOver(process.cwd())));
       return 0;
