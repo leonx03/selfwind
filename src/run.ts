@@ -21,7 +21,7 @@ import { scanDiff } from './scan.ts';
 import { loadSeats, pickSeat, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
 import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
-import { parsePins, parseVerdict } from './verdict.ts';
+import { parsePins, parseSkipped, parseVerdict } from './verdict.ts';
 
 export type Start = (opts: {
   prompt: string; cwd: string; model: string; effort: string; role: Role;
@@ -151,6 +151,8 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   };
   const scratch = new Map<string, { dir: string; base: string }>();
   const replies = new Map<string, string>();
+  // What the builder of each task said it skipped, as the reply of its last promoted build has it.
+  const skipped = new Map<string, string[]>();
   const replansBy = new Map<string, number>();
   let reviewLevel = 0;
   let answerUsed = false;
@@ -216,6 +218,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       from: sc.dir, to: work, base: sc.base, owns: task.owns, protectedPaths: [...config.protected, planFile],
     });
     const pins = parsePins(replies.get(taskId) ?? '', plan.criteria.filter((c) => c.task === taskId).map((c) => c.id));
+    skipped.set(taskId, parseSkipped(replies.get(taskId) ?? ''));
     if (pins.length > 0) {
       for (const pin of pins) {
         const c = plan.criteria.find((x) => x.id === pin.id);
@@ -269,10 +272,11 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       '-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv',
       base, 'HEAD', '--', '.', `:(exclude)${planFile}`,
     ]);
+    const said = plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => ({ task: t.id, lines: skipped.get(t.id) ?? [] }));
     const [model, effort] = config.ladder[level];
     const at = now();
     const r = await start({
-      prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff)}`,
+      prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff, said)}`,
       cwd: work, model, effort, role: 'reviewer', seat: { name: picked.seat.name, dir: picked.seat.dir }, deadlineMs,
     });
     pending = [];
