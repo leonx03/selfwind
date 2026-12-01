@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaults, GATES, loadConfig, readConfig } from '../src/config.ts';
+import { defaults, GATES, loadConfig, modelsOf, readConfig } from '../src/config.ts';
 
 const DEFAULT_LADDER = [['haiku', 'low'], ['haiku', 'high'], ['sonnet', 'medium'], ['sonnet', 'high'], ['opus', 'high']];
 
@@ -200,4 +200,71 @@ test('readConfig reads selfwind.config.json from the root, or gives the defaults
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const PAIRS = '[["m1","low"],["m2","high"]]';
+const ROLES = ['planner', 'lead', 'builder', 'reviewer'] as const;
+
+test('role lists: without a list of its own a role gets what ladder and plan give', () => {
+  const none = loadConfig(null).config;
+  assert.ok(none !== null);
+  assert.deepEqual(none.models, {});
+  assert.deepEqual(modelsOf(none, 'planner'), [['claude-fable-5-2', 'xhigh']]);
+  assert.deepEqual(modelsOf(none, 'lead'), DEFAULT_LADDER);
+  assert.deepEqual(modelsOf(none, 'builder'), DEFAULT_LADDER);
+  assert.deepEqual(modelsOf(none, 'reviewer'), DEFAULT_LADDER.slice(1));
+  // A ladder and a plan pair in the file are what the roles fall back on.
+  const given = loadConfig('{"ladder":[["a","low"],["b","high"],["c","max"]],"plan":["p","medium"]}').config;
+  assert.ok(given !== null);
+  assert.deepEqual(given.models, {});
+  assert.deepEqual(modelsOf(given, 'planner'), [['p', 'medium']]);
+  assert.deepEqual(modelsOf(given, 'lead'), [['a', 'low'], ['b', 'high'], ['c', 'max']]);
+  assert.deepEqual(modelsOf(given, 'builder'), [['a', 'low'], ['b', 'high'], ['c', 'max']]);
+  assert.deepEqual(modelsOf(given, 'reviewer'), [['b', 'high'], ['c', 'max']]);
+});
+
+test('short ladder: with one pair in the ladder the reviewer gets that pair', () => {
+  const { config } = loadConfig('{"ladder":[["a","low"]]}');
+  assert.ok(config !== null);
+  assert.deepEqual(modelsOf(config, 'reviewer'), [['a', 'low']]);
+});
+
+test('role list given: a list under models is the list of its role, and the other roles keep theirs', () => {
+  const fallback = { planner: [['claude-fable-5-2', 'xhigh']], lead: DEFAULT_LADDER, builder: DEFAULT_LADDER, reviewer: DEFAULT_LADDER.slice(1) };
+  for (const role of ROLES) {
+    const { config, errors } = loadConfig(`{"models":{"${role}":${PAIRS}}}`);
+    assert.deepEqual(errors, [], role);
+    assert.ok(config !== null);
+    assert.deepEqual(config.models, { [role]: [['m1', 'low'], ['m2', 'high']] }, role);
+    for (const other of ROLES) {
+      assert.deepEqual(modelsOf(config, other), other === role ? [['m1', 'low'], ['m2', 'high']] : fallback[other], `${role} ${other}`);
+    }
+  }
+  // An empty object names no role, and the four lists may stand together.
+  const empty = loadConfig('{"models":{}}');
+  assert.deepEqual(empty.errors, []);
+  assert.deepEqual(empty.config?.models, {});
+  const all = loadConfig('{"models":{"planner":[["p","max"]],"lead":[["l","low"]],"builder":[["b","low"]],"reviewer":[["r","high"]]}}');
+  assert.deepEqual(all.errors, []);
+  assert.deepEqual(all.config?.models, { planner: [['p', 'max']], lead: [['l', 'low']], builder: [['b', 'low']], reviewer: [['r', 'high']] });
+});
+
+test('role list refused: models that is no object, a role that is not known and a list that is no list of pairs are errors', () => {
+  for (const v of ['[]', '"haiku"', 'null', '3']) {
+    const { config, errors } = loadConfig(`{"models":${v}}`);
+    assert.equal(config, null, v);
+    assert.deepEqual(errors, ['models must be an object'], v);
+  }
+  const strange = loadConfig(`{"models":{"coder":${PAIRS}}}`);
+  assert.equal(strange.config, null);
+  assert.deepEqual(strange.errors, ['unknown key models.coder']);
+  for (const v of ['[]', '{}', '[["m1"]]', '[["m1","low","x"]]', '[["bad model!","low"]]', '[["m1","extreme"]]', '[[1,"low"]]', '["m1","low"]', '"m1"', 'null']) {
+    const { config, errors } = loadConfig(`{"models":{"builder":${v}}}`);
+    assert.equal(config, null, v);
+    assert.deepEqual(errors, ['models.builder must be a non-empty list of [model, effort] pairs'], v);
+  }
+  // Each role that is wrong gets a line of its own, in the order of the file.
+  const two = loadConfig('{"models":{"planner":[],"coder":1,"lead":[["m1","low"]]}}');
+  assert.equal(two.config, null);
+  assert.deepEqual(two.errors, ['models.planner must be a non-empty list of [model, effort] pairs', 'unknown key models.coder']);
 });

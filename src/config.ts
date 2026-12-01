@@ -4,6 +4,7 @@ import { join } from 'node:path';
 export interface Config {
   ladder: [string, string][];
   plan: [string, string];
+  models: { planner?: [string, string][]; lead?: [string, string][]; builder?: [string, string][]; reviewer?: [string, string][] };
   deadlines: { build: number; test: number; review: number; use: number; suite: number };
   window_ms: number;
   gates: string[];
@@ -14,11 +15,14 @@ export interface Config {
   suite: string[] | null;
 }
 
+export type ModelRole = 'planner' | 'lead' | 'builder' | 'reviewer';
+
 export const CONFIG_FILE = 'selfwind.config.json';
 export const GATES: readonly string[] = ['merge', 'release'];
 
-const KEYS = ['ladder', 'plan', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
+const KEYS = ['ladder', 'plan', 'models', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
 const DEADLINE_KEYS = ['build', 'test', 'review', 'use', 'suite'];
+const ROLE_KEYS = ['planner', 'lead', 'builder', 'reviewer'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^[A-Za-z0-9._[\]-]+$/;
 const MAX_MS = 2147483647;
@@ -27,6 +31,7 @@ export function defaults(): Config {
   return {
     ladder: [['haiku','low'],['haiku','high'],['sonnet','medium'],['sonnet','high'],['opus','high']],
     plan: ['claude-fable-5-2', 'xhigh'],
+    models: {},
     deadlines: { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000 },
     window_ms: 18000000,
     gates: [],
@@ -69,6 +74,15 @@ function isPair(v: unknown): v is [string, string] {
     && MODEL.test(v[0]) && EFFORTS.includes(v[1]);
 }
 
+// The list of [model, effort] pairs of a role: its list under `models`, or else what `ladder` and `plan` give.
+export function modelsOf(config: Config, role: ModelRole): [string, string][] {
+  const own = config.models[role];
+  if (own !== undefined) return own;
+  if (role === 'planner') return [config.plan];
+  if (role === 'reviewer' && config.ladder.length > 1) return config.ladder.slice(1);
+  return config.ladder;
+}
+
 export function loadConfig(text: string | null): { config: Config | null; errors: string[] } {
   if (text === null) return { config: defaults(), errors: [] };
   let raw: unknown;
@@ -93,6 +107,23 @@ export function loadConfig(text: string | null): { config: Config | null; errors
   if ('plan' in raw) {
     if (isPair(value('plan'))) config.plan = value('plan') as [string, string];
     else errors.push('plan must be a [model, effort] pair');
+  }
+  if ('models' in raw) {
+    const m = value('models');
+    if (!isObject(m)) {
+      errors.push('models must be an object');
+    } else {
+      for (const name of Object.keys(m)) {
+        const list = m[name];
+        if (!ROLE_KEYS.includes(name)) {
+          errors.push(`unknown key models.${name}`);
+        } else if (!isLadder(list)) {
+          errors.push(`models.${name} must be a non-empty list of [model, effort] pairs`);
+        } else {
+          config.models[name as ModelRole] = list;
+        }
+      }
+    }
   }
   if ('deadlines' in raw) {
     const d = value('deadlines');
