@@ -238,7 +238,7 @@ What the code does, rule by rule. The test that holds a rule stands behind it in
 - The section starts with the line `The files the tasks own, as they stand before the build.` After it comes each file that a task of the plan owns and that is there: a line `### <path>`, an empty line, and the text of the file as it stands on disk, inside `fence`, so a line of a file that looks like a heading stays data. The files stand in the order of the task records and of the `owns` of each task. A file that two tasks own stands once. (`files shown`)
 - For a plan that breaks a rule of the plan check, such as a path with a `..` part, no file is read: the section ends after its first line, and the three counts of the log line are 0. (`files shown`)
 - A file that is not there is not shown. One line names those files, before the first file that is shown: `Not there yet: `, then each path between backticks, with a comma and a space between two. When no file is shown, the section ends with that line. (`files new`)
-- The texts that are shown hold at most 200,000 characters together. A file whose text does not fit in what is left of them is not shown, and a smaller file after it still is. A file that holds a NUL character is not shown, and neither is a path that cannot be read as a file, such as a directory. One line names those files, before the first file that is shown: `Not shown here: `, written like the line above. (`files left out`)
+- The texts that are shown hold at most 200,000 characters together. A file whose text does not fit in what is left of them is not shown, and a smaller file after it still is. A file that holds a NUL character is not shown, and neither is a path that cannot be read as a file, such as a directory. One line names those files, before the first file that is shown: `Not shown here: `, written like the line above. When every file the tasks own is left out, that line names all of them and the section ends with it. (`files left out`, `files left all`)
 - The first log line of a read is `plan review round 1: files shown <n>, not there yet <n>, not shown <n>`, with the three counts. (`files shown`, `files new`, `files left out`)
 - A plan that fails its read is written to the ledger and rewritten by a lead, as before. Then `reviewPlan` gives `'rewritten'` and no session reads the rewrite. (`one read`, `review fail recorded`, `plan rewrite`)
 - When no level of the ladder gives a rewrite, `reviewPlan` logs `plan review: no rewrite, building as it is` and gives `'failed'`, as before. (`refused rewrite`)
@@ -271,13 +271,19 @@ for (const { file, text } of owned.shown) parts.push(`### ${file}\n\n${fence(tex
 if (text.includes('\0') || text.length > room) { owned.left.push(file); continue; }
 ```
 
+- `review-files-left-all`: Leave out the `Not shown here` line when no file is shown.
+
+```ts
+if (owned.left.length > 0 && owned.shown.length > 0) parts.push(`Not shown here: ${names(owned.left)}`);
+```
+
 - `review-turns`: Leave the turns out of the ledger line.
 
 ```ts
 ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
 ```
 
-**`test/planreview.test.ts`**: seven changes. No other line of the file changes.
+**`test/planreview.test.ts`**: eight changes. No other line of the file changes.
 
 1. In the test `review pass`, the line `    assert.deepEqual(lines, ['plan review round 1', 'plan review passed']);` becomes:
 
@@ -474,6 +480,18 @@ test('files left out: a file that does not fit, that holds a NUL character or th
   });
 });
 
+test('files left all: when every file the tasks own is left out, the line names all of them and no file is shown', async () => {
+  await withRepo(async (root) => {
+    const plan = planWith([{ id: 't1', cp: 'c1', owns: ['zero.bin', 'dir'] }]);
+    mkdirSync(join(root, 'dir'));
+    const { prompt, lines } = await readWith(root, plan, { 'zero.bin': 'x\0y' });
+    assert.deepEqual(shownIn(prompt), []);
+    assert.ok(prompt.endsWith(`${FILES_HEAD}Not shown here: \`zero.bin\`, \`dir\`\n`));
+    assert.equal(prompt.includes('Not there yet'), false);
+    assert.deepEqual(lines, ['plan review round 1: files shown 0, not there yet 0, not shown 2', 'plan review passed']);
+  });
+});
+
 test('review turns: the turns of the reader and of the lead that rewrites go into the ledger, and a session without turns has none', async () => {
   await withRepo(async (root) => {
     const reader = reply(verdict(false, ['t1: a rule has no test.']), { turns: 7 });
@@ -643,6 +661,7 @@ The pin changes this line of `README.md`:
   {"id":"review-files-shown","task":"t1","claim":"The reader gets each file the tasks own once, with its text in a fence.","test":["node","--test","--test-name-pattern","files shown","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Put the text of a file into the prompt without a fence.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"review-files-new","task":"t1","claim":"A file that is not there yet is named and not shown.","test":["node","--test","--test-name-pattern","files new","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Name a file that is not there as not shown.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"review-files-left","task":"t1","claim":"A file that does not fit in the 200,000 characters is named and not shown.","test":["node","--test","--test-name-pattern","files left out","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Show a file however large it is.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"review-files-left-all","task":"t1","claim":"When every file the tasks own is left out, the line names all of them and no file is shown.","test":["node","--test","--test-name-pattern","files left all","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Leave out the Not shown here line when no file is shown.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"review-turns","task":"t1","claim":"The turns of a plan review session go into the ledger.","test":["node","--test","--test-name-pattern","review turns","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Leave the turns out of the ledger line.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"skill-plan-reviewer-files","task":"t2","claim":"The plan reviewer skill says that the files the tasks own stand in the brief.","test":["node","--test","--test-name-pattern","plan reviewer skill","test/plan-reviewer-skill.test.ts"],"mutation":{"file":"skills/plan-reviewer/SKILL.md","intent":"Tell the reader to open every file itself.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"readme-one-read","task":"t3","claim":"The README says that a new plan is read once and that nobody reads the rewrite.","test":["node","--test","--test-name-pattern","readme plan review","test/readme.test.ts"],"mutation":{"file":"README.md","intent":"Say that the rewrite is read once more.","find":"","replace":""},"status":"failed","evidence":null}
@@ -651,7 +670,7 @@ The pin changes this line of `README.md`:
 
 ## Review and hand over
 
-The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is anything secret-shaped in the diff, does every line under "Pinned lines" still stand exactly once in its file, is `src/planreview.ts` the code of this plan line for line, is `test/plan-reviewer-skill.test.ts` the code of this plan line for line and `skills/plan-reviewer/SKILL.md` the lines of its list, did `test/planreview.test.ts` change in the seven places its task names and nowhere else, did `test/start.test.ts` change in one test only, do the diffs of `README.md` and `test/readme.test.ts` show one changed line each, does any test start a real session, and does any test leave a directory behind.
+The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is anything secret-shaped in the diff, does every line under "Pinned lines" still stand exactly once in its file, is `src/planreview.ts` the code of this plan line for line, is `test/plan-reviewer-skill.test.ts` the code of this plan line for line and `skills/plan-reviewer/SKILL.md` the lines of its list, did `test/planreview.test.ts` change in the eight places its task names and nowhere else, did `test/start.test.ts` change in one test only, do the diffs of `README.md` and `test/readme.test.ts` show one changed line each, does any test start a real session, and does any test leave a directory behind.
 
 Hand over: the plan file and git are the whole state. Two criteria of plan 0016 stop proving with this plan, because their pinned lines go away with the second read: `planreview-still-failing` and `readme-plan-review`. What to read after this plan: the `session` lines of the role `plan-reviewer` in `.selfwind/ledger.jsonl` of the plans that follow, their tokens and their `turns`, next to the read that was tried (655,801 tokens, 7 turns) and the first read of plan 0017 (1,144,039 tokens).
 
