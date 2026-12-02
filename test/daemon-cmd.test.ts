@@ -757,12 +757,13 @@ test('board answer entry: an answer posted as the board page posts it is written
     })();
     await within(gone, 10000, 'an event without the card in Needs answer');
 
-    // `status --all` knocks the daemon, and a knock starts a round: it runs only after the ship is seen.
+    // The daemon is still alive and idle, so the ship below can only come from the wake.
     assert.equal(child.exitCode, null);
     assert.equal(child.signalCode, null);
     const shipped = `${r}: shipped a `;
     await waitUntil(() => started.out().split('\n').some((l) => l.startsWith(shipped)), 60000);
 
+    // `status --all` knocks the daemon (overview.ts), which starts a round: it runs only after the ship is seen.
     const status = await runCli(['status', '--all'], home, home);
     assert.equal(status.code, 0, status.stderr);
     const rows = statusTuples(status.stdout).map((t) => JSON.parse(t) as string[]);
