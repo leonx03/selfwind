@@ -774,8 +774,14 @@ test('board answer entry: an answer posted as the board page posts it is written
   } finally {
     if (events !== null) await events.close().catch(() => {});
     if (child !== null) await stopDaemon(child);
-    removeDir(home);
-    removeDir(r);
-    removeDir(s);
+    // The queue run that the daemon started may still hold R for a moment after the daemon is gone.
+    for (const dir of [home, r, s]) {
+      for (let tries = 0; ; tries++) {
+        try { removeDir(dir); break; } catch (e) {
+          if (tries >= 20) throw e;
+          await new Promise<void>((resolve) => { setTimeout(resolve, 500); });
+        }
+      }
+    }
   }
 });
