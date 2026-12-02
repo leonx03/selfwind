@@ -41,9 +41,21 @@ test('plans record: every criterion whose line is gone is named under Replaced a
       );
     }
 
+    // The records follow the order of the criteria in the proof list.
+    const order = plan!.criteria.map((c) => c.id);
+    const positions = records.map((r) => order.indexOf(r.criterion));
+    assert.deepEqual(positions, [...positions].sort((a, b) => a - b), `${name}: the records are not in the order of the proof list`);
+
     // The section Replaced is the end of the file, in this form and nothing else.
     const lines = records.map((r) => `- ${r.criterion}, replaced by ${r.plan}: ${r.rule}`);
     const expected = '\n## Replaced\n\n' + lines.join('\n') + '\n';
     assert.ok(text.replace(/\r\n/g, '\n').endsWith(expected), `${name}: the section Replaced is not the end of the file in the form of its records`);
   }
+
+  // Plan 0001 names ship-parked-release as replaced by 0006-cut-off-ship.
+  const first = replacedOf(readFileSync(join(plansDir, '0001-the-loop.md'), 'utf8'));
+  assert.ok(
+    first.some((r) => r.criterion === 'ship-parked-release' && r.plan === '0006-cut-off-ship'),
+    'plans/0001-the-loop.md does not name ship-parked-release as replaced by 0006-cut-off-ship',
+  );
 });
