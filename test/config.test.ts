@@ -12,7 +12,7 @@ test('defaults: no config file gives the default ladder, deadlines and no gates'
   assert.deepEqual(errors, []);
   assert.deepEqual(config, defaults());
   assert.deepEqual(config?.ladder, DEFAULT_LADDER);
-  assert.deepEqual(config?.deadlines, { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000 });
+  assert.deepEqual(config?.deadlines, { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000, plan: 1800000 });
   assert.equal(config?.suite, null);
   assert.equal(config?.window_ms, 18000000);
   assert.deepEqual(config?.gates, []);
@@ -130,6 +130,25 @@ test('suite deadline: deadlines.suite defaults to 600000 and must be a whole num
   const zero = loadConfig('{"deadlines":{"suite":0}}');
   assert.equal(zero.config, null);
   assert.deepEqual(zero.errors, ['deadlines.suite must be a whole number from 1 to 2147483647']);
+});
+
+test('plan deadline default: without plan in its deadlines a config gives 1800000, and review keeps 600000', () => {
+  const D = { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000, plan: 1800000 };
+  assert.deepEqual(loadConfig(null).config?.deadlines, D);
+  assert.deepEqual(loadConfig('{"deadlines":{"review":5}}').config?.deadlines, { ...D, review: 5 });
+  assert.deepEqual(loadConfig('{"deadlines":{"plan":3600000}}').config?.deadlines, { ...D, plan: 3600000 });
+  const both = loadConfig('{"plan":["m1","high"],"deadlines":{"plan":5}}');
+  assert.deepEqual(both.errors, []);
+  assert.deepEqual(both.config?.plan, ['m1', 'high']);
+  assert.deepEqual(both.config?.deadlines, { ...D, plan: 5 });
+});
+
+test('plan deadline refused: deadlines.plan that is 0 or a word is refused with a line that names it', () => {
+  for (const v of [0, 'long', -1, 1.5, 2147483648, null]) {
+    const r = loadConfig(JSON.stringify({ deadlines: { plan: v } }));
+    assert.equal(r.config, null, String(v));
+    assert.deepEqual(r.errors, ['deadlines.plan must be a whole number from 1 to 2147483647'], String(v));
+  }
 });
 
 test('release, health and rollback are null or a non-empty argv list', () => {

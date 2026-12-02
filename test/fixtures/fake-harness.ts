@@ -86,6 +86,24 @@ async function main(): Promise<void> {
     case 'hang':
       setTimeout(() => {}, 8000);
       break;
+    case 'stream-hang': {
+      const usage = (i: number, o: number, r: number, c: number): unknown => ({
+        input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: c,
+      });
+      const asst = (message: Record<string, unknown>): string => JSON.stringify({ type: 'assistant', message });
+      const filler = 'x'.repeat(2500);
+      const streamLines = [
+        JSON.stringify(INIT),
+        asst({ id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'one' }], usage: usage(100, 1, 1000, 10) }),
+        asst({ id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'two' }], usage: usage(100, 20, 1000, 10) }),
+        JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: filler }], usage: usage(5000, 5000, 5000, 5000) } }),
+        asst({ id: 'm2', role: 'assistant', content: [{ type: 'text', text: 'three' }], usage: usage(200, 30, 2000, 0) }),
+      ];
+      process.stdout.write(`${streamLines.join('\n')}\n`);
+      process.stdout.write('{"type":"assistant","message":{"id":"m3","usage":{"input_tokens":7000');
+      setTimeout(() => {}, 20000);
+      break;
+    }
     default:
       process.stderr.write(`fake-harness: unknown mode ${mode}`);
       process.exitCode = 2;

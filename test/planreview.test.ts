@@ -220,12 +220,25 @@ test('review fail recorded: a failed review is written to the ledger with its re
     const lead = h.calls[1];
     assert.deepEqual(
       { role: lead.role, cwd: lead.cwd, model: lead.model, effort: lead.effort, deadlineMs: lead.deadlineMs },
-      { role: 'lead', cwd: root, model: 'haiku', effort: 'low', deadlineMs: CONFIG.deadlines.review },
+      { role: 'lead', cwd: root, model: 'haiku', effort: 'low', deadlineMs: CONFIG.deadlines.plan },
     );
     assert.ok(lead.prompt.startsWith('# Lead\n'), lead.prompt.slice(0, 80));
     assert.ok(lead.prompt.includes('\n\n# Plan fix brief\n\n## Plan\n\n'));
     assert.ok(lead.prompt.includes('First goal.'));
     for (const reason of reasons) assert.ok(lead.prompt.includes(reason), reason);
+  });
+});
+
+test('plan fix deadline: the lead that rewrites a plan after a failed review runs with deadlines.plan, and the review session with deadlines.review', async () => {
+  await withRepo(async (root) => {
+    const cfg = { ...CONFIG, deadlines: { ...CONFIG.deadlines, plan: 7000, review: 3000 } };
+    const h = harness(
+      [verdict(false, ['t1: the rule about a missing file has no test.'])],
+      [reply('', { ok: false, timedOut: true }), planOne('Second goal.')],
+    );
+    const lines: string[] = [];
+    assert.equal(await reviewPlan(optsOf(root, h, lines, { config: cfg })), 'rewritten');
+    assert.deepEqual(h.calls.map((c) => c.deadlineMs), [3000, 7000, 7000]);
   });
 });
 

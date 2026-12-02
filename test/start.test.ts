@@ -17,7 +17,7 @@ import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
 import { answer } from '../src/cmd/answer.ts';
 import { summary as answerSummary } from '../src/cmd/answer.ts';
-import { carry, planIdFor, startGoal, summary as startSummary } from '../src/cmd/start.ts';
+import { carry, outOfTime, planIdFor, startGoal, summary as startSummary } from '../src/cmd/start.ts';
 import type { CarryResult, Deps } from '../src/cmd/start.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -234,7 +234,7 @@ test('a goal is carried from the lead to a shipped change', async () => {
     const leadRun = leadCalls(h)[0];
     assert.equal(leadRun.effort, TWO_LEVELS[0][1]);
     assert.equal(leadRun.cwd, root);
-    assert.equal(leadRun.deadlineMs, s.config.deadlines.review);
+    assert.equal(leadRun.deadlineMs, s.config.deadlines.plan);
     const lead = entries.find((e) => e.kind === 'session' && e.role === 'lead');
     assert.ok(lead?.kind === 'session');
     assert.deepEqual(
@@ -483,6 +483,103 @@ test('no level gives a plan: the goal parks on no-plan, and an answer starts a l
     assert.ok(prompt.includes('## Answers'));
     assert.ok(prompt.includes('Make it one change.'));
   });
+});
+
+const NO_PLAN_QUESTION = 'No lead wrote a plan that passes the check for this goal. What should change about the goal?';
+const NO_PLAN_RECOMMENDATION = 'State the goal more narrowly: one change, and how to tell that it works.';
+const TIMED_OUT = (): SessionResult => reply('', { ok: false, timedOut: true });
+
+test('planner deadline: a planner that runs past deadlines.plan is killed at that deadline, and not at deadlines.review', async () => {
+  const short = settings({ deadlines: { ...defaults().deadlines, plan: 120000, review: 600000 } }, ONE_LEVEL);
+  await withRepo(short.files, async (root) => {
+    const h = slowPlanner(harness([planOne()]));
+    const lines: string[] = [];
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, short.config, lines) });
+    assert.equal(result.state, 'parked');
+    if (result.state !== 'parked') return;
+    assert.equal(result.questions[0].id, 'no-plan');
+    assert.deepEqual(leadCalls(h).map((c) => c.deadlineMs), [120000, 120000]);
+    assert.equal(builderCalls(h).length, 0);
+    const outcomes = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' && e.role === 'lead' ? [e.outcome] : []));
+    assert.deepEqual(outcomes, ['timeout', 'timeout']);
+  });
+
+  const long = settings({ deadlines: { ...defaults().deadlines, plan: 600000, review: 120000 } }, ONE_LEVEL);
+  await withRepo(long.files, async (root) => {
+    const h = slowPlanner(harness([planOne()]));
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, long.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(leadCalls(h).map((c) => c.deadlineMs), [600000]);
+    assert.equal(planReviews(h)[0].deadlineMs, 120000);
+  });
+});
+
+test('out of time: a goal whose tries all end on a timeout parks on no-plan with the time and the three ways out', async () => {
+  const s = settings({ deadlines: { ...defaults().deadlines, plan: 120000 } }, ONE_LEVEL);
+  const recommendation = 'Raise deadlines.plan in selfwind.config.json, or give the planner a lower effort there (plan or models.planner), and answer this question: the planner then tries again. Or split the goal into smaller plans and start each on its own.';
+  await withRepo(s.files, async (root) => {
+    const h = harness([TIMED_OUT(), TIMED_OUT()]);
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+    assert.equal(result.state, 'parked');
+    if (result.state !== 'parked') return;
+    assert.equal(result.questions.length, 1);
+    const question = 'No lead wrote a plan for this goal: each of its 2 tries ran out of time after 2 minutes (deadlines.plan is 120000). What should change?';
+    assert.equal(result.questions[0].id, 'no-plan');
+    assert.equal(result.questions[0].question, question);
+    assert.equal(result.questions[0].recommendation, recommendation);
+    assert.ok(lines.includes(`parked ${id} no-plan: ${question}`), lines.join('\n'));
+    assert.ok(lines.includes(`recommendation: ${recommendation}`), lines.join('\n'));
+    assert.equal(existsSync(join(root, `plans/${id}.md`)), false);
+  });
+
+  const three = settings({ deadlines: { ...defaults().deadlines, plan: 120000 } }, [['haiku', 'low'], ['sonnet', 'high'], ['opus', 'high']]);
+  await withRepo(three.files, async (root) => {
+    const h = harness([TIMED_OUT(), TIMED_OUT(), TIMED_OUT()]);
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, three.config, []) });
+    assert.equal(result.state, 'parked');
+    if (result.state !== 'parked') return;
+    assert.ok(result.questions[0].question.includes('each of its 3 tries'), result.questions[0].question);
+  });
+
+  const limitedFirst = settings({ deadlines: { ...defaults().deadlines, plan: 120000 } }, ONE_LEVEL);
+  await withRepo(limitedFirst.files, async (root) => {
+    const h = harness([reply('', { ok: false, limited: true }), TIMED_OUT(), TIMED_OUT()]);
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, limitedFirst.config, [], { seats: TWO_SEATS, now: () => 1000000 }) });
+    assert.equal(result.state, 'parked');
+    if (result.state !== 'parked') return;
+    assert.equal(leadCalls(h).length, 3);
+    assert.ok(result.questions[0].question.includes('each of its 2 tries'), result.questions[0].question);
+  });
+
+  assert.equal(
+    outOfTime(2, 1800000).question,
+    'No lead wrote a plan for this goal: each of its 2 tries ran out of time after 30 minutes (deadlines.plan is 1800000). What should change?',
+  );
+  assert.ok(outOfTime(2, 90000).question.includes('after 1.5 minutes (deadlines.plan is 90000)'));
+  assert.ok(outOfTime(2, 60000).question.includes('after 1 minute (deadlines.plan is 60000)'));
+});
+
+test('not only time: when one try ends otherwise, the no-plan question stays as it was', async () => {
+  const s = settings({}, ONE_LEVEL);
+  const badPlan = planOne().replace('"task": "t1"', '"task": "t9"');
+  assert.ok(checkNewPlan(badPlan).length > 0);
+  const cases: (string | SessionResult)[][] = [
+    [TIMED_OUT(), 'I cannot plan this'],
+    [reply('', { ok: false }), TIMED_OUT()],
+    [TIMED_OUT(), badPlan],
+  ];
+  for (const leads of cases) {
+    await withRepo(s.files, async (root) => {
+      const h = harness(leads);
+      const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+      assert.equal(result.state, 'parked');
+      if (result.state !== 'parked') return;
+      assert.equal(result.questions[0].id, 'no-plan');
+      assert.equal(result.questions[0].question, NO_PLAN_QUESTION);
+      assert.equal(result.questions[0].recommendation, NO_PLAN_RECOMMENDATION);
+    });
+  }
 });
 
 test('a park of the loop: a builder that is not ok parks the plan on park-c1', async () => {
@@ -1087,6 +1184,18 @@ function failingPlanReview(h: Harness, reasons: string[]): Harness {
       failed = true;
       h.calls.push({ role: o.role, task: '', cwd: o.cwd, prompt: o.prompt, model: o.model, effort: o.effort, seat: o.seat.name, deadlineMs: o.deadlineMs });
       return reply(verdict(false, reasons));
+    }
+    return h.start(o);
+  };
+  return { calls: h.calls, start };
+}
+
+// Like the harness it wraps, but a lead whose session may run less than 300000 ms ends on a timeout: a planner that needs longer.
+function slowPlanner(h: Harness): Harness {
+  const start: Start = async (o) => {
+    if (o.role === 'lead' && o.deadlineMs < 300000) {
+      h.calls.push({ role: o.role, task: '', cwd: o.cwd, prompt: o.prompt, model: o.model, effort: o.effort, seat: o.seat.name, deadlineMs: o.deadlineMs });
+      return reply('', { ok: false, timedOut: true });
     }
     return h.start(o);
   };
