@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,8 @@ import { readQuestions, writeQuestions } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
 import { BOARD_PORT, boardDirs, boardPort, notStarted } from '../src/cmd/daemon.ts';
 import { createServer } from 'node:net';
+import { intakeFile, readIntakes, writeIntakes } from '../src/boardintake.ts';
+import type { Intake } from '../src/boardintake.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -783,5 +785,72 @@ test('board answer entry: an answer posted as the board page posts it is written
         }
       }
     }
+  }
+});
+
+test('board intake entry: through the real daemon, --once leaves the directions alone, a waiting direction shows after the start, a stale running one shows as failed, the guard and the repo list hold, and a cancel removes the direction and writes no goal', { timeout: 90000 }, async () => {
+  const home = homeDir();
+  const r = makeRepo({ 'README.md': 'x\n' });
+  const u = tempDir('selfwind-daemon-unlisted-');
+  const W: Intake = { id: 'aaaaaaaaaaaa', repo: r, idea: 'Add a dark mode', state: 'waiting', direction: 'Goal: a <dark> mode', correction: null, plans: [], reason: null, at: 0 };
+  const S: Intake = { id: 'bbbbbbbbbbbb', repo: r, idea: 'Add a dark mode', state: 'reading', direction: null, correction: null, plans: [], reason: null, at: 0 };
+  let child: ChildProcess | null = null;
+  try {
+    writeIntakes(home, [W, S]);
+    const before = readFileSync(intakeFile(home), 'utf8');
+    const once = await runCli(['daemon', '--once'], home, home);
+    assert.equal(once.code, 0, once.stderr);
+    const onceLines = once.stdout.trimEnd().split('\n');
+    assert.equal(onceLines.length, 3, once.stdout);
+    assert.ok(onceLines[0]?.startsWith('daemon started: pid '), once.stdout);
+    assert.equal(onceLines[1], WHEN_IT_RUNS_LINE);
+    assert.equal(onceLines[2], 'daemon stopped');
+    assert.equal(readFileSync(intakeFile(home), 'utf8'), before);
+
+    const rBranch = git(r, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+    writeRepos([{ path: r, branch: rBranch }], home);
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+
+    const board = await (await fetch(new URL('board', url))).text();
+    assert.ok(board.includes('data-intake="aaaaaaaaaaaa" data-state="waiting"'), board);
+    assert.ok(board.includes('Goal: a &lt;dark&gt; mode'), board);
+    assert.ok(board.includes('Yes, start it'), board);
+    assert.ok(board.includes('data-intake="bbbbbbbbbbbb" data-state="failed"'), board);
+    const stale = readIntakes(home).find((x) => x.id === 'bbbbbbbbbbbb');
+    assert.equal(stale?.state, 'failed');
+    assert.ok(stale?.reason?.startsWith('the daemon stopped while it read the repo'), stale?.reason ?? 'no reason');
+
+    const page = await (await fetch(url)).text();
+    const m = /<meta name="selfwind-token" content="([0-9a-f]{64})">/.exec(page);
+    assert.ok(m !== null, 'the page carries the token');
+    const token = m[1] ?? '';
+    const origin = url.slice(0, -1);
+
+    const denied = await fetch(new URL('intake/cancel', url), { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'aaaaaaaaaaaa' }) });
+    assert.equal(denied.status, 403);
+    assert.ok(readIntakes(home).some((x) => x.id === 'aaaaaaaaaaaa'));
+
+    const unlisted = await fetch(new URL('intake', url), { method: 'POST', headers: { Origin: origin, 'X-Selfwind-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: u, idea: 'x' }) });
+    assert.equal(unlisted.status, 409);
+    const refused = await unlisted.json() as { ok: boolean; reason: string };
+    assert.equal(refused.reason, `not on the repo list: ${u}`);
+    assert.equal(readIntakes(home).length, 2);
+
+    const cancelled = await fetch(new URL('intake/cancel', url), { method: 'POST', headers: { Origin: origin, 'X-Selfwind-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'aaaaaaaaaaaa' }) });
+    assert.equal(cancelled.status, 200);
+    const reply = await cancelled.json() as { ok: boolean; said: string };
+    assert.equal(reply.said, 'cancelled aaaaaaaaaaaa: nothing started');
+    assert.equal(readIntakes(home).some((x) => x.id === 'aaaaaaaaaaaa'), false);
+    const plans = join(r, 'plans');
+    const goals = existsSync(plans) ? readdirSync(plans).filter((f) => f.endsWith('.goal.txt')) : [];
+    assert.deepEqual(goals, []);
+
+    const after = await (await fetch(new URL('board', url))).text();
+    assert.equal(after.includes('data-intake="aaaaaaaaaaaa"'), false, after);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    for (const dir of [home, r, u]) removeDir(dir);
   }
 });
