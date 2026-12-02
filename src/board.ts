@@ -135,16 +135,16 @@ function cardHtml(card: Card, chip: number): string {
 
 // The HTML fragment the page shows. A filter that names a listed repo shows only that repo.
 export function boardHtml(data: BoardData, filter: string | null): string {
-  const chosen = filter === null ? undefined : data.repos.find((r) => sameRepo(r.path, filter));
+  const chosen = filter === null ? undefined : data.repos.find((r) => r.path === filter);
   const repos = chosen === undefined ? data.repos : [chosen];
-  const cards = chosen === undefined ? data.cards : data.cards.filter((c) => sameRepo(c.repo, chosen.path));
+  const cards = chosen === undefined ? data.cards : data.cards.filter((c) => c.repo === chosen.path);
   const index = (path: string): number => Math.max(0, data.repos.findIndex((r) => r.path === path));
 
   const out: string[] = [];
   const builder = data.builder === null ? 'builder: idle' : data.builder === '' ? 'builder: building' : `builder: building, ${data.builder}`;
   out.push(`<header class="top"><span class="dot"></span> <span>daemon: running</span> <span>${escapeHtml(builder)}</span></header>`);
   const links = [`<a href="/"${chosen === undefined ? ' aria-current="page"' : ''}>All repos</a>`];
-  for (const r of data.repos) links.push(link(r.path, r.name, chosen !== undefined && sameRepo(r.path, chosen.path)));
+  for (const r of data.repos) links.push(link(r.path, r.name, chosen !== undefined && r.path === chosen.path));
   out.push(`<nav class="repos" aria-label="Repos">${links.join('')}</nav>`);
 
   if (data.listError !== null) out.push(`<p class="problem">cannot read the repo list: ${escapeHtml(data.listError)}</p>`);

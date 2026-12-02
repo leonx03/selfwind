@@ -120,6 +120,8 @@ test('board lanes', () => {
   assert.ok(sections[2].includes('<p class="note">branch</p>'));
   assert.ok(sections[2].includes('<span class="count">1</span>'));
 
+  assert.ok(html.startsWith('<header class="top"><span class="dot"></span> <span>daemon: running</span> <span>builder: building, C:\\r b0001 pid 9</span></header>'));
+  assert.ok(html.includes('<nav class="repos" aria-label="Repos"><a href="/" aria-current="page">All repos</a><a href="/?repo=%2Fr%2Falpha" title="/r/alpha">alpha</a><a href="/?repo=%2Fr%2Fbeta" title="/r/beta">beta</a></nav>'));
   assert.ok(html.includes('daemon: running'));
   assert.ok(html.includes('builder: building, C:\\r b0001 pid 9'));
   assert.ok(boardHtml(data(repos, [], null), null).includes('builder: idle'));
@@ -158,7 +160,7 @@ test('board filter', () => {
   assert.equal(allLink[0].includes('aria-current'), false);
   assert.ok(only.includes(`href="${escapeHtml(`/?repo=${encodeURIComponent(`/r/it's`)}`)}" title="${escapeHtml(`/r/it's`)}"`));
 
-  for (const filter of [null, '/r/nowhere']) {
+  for (const filter of [null, '/r/nowhere', '/R/A']) {
     const all = boardHtml(d, filter);
     assert.ok(all.includes('data-id="0001-a"'));
     assert.ok(all.includes('data-id="0002-b"'));
@@ -190,6 +192,8 @@ test('board title', () => {
     writeFileSync(join(dir, 'plans', '0002-b.goal.txt'), 'Board part 1 of 5, the page (issue #57): the owner wants more. Next.');
     writeFileSync(join(dir, 'plans', '0003-c.goal.txt'), 'Fix  the\n  page. Then: more');
     writeFileSync(join(dir, 'plans', '0004-d.goal.txt'), 'a'.repeat(200));
+    writeFileSync(join(dir, 'plans', '0006-f.md'), '# Plain title\n\nText.\n');
+    assert.equal(titleOf(dir, '0006-f'), 'Plain title');
     assert.equal(titleOf(dir, '0001-a'), 'the queue');
     assert.equal(titleOf(dir, '0002-b'), 'Board part 1 of 5, the page (issue #57)');
     assert.equal(titleOf(dir, '0003-c'), 'Fix the page');
@@ -237,6 +241,20 @@ test('board progress', () => {
     assert.deepEqual(marked[0].progress, { done: 1, total: 3 });
     assert.equal(cardsOf(view(), `${root} 0009-z pid 5`)[0].now, false);
 
+    const asked = cardsOf({
+      repo: { path: root, branch: base }, branch: base, error: null,
+      plans: [
+        { id: '0003-c', state: 'Needs answer', note: 'waits', questions: [{ id: 'q1', question: 'Which?', recommendation: 'Left', answer: null, asked_at: 0, answered_at: null }] },
+        { id: '0004-d', state: 'Ready', note: 'no plan yet', questions: [] },
+      ],
+    }, null);
+    assert.deepEqual(asked.map((c) => c.id), ['0003-c', '0004-d']);
+    assert.equal(asked[0].note, 'waits');
+    assert.equal(asked[0].questions[0].recommendation, 'Left');
+    assert.equal(asked[0].progress, null);
+    assert.equal(asked[1].note, 'no plan yet');
+    assert.equal(asked[1].questions.length, 0);
+
     const html = boardHtml(data([{ path: root, name: 'x', problem: null }], marked, `${root} 0001-a pid 5`), null);
     assert.ok(html.includes('role="progressbar" aria-valuemin="0" aria-valuemax="3" aria-valuenow="1"'));
     assert.ok(html.includes('width: 33%'));
@@ -272,10 +290,13 @@ test('board page', () => {
   assert.match(html, /'Rubik'[^;]*sans-serif/);
   assert.match(html, /'IBM Plex Mono'[^;]*monospace/);
 
+  assert.ok(html.includes('<h1 class="brand">selfwind</h1>'));
+  assert.ok(html.includes('<main id="board"><p class="empty">Loading the board…</p></main>'));
+
   const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1);
-  assert.equal(scripts[0][1].trim(), '');
-  assert.equal(scripts[0][2].trim(), SCRIPT_LINES);
+  assert.equal(scripts[0][1], '');
+  assert.equal(scripts[0][2], `\n${SCRIPT_LINES}\n`);
   assert.doesNotThrow(() => new vm.Script(scripts[0][2]));
 
   assert.ok(html.includes('<p id="offline" class="offline" role="alert" hidden>'));
