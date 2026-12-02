@@ -9,6 +9,8 @@ import { boardData, boardHtml, cardsOf, escapeHtml, pageHtml, progressOf, titleO
 import type { BoardData, BoardRepo, Card } from '../src/board.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
+import { intakeFile, writeIntakes } from '../src/boardintake.ts';
+import type { Intake } from '../src/boardintake.ts';
 import { reposFile, writeRepos } from '../src/repos.ts';
 import { loadPlan } from '../src/plan.ts';
 import type { RepoView } from '../src/overview.ts';
@@ -312,9 +314,13 @@ test('board controls', () => {
   assert.ok(html.includes('<dt>a&lt;b: Or?</dt><dd><span class="rec">Recommendation:</span> Right</dd><dd class="answer" data-question="a&lt;b"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to a&lt;b"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>'));
 
   const ready = boardHtml(data(repos, [card('/r/alpha', '0002-b', 'Ready'), card('/r/alpha', '0003-c', 'Building')]), null);
-  assert.equal(ready.includes('<button'), false);
+  const readyCards = ready.match(/<article class="card".*?<\/article>/g) ?? [];
+  assert.equal(readyCards.length, 2);
+  for (const a of readyCards) assert.equal(a.includes('<button'), false);
   const bare = boardHtml(data(repos, [card('/r/alpha', '0004-d', 'Needs answer')]), null);
-  assert.equal(bare.includes('<button'), false);
+  const bareCards = bare.match(/<article class="card".*?<\/article>/g) ?? [];
+  assert.equal(bareCards.length, 1);
+  for (const a of bareCards) assert.equal(a.includes('<button'), false);
 
   const page = pageHtml('t&k');
   assert.ok(page.includes('<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="selfwind-token" content="t&amp;k">'));
@@ -322,7 +328,7 @@ test('board controls', () => {
   const said = page.indexOf('<div id="said" class="said" role="status" hidden></div>');
   assert.ok(off > 0 && said > page.indexOf('</p>', off) && said < page.indexOf('<main'));
 
-  for (const sel of ['.answer {', '.answer form {', '.follow {', '.reply, .send {', '.send {', 'textarea {', 'button:disabled {', '.refused {', '.said {']) {
+  for (const sel of ['.answer {', '.answer form {', '.follow {', '.reply, .send {', '.send {', 'textarea {', 'button:disabled {', '.refused {', '.said {', '.intake {', '.new {', '.goal-form, .correct-form {', 'select {', '.direction {', '.direction-text {', '.actions {']) {
     assert.ok(page.includes(sel), sel);
   }
 });
@@ -478,6 +484,245 @@ test('board script', async () => {
   assert.equal(through.form.hidden, true);
   assert.equal(through.board.innerHTML, 'Y');
   assert.equal(through.said.textContent, 'answered 0001-a q1');
+});
+
+function intakeRec(id: string, repo: string, state: Intake['state'], extra: Partial<Intake> = {}): Intake {
+  return { id, repo, idea: `idea ${id}`, state, direction: null, correction: null, plans: [], reason: null, at: 0, ...extra };
+}
+
+// One direction as the panel shows it: its chip, its idea and its body.
+function artOf(id: string, state: string, chip: number, name: string, body: string): string {
+  return `<article class="direction" data-box data-intake="${id}" data-state="${state}"><p class="meta"><span class="chip chip-${chip}">${name}</span> <span class="id">${id}</span></p><p class="idea">idea ${id}</p>${body}<p class="refused" role="alert" hidden></p></article>`;
+}
+
+test('board intake panel', async () => {
+  const repos: BoardRepo[] = [{ path: '/r/alpha', name: 'alpha', problem: null }, { path: '/r/b"eta', name: 'b"eta', problem: null }];
+  const intakes: Intake[] = [
+    intakeRec('111111111111', '/r/alpha', 'reading'),
+    intakeRec('222222222222', '/r/b"eta', 'waiting', { direction: 'a <b> & c', reason: 'r1' }),
+    intakeRec('333333333333', '/r/gone', 'failed', { reason: 'no such repo' }),
+    intakeRec('444444444444', '/r/alpha', 'started', { plans: ['0007-x', '0008-y'] }),
+    intakeRec('555555555555', '/r/alpha', 'writing'),
+  ];
+  const base = data(repos, []);
+  const html = boardHtml({ ...base, intakes, intakeError: null }, null);
+  const head = '<section class="intake" aria-label="New goal"><div class="new-goal" data-box><button type="button" class="new" data-act="new-goal">+ New goal</button><form class="goal-form" hidden><select name="repo" aria-label="Repo"><option value="/r/alpha">alpha</option><option value="/r/b&quot;eta">b&quot;eta</option></select><textarea name="idea" rows="4" aria-label="Your idea"></textarea><button type="submit" class="send">Show the direction</button> <button type="button" class="reply" data-act="new-cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></div>';
+  const waitingBody = '<div class="direction-text">a &lt;b&gt; &amp; c</div><p class="note">r1</p><div class="actions"><button type="button" class="new" data-act="yes">Yes, start it</button> <button type="button" class="reply" data-act="correct">Correct it</button> <button type="button" class="reply" data-act="drop">Cancel</button></div><form class="correct-form" hidden><textarea name="correction" rows="3" aria-label="Your correction"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="correct-cancel">Cancel</button></form>';
+  const directions = [
+    artOf('111111111111', 'reading', 0, 'alpha', '<p class="progress">Reading the repo for the direction. This takes minutes, and you can close the page.</p><button type="button" class="reply" data-act="drop">Cancel</button>'),
+    artOf('222222222222', 'waiting', 1, 'b&quot;eta', waitingBody),
+    artOf('333333333333', 'failed', 0, 'gone', '<p class="note">no such repo</p><button type="button" class="reply" data-act="drop">Close</button>'),
+    artOf('444444444444', 'started', 0, 'alpha', '<p class="progress">Started: 0007-x, 0008-y. They wait in Ready.</p><button type="button" class="reply" data-act="drop">Close</button>'),
+    artOf('555555555555', 'writing', 0, 'alpha', '<p class="progress">Writing the goals.</p>'),
+  ].join('');
+  assert.ok(html.includes(head + directions + '</section><div class="lanes">'));
+
+  // With a filter, the option of that repo is selected and only its directions show.
+  const alpha = boardHtml({ ...base, intakes, intakeError: null }, '/r/alpha');
+  assert.ok(alpha.includes('<option value="/r/alpha" selected>alpha</option>'));
+  assert.equal(alpha.includes('data-intake="222222222222"'), false);
+  assert.equal(alpha.includes('data-intake="333333333333"'), false);
+  assert.ok(alpha.includes('data-intake="444444444444"'));
+
+  // Without intakes: the section shows and holds no direction.
+  const bare = boardHtml(base, null);
+  assert.ok(bare.includes('<section class="intake" aria-label="New goal">'));
+  assert.equal(bare.includes('<article class="direction"'), false);
+
+  // A direction file that cannot be read: its problem stands right after the new-goal part.
+  const broken = boardHtml({ ...base, intakes: [], intakeError: 'x<y' }, null);
+  assert.ok(broken.includes('<p class="refused" role="alert" hidden></p></div><p class="problem">cannot read the directions: x&lt;y</p>'));
+
+  // boardData reads the directions from the home, and a broken file or list is reported apart.
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-intake-'));
+  try {
+    writeIntakes(home, intakes);
+    const read = await boardData(home);
+    assert.deepEqual(read.intakes, intakes);
+    assert.equal(read.intakeError, null);
+
+    writeFileSync(intakeFile(home), '{');
+    const bad = await boardData(home);
+    assert.deepEqual(bad.intakes, []);
+    assert.equal(typeof bad.intakeError, 'string');
+    assert.equal(bad.listError, null);
+    assert.deepEqual(bad.cards, []);
+
+    writeFileSync(reposFile(home), '{');
+    writeIntakes(home, intakes);
+    const noList = await boardData(home);
+    assert.deepEqual(noList.intakes, intakes);
+    assert.equal(noList.intakeError, null);
+    assert.ok(noList.listError !== null);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// A fake box of the page: its attributes, what its querySelector() and querySelectorAll('button') find.
+function fakeBox(attrs: Record<string, string>, parts: Record<string, unknown>, buttons: unknown[]): any {
+  const box = fakeNode(attrs);
+  box.querySelector = (sel: string) => (sel in parts ? parts[sel] : null);
+  box.querySelectorAll = (sel: string) => (sel === 'button' ? buttons : []);
+  return box;
+}
+
+// The page's script with a new-goal box and a direction box, run as in boardRig.
+function intakeRig(): any {
+  const newForm = fakeNode();
+  newForm.hidden = true;
+  const newArea = fakeNode();
+  const newSelect = fakeNode();
+  newSelect.value = 'C:\\r';
+  const newRefused = fakeNode();
+  newRefused.hidden = true;
+  const newGo = fakeNode({ 'data-act': 'new-goal' });
+  const newSend = fakeNode();
+  const newCancel = fakeNode({ 'data-act': 'new-cancel' });
+  const newButtons = [newGo, newSend, newCancel];
+  const newBox = fakeBox({}, { form: newForm, textarea: newArea, select: newSelect, '.refused': newRefused }, newButtons);
+
+  const corrForm = fakeNode();
+  corrForm.hidden = true;
+  const corrArea = fakeNode();
+  const dirRefused = fakeNode();
+  dirRefused.hidden = true;
+  const yes = fakeNode({ 'data-act': 'yes' });
+  const correct = fakeNode({ 'data-act': 'correct' });
+  const drop = fakeNode({ 'data-act': 'drop' });
+  const corrSend = fakeNode();
+  const corrCancel = fakeNode({ 'data-act': 'correct-cancel' });
+  const dirButtons = [yes, correct, drop, corrSend, corrCancel];
+  const dirBox = fakeBox({ 'data-intake': 'aaaaaaaaaaaa' }, { form: corrForm, textarea: corrArea, '.refused': dirRefused }, dirButtons);
+
+  const board = fakeNode();
+  const forms = [newForm, corrForm];
+  board.querySelector = (sel: string) => (sel === 'form:not([hidden])' ? (forms.find((f) => !f.hidden) ?? null) : null);
+  const handlers: Record<string, (e: any) => void> = {};
+  board.addEventListener = (type: string, f: (e: any) => void) => { handlers[type] = f; };
+  const offline = fakeNode();
+  offline.hidden = true;
+  const said = fakeNode();
+  said.hidden = true;
+  const elements: Record<string, unknown> = { board, offline, said };
+
+  const sources: any[] = [];
+  const posts: Array<{ url: string; init: any }> = [];
+  const state: { reply: unknown; reject: boolean } = { reply: null, reject: false };
+  const m = /<script>\n([\s\S]*)\n<\/script>/.exec(pageHtml('tok'));
+  assert.ok(m !== null);
+  const context = {
+    document: {
+      getElementById: (id: string) => elements[id] ?? null,
+      querySelector: (sel: string) => (sel === 'meta[name="selfwind-token"]' ? { getAttribute: (n: string) => (n === 'content' ? 'tok' : null) } : null),
+    },
+    EventSource: function (this: any, url: string) { this.url = url; sources.push(this); },
+    location: { search: '' },
+    JSON,
+    fetch: (url: string, init: unknown) => {
+      posts.push({ url, init: init as any });
+      return state.reject ? Promise.reject(new Error('down')) : Promise.resolve({ json: () => Promise.resolve(state.reply) });
+    },
+  };
+  vm.runInNewContext(m[1], context);
+  return {
+    newBox, newForm, newArea, newSelect, newRefused, newGo, newCancel, newButtons,
+    dirBox, corrForm, corrArea, dirRefused, yes, correct, drop, corrCancel, dirButtons,
+    board, offline, said, handlers, sources, posts, state,
+    onButton: (btn: unknown, box: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-box]': box })),
+    onSubmit: (box: unknown) => fakeEvent(within({ '[data-box]': box })),
+  };
+}
+
+test('board intake script', async () => {
+  // A new goal: the form opens with focus, a push waits while it is open, and the submit posts the repo and the idea.
+  const goal = intakeRig();
+  goal.handlers.click(goal.onButton(goal.newGo, goal.newBox));
+  assert.equal(goal.newForm.hidden, false);
+  assert.equal(goal.newArea.focusCalls, 1);
+  goal.sources[0].onmessage({ data: 'X' });
+  assert.equal(goal.board.innerHTML, '');
+  goal.newArea.value = 'dark mode';
+  goal.state.reply = { ok: true, said: 'reading r for the direction of aaaaaaaaaaaa', id: 'aaaaaaaaaaaa' };
+  const submit = goal.onSubmit(goal.newBox);
+  goal.handlers.submit(submit);
+  assert.equal(submit.calls, 1);
+  assert.equal(goal.posts.length, 1);
+  assert.equal(goal.posts[0].url, '/intake');
+  assert.equal(goal.posts[0].init.method, 'POST');
+  assert.equal(goal.posts[0].init.headers['Content-Type'], 'application/json');
+  assert.equal(goal.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(goal.posts[0].init.body), { repo: 'C:\\r', idea: 'dark mode' });
+  for (const b of goal.newButtons) assert.equal(b.disabled, true);
+  await settle();
+  assert.equal(goal.said.textContent, 'reading r for the direction of aaaaaaaaaaaa');
+  assert.equal(goal.said.hidden, false);
+  assert.equal(goal.newForm.hidden, true);
+  assert.equal(goal.board.innerHTML, 'X');
+
+  // Cancel on the new goal: the form closes, its text is cleared, and the held push shows.
+  const cancelGoal = intakeRig();
+  cancelGoal.handlers.click(cancelGoal.onButton(cancelGoal.newGo, cancelGoal.newBox));
+  cancelGoal.newArea.value = 'half typed';
+  cancelGoal.sources[0].onmessage({ data: 'Z' });
+  cancelGoal.handlers.click(cancelGoal.onButton(cancelGoal.newCancel, cancelGoal.newBox));
+  assert.equal(cancelGoal.newForm.hidden, true);
+  assert.equal(cancelGoal.newArea.value, '');
+  assert.equal(cancelGoal.board.innerHTML, 'Z');
+
+  // Yes posts the id to the reply route.
+  const yesRig = intakeRig();
+  yesRig.state.reply = { ok: true, said: 'started', id: 'aaaaaaaaaaaa' };
+  yesRig.handlers.click(yesRig.onButton(yesRig.yes, yesRig.dirBox));
+  assert.equal(yesRig.posts.length, 1);
+  assert.equal(yesRig.posts[0].url, '/intake/reply');
+  assert.deepEqual(JSON.parse(yesRig.posts[0].init.body), { id: 'aaaaaaaaaaaa', yes: true });
+  await settle();
+
+  // Correct, then a submit with the correction: one preventDefault, and the correction posts to the reply route.
+  const corr = intakeRig();
+  corr.handlers.click(corr.onButton(corr.correct, corr.dirBox));
+  assert.equal(corr.corrForm.hidden, false);
+  assert.equal(corr.corrArea.focusCalls, 1);
+  corr.corrArea.value = 'smaller';
+  corr.state.reply = { ok: true, said: 'correcting', id: 'aaaaaaaaaaaa' };
+  const corrSubmit = corr.onSubmit(corr.dirBox);
+  corr.handlers.submit(corrSubmit);
+  assert.equal(corrSubmit.calls, 1);
+  assert.equal(corr.posts.length, 1);
+  assert.equal(corr.posts[0].url, '/intake/reply');
+  assert.deepEqual(JSON.parse(corr.posts[0].init.body), { id: 'aaaaaaaaaaaa', correction: 'smaller' });
+  await settle();
+
+  // Drop posts the id to the cancel route; a refused reply shows its reason and turns the buttons back on.
+  const drop = intakeRig();
+  drop.state.reply = { ok: false, reason: 'no direction aaaaaaaaaaaa' };
+  drop.handlers.click(drop.onButton(drop.drop, drop.dirBox));
+  assert.equal(drop.posts[0].url, '/intake/cancel');
+  assert.deepEqual(JSON.parse(drop.posts[0].init.body), { id: 'aaaaaaaaaaaa' });
+  await settle();
+  assert.equal(drop.dirRefused.textContent, 'no direction aaaaaaaaaaaa');
+  assert.equal(drop.dirRefused.hidden, false);
+  assert.equal(drop.dirButtons.some((b: any) => b.disabled), false);
+
+  // A rejected fetch shows the daemon line.
+  const down = intakeRig();
+  down.state.reject = true;
+  down.handlers.click(down.onButton(down.drop, down.dirBox));
+  await settle();
+  assert.equal(down.dirRefused.textContent, 'The board cannot reach the daemon.');
+  assert.equal(down.dirRefused.hidden, false);
+
+  // Cancel on a correction: the form closes, its text is cleared, and the held push shows.
+  const cc = intakeRig();
+  cc.handlers.click(cc.onButton(cc.correct, cc.dirBox));
+  cc.corrArea.value = 'z';
+  cc.sources[0].onmessage({ data: 'Y' });
+  assert.equal(cc.board.innerHTML, '');
+  cc.handlers.click(cc.onButton(cc.corrCancel, cc.dirBox));
+  assert.equal(cc.corrForm.hidden, true);
+  assert.equal(cc.corrArea.value, '');
+  assert.equal(cc.board.innerHTML, 'Y');
 });
 
 test('board quiet', async () => {
