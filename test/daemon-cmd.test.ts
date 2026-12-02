@@ -800,6 +800,11 @@ test('board intake entry: through the real daemon, --once leaves the directions 
     const before = readFileSync(intakeFile(home), 'utf8');
     const once = await runCli(['daemon', '--once'], home, home);
     assert.equal(once.code, 0, once.stderr);
+    const onceLines = once.stdout.trimEnd().split('\n');
+    assert.equal(onceLines.length, 3, once.stdout);
+    assert.ok(onceLines[0]?.startsWith('daemon started: pid '), once.stdout);
+    assert.equal(onceLines[1], WHEN_IT_RUNS_LINE);
+    assert.equal(onceLines[2], 'daemon stopped');
     assert.equal(readFileSync(intakeFile(home), 'utf8'), before);
 
     const rBranch = git(r, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
