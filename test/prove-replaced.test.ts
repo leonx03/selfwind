@@ -240,11 +240,13 @@ test('pinned line: a checkpoint that changes a pinned line of another plan fails
       'plans/0002-new.md': planText([CRITERION]),
     },
     (dir) => {
+      const oldBefore = readFileSync(join(dir, 'plans/0001-old.md'), 'utf8');
       const r = cli(dir, 'prove', 'plans/0002-new.md', 'c1');
       assert.equal(r.code, 1, r.err);
       assert.deepEqual(lines(r.out), ['PASS add-sum', PINNED_LINE, '1 of 1 proved']);
       const { plan } = loadPlan(readFileSync(join(dir, 'plans/0002-new.md'), 'utf8'));
       assert.equal(plan?.criteria[0].status, 'passed');
+      assert.equal(readFileSync(join(dir, 'plans/0001-old.md'), 'utf8'), oldBefore);
     },
   );
 
