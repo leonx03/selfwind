@@ -12,6 +12,7 @@ import { ledgerFile, read } from '../src/ledger.ts';
 import { answer } from '../src/cmd/answer.ts';
 import { boardAnswer } from '../src/boardanswer.ts';
 import { writeRepos } from '../src/repos.ts';
+import { replacedOf } from '../src/replaced.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -190,4 +191,14 @@ test('board answer action: an answer to a manual action gives the lines that sel
   assert.deepEqual(cliMyself.stdout.split('\n').slice(1, 1 + lines.length), lines);
   assert.equal(existsSync(join(myself.x, 'plans', 'a.actions.json')), false);
   assert.equal(existsSync(join(myself.y, 'plans', 'a.actions.json')), false);
+});
+
+test('board answer replaced lines: plan 0027 gives up its two answer lines under Replaced, as its last section', () => {
+  const text = readFileSync(join(ROOT, 'plans', '0027-manual-actions-a-plan-can-name-steps.md'), 'utf8');
+  const lines = [
+    '- answer-lists, replaced by 0034-board-part-2-of-5-answer-on-a-card-issue: actionLines in src/cmd/answer.ts gives each step of a do it yourself answer with two spaces in front, and selfwind answer prints those lines.',
+    '- action-flow, replaced by 0034-board-part-2-of-5-answer-on-a-card-issue: actionLines in src/cmd/answer.ts gives the line that starts with scripted and names plans/<plan>.actions.json, and selfwind answer prints it.',
+  ];
+  assert.ok(text.endsWith(`\n\n## Replaced\n\n${lines.join('\n')}\n`));
+  assert.deepEqual(replacedOf(text).map((r) => `- ${r.criterion}, replaced by ${r.plan}: ${r.rule}`), lines);
 });
