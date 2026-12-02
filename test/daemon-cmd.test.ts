@@ -13,6 +13,10 @@ import { claim, endpointName, knock } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
 import { writeRepos } from '../src/repos.ts';
 import { statusOf } from '../src/status.ts';
+import { writeQuestions } from '../src/align.ts';
+import type { Question } from '../src/align.ts';
+import { BOARD_PORT, boardDirs, boardPort, notStarted } from '../src/cmd/daemon.ts';
+import { createServer } from 'node:net';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -468,5 +472,226 @@ test('selfwind with no arguments lists the summary of daemon', async () => {
   } finally {
     removeDir(home);
     removeDir(empty);
+  }
+});
+
+// Starts `selfwind daemon` without --once, with the given board port. Its stdout is read through out(); the caller stops it.
+function startDaemonCli(home: string, port: string): { child: ChildProcess; out: () => string } {
+  const child = spawn(process.execPath, [CLI, 'daemon'], { cwd: home, windowsHide: true, timeout: 60000, env: { ...cliEnv(home), SELFWIND_BOARD_PORT: port } });
+  let stdout = '';
+  child.stdout?.setEncoding('utf8');
+  child.stdout?.on('data', (d: string) => { stdout += d; });
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', () => {});
+  return { child, out: () => stdout };
+}
+
+// Ends a daemon from startDaemonCli and waits for it to exit.
+async function stopDaemon(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => { child.once('exit', () => resolve()); });
+  child.kill();
+  await within(exited, 10000, 'the killed daemon').catch(() => {});
+}
+
+// The address of the board, once the daemon has printed its line.
+async function boardUrl(out: () => string): Promise<string> {
+  await waitUntil(() => /^board: http:\/\/127\.0\.0\.1:\d+\/$/m.test(out()), 60000);
+  const m = /^board: (http:\/\/127\.0\.0\.1:\d+\/)$/m.exec(out());
+  if (m === null) throw new Error('no board line');
+  return m[1] ?? '';
+}
+
+function unescapeHtml(text: string): string {
+  return text.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+// The (repo, id, state) of each card of a board fragment, as sorted JSON rows.
+function cardTuples(html: string): string[] {
+  const rows: string[] = [];
+  for (const m of html.matchAll(/<article class="card"([^>]*)>/g)) {
+    const field = (name: string): string => unescapeHtml(new RegExp(` ${name}="([^"]*)"`).exec(m[1] ?? '')?.[1] ?? '');
+    rows.push(JSON.stringify([field('data-repo'), field('data-id'), field('data-state')]));
+  }
+  return rows.sort();
+}
+
+// The (repo, id, state) of each plan that `selfwind status --all` prints, as sorted JSON rows.
+function statusTuples(text: string): string[] {
+  const rows: string[] = [];
+  let repo = '';
+  for (const line of text.split('\n')) {
+    if (line === '' || line.startsWith('daemon:') || line.startsWith('builder:')) continue;
+    if (!line.startsWith(' ')) {
+      repo = line.slice(0, line.lastIndexOf('  '));
+      continue;
+    }
+    const m = /^ {2}(Needs answer|Ready|Building) +(\S+)/.exec(line);
+    if (m !== null) rows.push(JSON.stringify([repo, m[2] ?? '', m[1] ?? '']));
+  }
+  return rows.sort();
+}
+
+// Reads the events of an open event stream, one data text at a time.
+function eventsOf(body: ReadableStream<Uint8Array>): { next(): Promise<string>; close(): Promise<void> } {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  return {
+    async next(): Promise<string> {
+      for (;;) {
+        const end = buf.indexOf('\n\n');
+        if (end >= 0) {
+          const block = buf.slice(0, end);
+          buf = buf.slice(end + 2);
+          const data = block.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6)).join('\n');
+          if (data !== '') return data;
+          continue;
+        }
+        const { value, done } = await reader.read();
+        if (done || value === undefined) throw new Error('the event stream ended');
+        buf += decoder.decode(value, { stream: true });
+      }
+    },
+    close: () => reader.cancel(),
+  };
+}
+
+async function untilEvent(events: { next(): Promise<string> }, text: string): Promise<string> {
+  for (;;) {
+    const data = await events.next();
+    if (data.includes(text)) return data;
+  }
+}
+
+test('board port: SELFWIND_BOARD_PORT gives the port of the board, 4747 when unset or blank', () => {
+  assert.equal(BOARD_PORT, 4747);
+  assert.deepEqual(boardPort({}), { port: 4747 });
+  assert.deepEqual(boardPort({ SELFWIND_BOARD_PORT: '' }), { port: 4747 });
+  assert.deepEqual(boardPort({ SELFWIND_BOARD_PORT: '   ' }), { port: 4747 });
+  assert.deepEqual(boardPort({ SELFWIND_BOARD_PORT: '0' }), { port: 0 });
+  assert.deepEqual(boardPort({ SELFWIND_BOARD_PORT: ' 80 ' }), { port: 80 });
+  assert.deepEqual(boardPort({ SELFWIND_BOARD_PORT: '65535' }), { port: 65535 });
+  const error = { error: 'SELFWIND_BOARD_PORT must be a whole number from 0 to 65535' };
+  for (const v of ['65536', '-1', 'x', '4.5']) assert.deepEqual(boardPort({ SELFWIND_BOARD_PORT: v }), error, v);
+});
+
+test('board dirs: the board watches the .selfwind folder and the plans folder of each listed repo', () => {
+  const home = homeDir();
+  const a = tempDir('selfwind-daemon-dir-a-');
+  const b = tempDir('selfwind-daemon-dir-b-');
+  try {
+    writeRepos([{ path: a, branch: 'main' }, { path: b, branch: 'main' }], home);
+    assert.deepEqual(boardDirs(home), [join(home, '.selfwind'), join(a, 'plans'), join(b, 'plans')]);
+    writeFileSync(join(home, '.selfwind', 'repos.json'), '{');
+    assert.deepEqual(boardDirs(home), [join(home, '.selfwind')]);
+  } finally {
+    removeDir(home);
+    removeDir(a);
+    removeDir(b);
+  }
+});
+
+test('board not started: a board that cannot start gives one line that names the cause', () => {
+  assert.equal(
+    notStarted({ error: 'SELFWIND_BOARD_PORT must be a whole number from 0 to 65535' }, 4747),
+    'board not started: SELFWIND_BOARD_PORT must be a whole number from 0 to 65535',
+  );
+  const taken = Object.assign(new Error('listen EADDRINUSE'), { code: 'EADDRINUSE' });
+  assert.equal(notStarted(taken, 5123), 'board not started: port 5123 is taken; set SELFWIND_BOARD_PORT to another port');
+  assert.equal(notStarted(new Error('nope'), 4747), 'board not started: nope');
+});
+
+test('board entry: the daemon prints the board address and the board shows the plans of status --all', async () => {
+  const home = homeDir();
+  const a = makeRepo({ 'plans/0001-a.goal.txt': 'Make a thing: more words\n', 'plans/0002-b.goal.txt': 'Second goal\n' });
+  const b = makeRepo({ 'plans/0001-c.goal.txt': 'Third goal\n' });
+  let child: ChildProcess | null = null;
+  try {
+    writeQuestions(a, '0002-b', [{ id: 'q1', question: 'Which way?', recommendation: 'This way', answer: null, asked_at: 0, answered_at: null }]);
+    git(b, ['branch', 'selfwind/0001-c']);
+    writeRepos([{ path: a, branch: 'other' }, { path: b, branch: 'other' }], home);
+
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+
+    const page = await (await fetch(url)).text();
+    assert.ok(page.includes('new EventSource('), 'the page subscribes to the events');
+
+    const board = cardTuples(await (await fetch(new URL('board', url))).text());
+    const status = await runCli(['status', '--all'], home, home);
+    assert.equal(status.code, 0, status.stderr);
+    assert.equal(board.length, 3, board.join('\n'));
+    assert.deepEqual(board, statusTuples(status.stdout));
+
+    const only = cardTuples(await (await fetch(new URL(`board?repo=${encodeURIComponent(a)}`, url))).text());
+    assert.equal(only.length, 2, only.join('\n'));
+    for (const row of only) assert.equal((JSON.parse(row) as string[])[0], a);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(a);
+    removeDir(b);
+  }
+});
+
+test('board live: a goal file written into plans/ of a listed repo reaches an open page as a Ready card', async () => {
+  const home = homeDir();
+  const repo = makeRepo({ 'plans/0001-x.goal.txt': 'Old goal\n' });
+  let child: ChildProcess | null = null;
+  let events: ReturnType<typeof eventsOf> | null = null;
+  try {
+    writeRepos([{ path: repo, branch: 'other' }], home);
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+    events = eventsOf((await fetch(new URL('events', url))).body as ReadableStream<Uint8Array>);
+
+    const first = await within(events.next(), 10000, 'the first event');
+    assert.ok(first.includes('data-id="0001-x"'), first);
+    assert.equal(first.includes('0009-new'), false);
+
+    writeFileSync(join(repo, 'plans', '0009-new.goal.txt'), 'New goal\n');
+    const live = await within(untilEvent(events, 'data-id="0009-new" data-state="Ready"'), 10000, 'the live card');
+    assert.ok(live.includes('data-id="0009-new" data-state="Ready"'), live);
+  } finally {
+    if (events !== null) await events.close().catch(() => {});
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(repo);
+  }
+});
+
+test('board taken: a daemon whose port for the board is taken says so and still ships a ready plan', async () => {
+  const home = homeDir();
+  const s = settings();
+  const root = makeRepo(s.files);
+  const holder = createServer();
+  let child: ChildProcess | null = null;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      holder.once('error', reject);
+      holder.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = (holder.address() as { port: number }).port;
+
+    shipOnBranch(root, 'a', 'a1');
+    const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+    writeRepos([{ path: root, branch }], home);
+
+    const started = startDaemonCli(home, String(port));
+    child = started.child;
+    const want = `board not started: port ${port} is taken; set SELFWIND_BOARD_PORT to another port`;
+    await waitUntil(() => {
+      const lines = started.out().split('\n');
+      return lines.includes(want) && lines.some((l) => l.startsWith(`${root}: shipped a `));
+    }, 60000);
+    assert.equal(started.out().split('\n').some((l) => l.startsWith('board: http')), false, started.out());
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    await new Promise<void>((resolve) => { holder.close(() => resolve()); });
+    removeDir(home);
+    removeDir(root);
   }
 });

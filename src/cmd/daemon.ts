@@ -7,6 +7,9 @@ import { startDaemon } from '../daemon.ts';
 import type { Daemon, QueueRun, Target } from '../daemon.ts';
 import { claim, endpointName, knock } from '../endpoint.ts';
 import type { Held } from '../endpoint.ts';
+import { boardData, boardHtml, pageHtml } from '../board.ts';
+import { startBoard } from '../boardserver.ts';
+import type { BoardServer } from '../boardserver.ts';
 import { readRepos } from '../repos.ts';
 import { BIN } from '../self.ts';
 import { git } from '../tree.ts';
@@ -16,12 +19,40 @@ export const summary = 'daemon [--once]: keep the line moving in every repo on t
 const USAGE = 'usage: selfwind daemon [--once]';
 const WIN = process.platform === 'win32';
 
+export const BOARD_PORT = 4747;
+
 // The command the daemon runs in a repo: this node, the entry point of this Selfwind, queue --one.
 export const QUEUE_ONE: string[] = [process.execPath, BIN, 'queue', '--one'];
 
 // <home>/.selfwind/daemon.log
 export function logFile(home: string = os.homedir()): string {
   return join(home, '.selfwind', 'daemon.log');
+}
+
+// The port of the board: SELFWIND_BOARD_PORT, or BOARD_PORT when it is unset or blank.
+export function boardPort(env: NodeJS.ProcessEnv = process.env): { port: number } | { error: string } {
+  const text = (env.SELFWIND_BOARD_PORT ?? '').trim();
+  if (text === '') return { port: BOARD_PORT };
+  if (/^\d+$/.test(text) && Number(text) <= 65535) return { port: Number(text) };
+  return { error: 'SELFWIND_BOARD_PORT must be a whole number from 0 to 65535' };
+}
+
+// The folders the board watches: the .selfwind folder of the home, and the plans folder of each listed repo.
+export function boardDirs(home: string): string[] {
+  const dirs = [join(home, '.selfwind')];
+  try {
+    for (const repo of readRepos(home)) dirs.push(join(repo.path, 'plans'));
+  } catch {
+    // The list cannot be read: the .selfwind folder alone.
+  }
+  return dirs;
+}
+
+// The log line for a board that cannot start.
+export function notStarted(problem: { error: string } | Error, port: number): string {
+  if (!(problem instanceof Error)) return `board not started: ${problem.error}`;
+  if ((problem as NodeJS.ErrnoException).code === 'EADDRINUSE') return `board not started: port ${port} is taken; set SELFWIND_BOARD_PORT to another port`;
+  return `board not started: ${problem.message}`;
 }
 
 // The branch that is checked out in the root of a repo, or null.
@@ -122,10 +153,23 @@ export async function main(args: string[]): Promise<number> {
   const path = endpointName(home, 'daemon');
   let daemon: Daemon | null = null;
   let held: Held | null = null;
+  let board: BoardServer | null = null;
   try {
     held = await claim(path, { info: () => `pid ${process.pid}`, onKnock: () => { daemon?.wake(); } });
     if (held === null) return running(await knock(path));
     log(`daemon started: pid ${process.pid}`);
+    if (!once) {
+      const chosen = boardPort();
+      if ('error' in chosen) log(notStarted(chosen, BOARD_PORT));
+      else {
+        try {
+          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home) });
+          log(`board: ${board.url}`);
+        } catch (e) {
+          log(notStarted(e as Error, chosen.port));
+        }
+      }
+    }
     daemon = startDaemon({ repos: () => readRepos(home), branchOf, runQueue, log, once });
     const stop = (): void => { daemon?.stop(); };
     for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(name, stop);
@@ -136,6 +180,7 @@ export async function main(args: string[]): Promise<number> {
     process.stderr.write(`${(e as Error).message}\n`);
     return 1;
   } finally {
+    await board?.close();
     await held?.close();
   }
 }
