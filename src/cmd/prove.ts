@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { cleanEnv } from '../env.ts';
 import { loadPlan, writePlan } from '../plan.ts';
 import { prove } from '../proof.ts';
+import { brokenPins, replacedOf } from '../replaced.ts';
 
 export const summary = 'prove <plan> [checkpoint]: decide the open criteria';
 
@@ -37,10 +38,19 @@ export async function main(args: string[]): Promise<number> {
     checkpoints = plan.checkpoints.filter((c) => c.status === 'open').map((c) => c.id);
   }
   const taskIds = new Set(plan.tasks.filter((t) => checkpoints.includes(t.checkpoint)).map((t) => t.id));
-  const criteria = plan.criteria.filter((c) => taskIds.has(c.task));
+  const chosen = plan.criteria.filter((c) => taskIds.has(c.task));
+  const replaced = new Map<string, string>();
+  for (const r of replacedOf(text)) if (!replaced.has(r.criterion)) replaced.set(r.criterion, r.plan);
+  const criteria = chosen.filter((c) => !replaced.has(c.id));
+  const files = plan.tasks.filter((t) => checkpoints.includes(t.checkpoint)).flatMap((t) => t.owns);
 
   let proved = 0;
-  for (const c of criteria) {
+  for (const c of chosen) {
+    const by = replaced.get(c.id);
+    if (by !== undefined) {
+      console.log(`REPLACED ${c.id} by ${by}`);
+      continue;
+    }
     let status: 'passed' | 'failed' = 'failed';
     let evidence: string | null = null;
     if (c.mutation.find === '' || c.mutation.replace === '') {
@@ -66,6 +76,14 @@ export async function main(args: string[]): Promise<number> {
     text = writePlan(text, plan);
     writeFileSync(file, text);
   }
-  console.log(`${proved} of ${criteria.length} proved`);
+  const own = (file.split(/[\\/]/).pop() ?? file).replace(/\.md$/, '');
+  const broken = brokenPins(process.cwd(), own, files);
+  for (const b of broken) {
+    console.log(`PINNED ${b.plan} ${b.criterion}: its line does not stand exactly once in ${b.file}, and plans/${b.plan}.md does not name it under Replaced`);
+  }
+  const skipped = chosen.length - criteria.length;
+  const tail = skipped > 0 ? `, ${skipped} replaced` : '';
+  console.log(`${proved} of ${criteria.length} proved${tail}`);
+  if (broken.length > 0) return 1;
   return proved === criteria.length ? 0 : 1;
 }

@@ -56,6 +56,8 @@ Never write code. Use the fewest tasks that do the job. A new plan has at most 2
 
 Plan the smallest change that reaches the goal. Reuse what the repo already has, and add no task for something nobody asked for.
 
+A plan that changes a line a criterion of an older plan pins names that criterion under Pinned lines in Read first. The task that changes the line owns the older plan file too and adds `- <criterion id>, replaced by <plan id>: <the new rule in one sentence>` to `## Replaced`, the last section of that file, so one commit holds both.
+
 On a re-plan, change only what the failed proof shows is wrong. A `done` checkpoint and a `passed` criterion stay exactly as they are. Reply with the whole corrected plan file, as above.
 
 ## Before you reply

@@ -168,3 +168,8 @@ Left out on purpose, with the reason:
 - With two open questions on one plan, the answer to the first starts no run, and the later run gets only the answer that started it.
 - `selfwind run` and `selfwind start --plan` take no answer.
 - The re-plan from an answer counts as the one re-plan of its checkpoint. A checkpoint that fails at the top again parks with a new question.
+
+## Replaced
+
+- answer-park-carried, replaced by 0009-answers-on-disk: The answer to a park question reaches the lead on the carry that comes next, as carry-park-answer holds.
+- answer-park-only, replaced by 0009-answers-on-disk: Only an unused answer to a park question is a park answer, as park-answers-only holds.

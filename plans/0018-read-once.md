@@ -690,3 +690,7 @@ Next plans, in order. Each is planned when its turn comes:
 2. The model of `plan` in the config plans a bare goal and splits a goal that is too big into goals of their own. The rewrite after a failed read moves to that model with it.
 3. The seat picker takes the seat with the most room.
 4. A pass over the README: diagrams, a logo, how to use it.
+
+## Replaced
+
+- readme-one-read, replaced by 0023-readme-short: The line that a new plan is read once and nobody reads the rewrite now stands in docs/commands.md, which commands-lines holds.

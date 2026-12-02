@@ -1046,3 +1046,7 @@ Left out on purpose, with the reason:
 Next plans, in order. Each is planned when its turn comes:
 
 1. Every session of the line keeps its reading, and the seat picker takes the seat with the most room and skips a full one until its reset.
+
+## Replaced
+
+- readme-seats, replaced by 0023-readme-short: The line about what seats shows and what --fresh does now stands in docs/commands.md, which commands-seats holds.

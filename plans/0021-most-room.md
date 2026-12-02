@@ -548,3 +548,8 @@ Next plans, in order. Each is planned when its turn comes:
 1. The top of the README: the logo and the drawing of the board.
 2. The session lines of the reader of a new plan, of the lead that plans a goal and of `selfwind session` hold the reading too.
 3. A short README with the rest in `docs/`.
+
+## Replaced
+
+- readme-session-room, replaced by 0023-readme-short: The line that selfwind session runs on the seat with the most room now stands in docs/commands.md, which commands-lines holds.
+- readme-room, replaced by 0023-readme-short: The section Seats of the README now stands in docs/commands.md, which commands-seats holds.

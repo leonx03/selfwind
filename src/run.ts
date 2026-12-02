@@ -266,7 +266,14 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs * 2 * count + PROVE_SLACK_MS,
     });
     const failed = loadCurrent().criteria.filter((c) => ids.has(c.task) && c.status !== 'passed');
-    if (failed.length === 0) { st.proof = 'passed'; return; }
+    if (failed.length === 0 && r.code === 0) { st.proof = 'passed'; return; }
+    if (failed.length === 0) {
+      // Every criterion passed, but prove exited with another code (a PINNED line of another plan, for one).
+      st.proof = 'failed';
+      st.blamed = [];
+      for (const task of ids) addNote(task, `the proof failed\n${r.output}`);
+      return;
+    }
     st.proof = 'failed';
     st.blamed = [...new Set(failed.map((c) => c.task))];
     for (const task of st.blamed) {

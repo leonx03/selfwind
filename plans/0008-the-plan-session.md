@@ -392,3 +392,7 @@ Next plans, in order. Each is planned when its turn comes:
 1. The size limit: `selfwind check` refuses a new plan with more than 2 checkpoints or 5 tasks, and so does `selfwind add`.
 2. The plan review: a fresh reviewer with no write tools reads a plan before the build and names every rule without a test.
 3. The weighing: the queue weighs a goal that has no plan, sends back one that is unclear or too big with a question, and plans the others on a strong model.
+
+## Replaced
+
+- plan-session-model, replaced by 0024-models-per-role: A plan session starts on the first pair of the planner list, as plan-planner-pair holds.

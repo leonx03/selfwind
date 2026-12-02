@@ -265,3 +265,7 @@ Next plans, in order. Each is planned when its turn comes:
 
 1. One overview over all repos: `selfwind status --all`.
 2. Selfwind builds in a folder of its own on the branch the repo ships to, so the folder the owner works in is left alone. The skip of a repo on another branch stays as a safeguard.
+
+## Replaced
+
+- readme-signal, replaced by 0023-readme-short: The line about the commands that tell the daemon at once now stands in docs/commands.md, which commands-lines holds.

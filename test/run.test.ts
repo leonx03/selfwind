@@ -1138,3 +1138,31 @@ test('own list lead: a task that fails on the last pair of the builder list is r
   assert.deepEqual(pairsOf(calls, 'lead'), ['l0/low', 'l1/xhigh']);
   assert.deepEqual(pairsOf(calls, 'reviewer'), []);
 });
+
+test('proof exit: a checkpoint whose proof names a pinned line of another plan is built again with that line as its note, and is done once the older plan names the criterion under Replaced', async () => {
+  const OLD = planFor({ cps: [{ id: 'k1', status: 'done' }], tasks: [{ id: 't1', cp: 'k1' }] })
+    .replace('"find": "return 1;"', '"find": "return 7;"');
+  await withRepo({ [PLAN]: planFor(TWO_TASKS), 'plans/p0.md': OLD }, async (root) => {
+    const calls: Call[] = [];
+    const r = await runPlan(runOpts(root, fakeStart(calls, normal), ladderCfg(TWO_LEVELS)));
+    assert.equal(r.state, 'parked');
+    for (const task of ['t1', 't2']) {
+      const builds = buildsOf(calls, task);
+      assert.equal(builds.length, 2);
+      assert.equal(builds[1].model, 'sonnet');
+      assert.ok(builds[1].prompt.includes('## Last attempt'));
+      assert.ok(builds[1].prompt.includes('the proof failed'));
+      assert.ok(builds[1].prompt.includes('PINNED p0 t1-run'));
+    }
+    assert.deepEqual(calls.filter((c) => c.role === 'reviewer'), []);
+  });
+  const REPLACED = OLD + '\n## Replaced\n\n- t1-run, replaced by p1: the module returns one.\n';
+  await withRepo({ [PLAN]: planFor(TWO_TASKS), 'plans/p0.md': REPLACED }, async (root) => {
+    const calls: Call[] = [];
+    const r = await runPlan(runOpts(root, fakeStart(calls, normal), ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(buildsOf(calls, 't1').length, 1);
+    assert.equal(buildsOf(calls, 't2').length, 1);
+    assert.equal(calls.filter((c) => c.role === 'reviewer').length, 1);
+  });
+});

@@ -584,3 +584,8 @@ Next plans, in order. Each is planned when its turn comes:
 1. The signal: `selfwind add`, `answer`, `start` and `repos add` knock on the daemon's endpoint, so it starts within seconds, and each says whether a daemon picked it up.
 2. One overview over all repos: `selfwind status --all`.
 3. Selfwind builds in a folder of its own on the branch the repo ships to, so the folder the owner works in is left alone. The skip of a repo on another branch stays as a safeguard.
+
+## Replaced
+
+- readme-daemon, replaced by 0023-readme-short: The line that the daemon runs and that one runs at a time now stands in docs/commands.md, which commands-lines holds.
+- readme-repos, replaced by 0023-readme-short: The line that a repo is listed with its checked-out branch now stands in docs/commands.md, which commands-lines holds.

@@ -1044,3 +1044,8 @@ Next plans, in order. Each is planned when its turn comes:
 3. The model of `plan` in the config plans a bare goal and splits a goal that is too big into goals of their own. The rewrite after a failed plan review moves to that model with it.
 4. The seat picker takes the seat with the most room.
 5. A pass over the README: diagrams, a logo, how to use it.
+
+## Replaced
+
+- planreview-still-failing, replaced by 0018-read-once: A plan that fails its read is rewritten once, and no session reads the rewrite, as review-one-read holds.
+- readme-plan-review, replaced by 0018-read-once: A new plan is read once, and nobody reads the rewrite, as review-one-read of plan 0018 holds.

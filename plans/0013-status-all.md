@@ -244,3 +244,7 @@ Left out on purpose, with the reason:
 Next plans, in order. Each is planned when its turn comes:
 
 1. Selfwind builds in a folder of its own on the branch the repo ships to, so the folder the owner works in is left alone. The skip of a repo on another branch stays as a safeguard. This part needs the owner's intent first: it changes where plans are read, where `selfwind add` commits, where a plan's branch starts, where the merge lands and where a bad ship is reverted.
+
+## Replaced
+
+- readme-status-all, replaced by 0023-readme-short: The line about what status --all shows now stands in docs/commands.md, which commands-lines holds.
