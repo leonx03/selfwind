@@ -69,7 +69,7 @@ async function session(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
     const at = o.now();
     const r = await o.start({
       prompt, cwd: o.root, model, effort, role: as === 'lead' ? 'lead' : 'reviewer',
-      seat: { name: seat.name, dir: seat.dir }, deadlineMs: o.config.deadlines.review,
+      seat: { name: seat.name, dir: seat.dir }, deadlineMs: as === 'lead' ? o.config.deadlines.plan : o.config.deadlines.review,
     });
     const u = r.usage;
     append(o.ledger, {

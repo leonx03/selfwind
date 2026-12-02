@@ -31,6 +31,17 @@ const NO_PLAN: Asked = {
   recommendation: 'State the goal more narrowly: one change, and how to tell that it works.',
 };
 
+// The question of a goal whose tries all ran out of time: it names the time and the three ways out.
+export function outOfTime(tries: number, planMs: number): Asked {
+  const minutes = Math.round(planMs / 6000) / 10;
+  const time = `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  return {
+    id: 'no-plan',
+    question: `No lead wrote a plan for this goal: each of its ${tries} tries ran out of time after ${time} (deadlines.plan is ${planMs}). What should change?`,
+    recommendation: 'Raise deadlines.plan in selfwind.config.json, or give the planner a lower effort there (plan or models.planner), and answer this question: the planner then tries again. Or split the goal into smaller plans and start each on its own.',
+  };
+}
+
 export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }
 export type CarryResult = { state: 'shipped' } | { state: 'parked'; questions: Question[] } | { state: 'stopped' };
 
@@ -137,6 +148,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
 
   const planners = modelsOf(d.config, 'planner');
   const tries = Math.max(2, planners.length);
+  let everyTimeout = true;
   for (let level = 0; level < tries; level++) {
     const [model, effort] = planners[Math.min(level, planners.length - 1)];
     const prompt = note === null ? base : `${base}\n## Last attempt\n\n${fence(note)}`;
@@ -150,7 +162,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
       const seat = picked.seat;
       d.log(`align level ${level}`);
       const at = d.now();
-      r = await d.start({ prompt, cwd: root, model, effort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: d.config.deadlines.review });
+      r = await d.start({ prompt, cwd: root, model, effort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: d.config.deadlines.plan });
       const u = r.usage;
       append(ledger, {
         kind: 'session', at, plan: planId, checkpoint: '', task: '', role: 'lead', seat: seat.name, model, effort,
@@ -159,6 +171,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
       if (!r.limited) break;
       append(ledger, { kind: 'limit', at: d.now(), seat: seat.name, until: r.resetAt ?? d.now() + HOUR_MS });
     }
+    if (outcomeOf(r) !== 'timeout') everyTimeout = false;
 
     if (!r.ok) {
       note = `the lead session ended with ${outcomeOf(r)}`;
@@ -182,7 +195,8 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
     return 'planned';
   }
 
-  writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [NO_PLAN], d.now()));
+  const asked = everyTimeout ? outOfTime(tries, d.config.deadlines.plan) : NO_PLAN;
+  writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [asked], d.now()));
   return 'parked';
 }
 

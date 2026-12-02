@@ -5,7 +5,7 @@ export interface Config {
   ladder: [string, string][];
   plan: [string, string];
   models: { planner?: [string, string][]; lead?: [string, string][]; builder?: [string, string][]; reviewer?: [string, string][] };
-  deadlines: { build: number; test: number; review: number; use: number; suite: number };
+  deadlines: { build: number; test: number; review: number; use: number; suite: number; plan: number };
   window_ms: number;
   gates: string[];
   protected: string[];
@@ -21,7 +21,7 @@ export const CONFIG_FILE = 'selfwind.config.json';
 export const GATES: readonly string[] = ['merge', 'release'];
 
 const KEYS = ['ladder', 'plan', 'models', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
-const DEADLINE_KEYS = ['build', 'test', 'review', 'use', 'suite'];
+const DEADLINE_KEYS = ['build', 'test', 'review', 'use', 'suite', 'plan'];
 const ROLE_KEYS = ['planner', 'lead', 'builder', 'reviewer'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^[A-Za-z0-9._[\]-]+$/;
@@ -32,7 +32,7 @@ export function defaults(): Config {
     ladder: [['haiku','low'],['haiku','high'],['sonnet','medium'],['sonnet','high'],['opus','high']],
     plan: ['claude-fable-5-2', 'xhigh'],
     models: {},
-    deadlines: { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000 },
+    deadlines: { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000, plan: 1800000 },
     window_ms: 18000000,
     gates: [],
     protected: ['.git/', '.selfwind/', '.claude/', 'selfwind.config.json'],
