@@ -6,6 +6,7 @@ import { URL } from 'node:url';
 
 export interface Watcher { on(event: 'error', listener: (e: Error) => void): unknown; close(): void }
 export interface AnswerReply { ok: boolean }
+export type Post = (body: unknown) => Promise<AnswerReply>;
 export interface BoardOptions {
   port: number;
   page: (token: string) => string;
@@ -15,6 +16,7 @@ export interface BoardOptions {
   debounceMs?: number;
   tickMs?: number;
   answer?: (body: unknown) => Promise<AnswerReply>;
+  posts?: Record<string, Post>;
 }
 export interface BoardServer { url: string; token: string; changed(): void; close(): Promise<void> }
 
@@ -108,9 +110,8 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       try { push(s, await opts.fragment(s.filter)); } catch { /* the next refresh tries again */ }
     });
 
-    const answer = opts.answer;
-    if (answer) {
-      routes.set('POST /answer', async (req, res) => {
+    const guarded = (handle: Post): Handler => {
+      return async (req, res) => {
         const refuse = (status: number, reason: string): void => { send(res, status, JSON_TYPE, JSON.stringify({ ok: false, reason })); };
         const got = req.headers[TOKEN_HEADER];
         const given = Buffer.from(typeof got === 'string' ? got : '');
@@ -130,15 +131,17 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
         if (size > MAX_BODY) { refuse(413, 'the request is too large'); return; }
         let body: unknown;
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { refuse(400, 'the request is not JSON'); return; }
-        const reply = await answer(body);
+        const reply = await handle(body);
         if (reply.ok === true) {
           send(res, 200, JSON_TYPE, JSON.stringify(reply));
           changed();
         } else {
           send(res, 409, JSON_TYPE, JSON.stringify(reply));
         }
-      });
-    }
+      };
+    };
+    if (opts.answer) routes.set('POST /answer', guarded(opts.answer));
+    for (const [path, handle] of Object.entries(opts.posts ?? {})) routes.set(`POST ${path}`, guarded(handle));
 
     const allowedHost = (host: string | undefined): boolean => {
       const addr = server.address();

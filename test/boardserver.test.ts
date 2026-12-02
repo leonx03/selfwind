@@ -415,3 +415,87 @@ test('server host: a request under another host name is refused on every route',
     await board.close();
   }
 });
+
+test('server posts: each extra post route answers only POST, behind the guard of /answer, and refreshes the pages', async () => {
+  let text = 'before';
+  const answerBodies: unknown[] = [];
+  const intakeBodies: unknown[] = [];
+  const replyBodies: unknown[] = [];
+  let intakeReply: { ok: boolean; [key: string]: unknown } = { ok: true, said: 's', id: 'aaaaaaaaaaaa' };
+  let replyReply: { ok: boolean; [key: string]: unknown } = { ok: true };
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: (token) => token,
+    fragment: async () => text,
+    answer: async (body) => { answerBodies.push(body); return { ok: true }; },
+    posts: {
+      '/intake': async (body) => { intakeBodies.push(body); return intakeReply; },
+      '/intake/reply': async (body) => { replyBodies.push(body); return replyReply; },
+    },
+  });
+  const port = Number(new URL(board.url).port);
+  const t = board.token;
+  const post = (path: string, headers: Record<string, string>, body = '{}'): Promise<Raw> =>
+    raw(port, 'POST', path, { ...headers, 'content-length': String(Buffer.byteLength(body)) }, body);
+  const noToken = (extra: Record<string, string> = {}): Record<string, string> => {
+    const h = good(port, t, extra);
+    delete h['x-selfwind-token'];
+    return h;
+  };
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'before');
+    text = 'after';
+    const ok = await post('/intake', good(port, t), JSON.stringify({ a: 1 }));
+    assert.equal(ok.status, 200);
+    assert.deepEqual(JSON.parse(ok.body), { ok: true, said: 's', id: 'aaaaaaaaaaaa' });
+    assertAnswerHeaders(ok);
+    assert.deepEqual(intakeBodies, [{ a: 1 }]);
+    assert.equal(await s.next(3000), 'after');
+
+    replyReply = { ok: false, reason: 'r' };
+    const refused = await post('/intake/reply', good(port, t));
+    assert.equal(refused.status, 409);
+    assert.deepEqual(JSON.parse(refused.body), { ok: false, reason: 'r' });
+    assertAnswerHeaders(refused);
+    assert.equal(replyBodies.length, 1);
+
+    const forbidden = 'forbidden: the request does not come from the board page';
+    const cases: Array<{ name: string; headers: Record<string, string>; body?: string; status: number; reason: string }> = [
+      { name: 'foreign origin with no token', headers: noToken({ origin: 'http://evil.example' }), status: 403, reason: forbidden },
+      { name: 'no token with text body type', headers: noToken({ 'content-type': 'text/plain' }), status: 403, reason: forbidden },
+      { name: 'text body type with the right headers', headers: good(port, t, { 'content-type': 'text/plain' }), body: 'x'.repeat(MAX_BODY + 1), status: 415, reason: 'a request must be JSON' },
+      { name: 'too large body', headers: good(port, t), body: 'x'.repeat(MAX_BODY + 1), status: 413, reason: 'the request is too large' },
+      { name: 'body that is not JSON', headers: good(port, t), body: '{', status: 400, reason: 'the request is not JSON' },
+    ];
+    for (const c of cases) {
+      for (const path of ['/answer', '/intake']) {
+        const r = await post(path, c.headers, c.body);
+        assert.equal(r.status, c.status, `${c.name} ${path}`);
+        assert.deepEqual(JSON.parse(r.body), { ok: false, reason: c.reason }, `${c.name} ${path}`);
+        assertAnswerHeaders(r);
+      }
+    }
+    assert.equal(answerBodies.length, 0);
+    assert.equal(intakeBodies.length, 1);
+
+    const get = await raw(port, 'GET', '/intake', { host: `127.0.0.1:${port}` });
+    assert.equal(get.status, 405);
+    assert.equal(get.body, 'method not allowed');
+    const right = await post('/answer', good(port, t));
+    assert.equal(right.status, 200);
+    assert.equal(answerBodies.length, 1);
+
+    const plain = await startBoard({ port: 0, page: () => '', fragment: async () => '' });
+    try {
+      const plainPort = Number(new URL(plain.url).port);
+      const missing = await raw(plainPort, 'POST', '/intake', { ...good(plainPort, plain.token), 'content-length': '2' }, '{}');
+      assert.equal(missing.status, 404);
+    } finally {
+      await plain.close();
+    }
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+});
