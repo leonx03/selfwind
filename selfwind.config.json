@@ -1,4 +1,8 @@
 {
   "suite": ["node", "--test", "test/*.test.ts"],
-  "deadlines": { "review": 600000 }
+  "deadlines": { "review": 600000 },
+  "models": {
+    "planner": [["claude-opus-5-5", "high"], ["claude-fable-5-2", "xhigh"]],
+    "intake": [["claude-opus-5-5", "high"]]
+  }
 }
