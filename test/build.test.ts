@@ -248,8 +248,10 @@ test('root fields: the package.json of the repo names its description and its re
   const text = readFileSync(join(ROOT, 'package.json'), 'utf8');
   const repo = JSON.parse(text);
   assert.equal(typeof repo.description, 'string');
+  assert.equal(repo.description, 'An open-source software factory you attach to an existing repo.');
   assert.ok(repo.description.length > 0 && !repo.description.includes('\n'), repo.description);
   assert.deepEqual(repo.repository, { type: 'git', url: 'https://github.com/leonx03/selfwind' });
+  assert.deepEqual(Object.keys(repo.repository), ['type', 'url']);
   assert.equal(repo.private, true);
   assert.equal(repo.version, '0.0.0');
   const lines = text.replace(/\r\n/g, '\n').split('\n').map((l) => l.trim());
