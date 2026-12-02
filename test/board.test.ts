@@ -14,14 +14,6 @@ import { loadPlan } from '../src/plan.ts';
 import type { RepoView } from '../src/overview.ts';
 
 const FENCE = '```';
-const SCRIPT_LINES = [
-  "var board = document.getElementById('board');",
-  "var offline = document.getElementById('offline');",
-  "var events = new EventSource('/events' + location.search);",
-  'events.onmessage = function (e) { board.innerHTML = e.data; offline.hidden = true; };',
-  'events.onerror = function () { offline.hidden = false; };',
-].join('\n');
-
 function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
@@ -268,7 +260,7 @@ test('board progress', () => {
 });
 
 test('board page', () => {
-  const html = pageHtml();
+  const html = pageHtml('tok');
   assert.ok(html.startsWith('<!doctype html>'));
   assert.ok(html.includes('<html lang="en">'));
   assert.ok(html.includes('<meta charset="utf-8">'));
@@ -298,13 +290,194 @@ test('board page', () => {
   const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1);
   assert.equal(scripts[0][1], '');
-  assert.equal(scripts[0][2], `\n${SCRIPT_LINES}\n`);
+  assert.ok(scripts[0][2].includes("new EventSource('/events' + location.search)"));
   assert.doesNotThrow(() => new vm.Script(scripts[0][2]));
 
   assert.ok(html.includes('<p id="offline" class="offline" role="alert" hidden>'));
   const addresses = html.match(/https?:\/\//g) ?? [];
   assert.equal(addresses.length, 1);
   assert.ok(html.includes('fonts.googleapis.com'));
+});
+
+test('board controls', () => {
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const asked = card('/r/alpha', '0001-a', 'Needs answer', {
+    questions: [
+      { id: 'q1', question: 'Which?', recommendation: 'Left', answer: null, asked_at: 0, answered_at: null },
+      { id: 'a<b', question: 'Or?', recommendation: 'Right', answer: null, asked_at: 0, answered_at: null },
+    ],
+  });
+  const html = boardHtml(data(repos, [asked]), null);
+  assert.ok(html.includes('<dt>q1: Which?</dt><dd><span class="rec">Recommendation:</span> Left</dd><dd class="answer" data-question="q1"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to q1"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>'));
+  assert.ok(html.includes('<dt>a&lt;b: Or?</dt><dd><span class="rec">Recommendation:</span> Right</dd><dd class="answer" data-question="a&lt;b"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to a&lt;b"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>'));
+
+  const ready = boardHtml(data(repos, [card('/r/alpha', '0002-b', 'Ready'), card('/r/alpha', '0003-c', 'Building')]), null);
+  assert.equal(ready.includes('<button'), false);
+  const bare = boardHtml(data(repos, [card('/r/alpha', '0004-d', 'Needs answer')]), null);
+  assert.equal(bare.includes('<button'), false);
+
+  const page = pageHtml('t&k');
+  assert.ok(page.includes('<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="selfwind-token" content="t&amp;k">'));
+  const off = page.indexOf('<p id="offline"');
+  const said = page.indexOf('<div id="said" class="said" role="status" hidden></div>');
+  assert.ok(off > 0 && said > page.indexOf('</p>', off) && said < page.indexOf('<main'));
+
+  for (const sel of ['.answer {', '.answer form {', '.follow {', '.reply, .send {', '.send {', 'textarea {', 'button:disabled {', '.refused {', '.said {']) {
+    assert.ok(page.includes(sel), sel);
+  }
+});
+
+// A fake DOM node: its attributes, what its closest() finds, what its querySelector() finds, and the properties the script sets.
+function fakeNode(attrs: Record<string, string> = {}): any {
+  return {
+    hidden: false,
+    disabled: false,
+    value: '',
+    textContent: '',
+    innerHTML: '',
+    focusCalls: 0,
+    getAttribute: (name: string) => (name in attrs ? attrs[name] : null),
+    focus() { this.focusCalls += 1; },
+  };
+}
+
+// A fake event whose target finds the given ancestors by selector; it counts its preventDefault calls.
+function fakeEvent(target: unknown): any {
+  const e: any = { target, calls: 0 };
+  e.preventDefault = () => { e.calls += 1; };
+  return e;
+}
+
+function within(found: Record<string, unknown>): any {
+  return { closest: (sel: string) => (sel in found ? found[sel] : null) };
+}
+
+// The page's script run in a new context with fakes of the DOM, the EventSource and fetch.
+function boardRig(): any {
+  const card = fakeNode({ 'data-repo': 'C:\\r', 'data-id': '0001-a' });
+  const form = fakeNode();
+  form.hidden = true;
+  const textarea = fakeNode();
+  const refused = fakeNode();
+  refused.hidden = true;
+  const follow = fakeNode({ 'data-act': 'follow' });
+  const open = fakeNode({ 'data-act': 'open' });
+  const cancel = fakeNode({ 'data-act': 'cancel' });
+  const buttons = [follow, open, cancel];
+  const dd = fakeNode({ 'data-question': 'q1' });
+  dd.querySelector = (sel: string) => ({ form, textarea, '.refused': refused } as Record<string, unknown>)[sel] ?? null;
+  dd.querySelectorAll = (sel: string) => (sel === 'button' ? buttons : []);
+  const board = fakeNode();
+  board.querySelector = (sel: string) => (sel === 'form:not([hidden])' && !form.hidden ? form : null);
+  const handlers: Record<string, (e: any) => void> = {};
+  board.addEventListener = (type: string, f: (e: any) => void) => { handlers[type] = f; };
+  const offline = fakeNode();
+  offline.hidden = true;
+  const said = fakeNode();
+  said.hidden = true;
+  const elements: Record<string, unknown> = { board, offline, said };
+
+  const sources: any[] = [];
+  const posts: Array<{ url: string; init: any }> = [];
+  const state: { reply: unknown; reject: boolean } = { reply: null, reject: false };
+  const page = pageHtml('tok');
+  const m = /<script>\n([\s\S]*)\n<\/script>/.exec(page);
+  assert.ok(m !== null);
+  const context = {
+    document: {
+      getElementById: (id: string) => elements[id] ?? null,
+      querySelector: (sel: string) => (sel === 'meta[name="selfwind-token"]' ? { getAttribute: (n: string) => (n === 'content' ? 'tok' : null) } : null),
+    },
+    EventSource: function (this: any, url: string) { this.url = url; sources.push(this); },
+    location: { search: '' },
+    JSON,
+    fetch: (url: string, init: unknown) => {
+      posts.push({ url, init: init as any });
+      return state.reject ? Promise.reject(new Error('down')) : Promise.resolve({ json: () => Promise.resolve(state.reply) });
+    },
+  };
+  vm.runInNewContext(m[1], context);
+  return {
+    card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said,
+    handlers, sources, posts, state,
+    clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
+    submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
+  };
+}
+
+const settle = () => new Promise<void>((r) => setImmediate(r));
+
+test('board script', async () => {
+  // Push: the banner follows the stream, and a push waits while a reply form is open.
+  const push = boardRig();
+  push.sources[0].onerror();
+  assert.equal(push.offline.hidden, false);
+  push.sources[0].onmessage({ data: 'P' });
+  assert.equal(push.offline.hidden, true);
+  assert.equal(push.board.innerHTML, 'P');
+
+  // Follow advice: posts the card's repo, plan and question, with the token, and shows the reply's lines.
+  const follow = boardRig();
+  follow.state.reply = { ok: true, said: 'answered 0001-a q1', steps: ['scripted x', 'start it yourself: selfwind act 0001-a x'] };
+  follow.handlers.click(follow.clickOn(follow.follow));
+  assert.equal(follow.posts.length, 1);
+  assert.equal(follow.posts[0].url, '/answer');
+  assert.equal(follow.posts[0].init.method, 'POST');
+  assert.equal(follow.posts[0].init.headers['Content-Type'], 'application/json');
+  assert.equal(follow.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(follow.posts[0].init.body), { repo: 'C:\\r', plan: '0001-a', question: 'q1', accept: true });
+  for (const b of follow.buttons) assert.equal(b.disabled, true);
+  await settle();
+  assert.equal(follow.said.textContent, 'answered 0001-a q1\nscripted x\nstart it yourself: selfwind act 0001-a x');
+  assert.equal(follow.said.hidden, false);
+
+  // Answer: the form opens with focus, a push waits, a refused reason shows, and a network failure shows its own line.
+  const answer = boardRig();
+  answer.sources[0].onmessage({ data: 'P' });
+  answer.handlers.click(answer.clickOn(answer.open));
+  assert.equal(answer.form.hidden, false);
+  assert.equal(answer.textarea.focusCalls, 1);
+  answer.sources[0].onmessage({ data: 'X' });
+  assert.equal(answer.board.innerHTML, 'P');
+
+  answer.textarea.value = 'no, later';
+  answer.state.reply = { ok: false, reason: 'already answered: q1' };
+  const submit = answer.submitOn();
+  answer.handlers.submit(submit);
+  assert.equal(submit.calls, 1);
+  assert.equal(answer.posts.length, 1);
+  const sent = JSON.parse(answer.posts[0].init.body);
+  assert.deepEqual(sent, { repo: 'C:\\r', plan: '0001-a', question: 'q1', text: 'no, later' });
+  assert.equal('accept' in sent, false);
+  await settle();
+  assert.equal(answer.refused.textContent, 'already answered: q1');
+  assert.equal(answer.refused.hidden, false);
+  assert.equal(answer.buttons.some((b: any) => b.disabled), false);
+
+  answer.state.reject = true;
+  answer.handlers.submit(answer.submitOn());
+  await settle();
+  assert.equal(answer.refused.textContent, 'The board cannot reach the daemon.');
+  assert.equal(answer.refused.hidden, false);
+  assert.equal(answer.buttons.some((b: any) => b.disabled), false);
+
+  answer.handlers.click(answer.clickOn(answer.cancel));
+  assert.equal(answer.form.hidden, true);
+  assert.equal(answer.textarea.value, '');
+  assert.equal(answer.board.innerHTML, 'X');
+
+  // An answer that goes through: the form closes, the held push shows, and the reply's line shows.
+  const through = boardRig();
+  through.sources[0].onmessage({ data: 'X' });
+  through.handlers.click(through.clickOn(through.open));
+  through.sources[0].onmessage({ data: 'Y' });
+  assert.equal(through.board.innerHTML, 'X');
+  through.state.reply = { ok: true, said: 'answered 0001-a q1', steps: [] };
+  through.handlers.submit(through.submitOn());
+  await settle();
+  assert.equal(through.form.hidden, true);
+  assert.equal(through.board.innerHTML, 'Y');
+  assert.equal(through.said.textContent, 'answered 0001-a q1');
 });
 
 test('board quiet', async () => {

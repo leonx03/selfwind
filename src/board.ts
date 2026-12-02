@@ -114,13 +114,19 @@ function link(path: string, name: string, current: boolean): string {
   return `<a href="${href}" title="${escapeHtml(path)}"${current ? ' aria-current="page"' : ''}>${escapeHtml(name)}</a>`;
 }
 
+// The answer controls of one open question: Follow advice, and Answer with its form.
+function answerControls(id: string): string {
+  const q = escapeHtml(id);
+  return `<dd class="answer" data-question="${q}"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to ${q}"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>`;
+}
+
 function cardHtml(card: Card, chip: number): string {
   const parts: string[] = [];
   parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span></p>`);
   parts.push(`<h3 class="title">${escapeHtml(card.title)}</h3>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
   if (card.state === 'Needs answer') {
-    const items = card.questions.map((q) => `<dt>${escapeHtml(q.id)}: ${escapeHtml(q.question)}</dt><dd><span class="rec">Recommendation:</span> ${escapeHtml(q.recommendation)}</dd>`);
+    const items = card.questions.map((q) => `<dt>${escapeHtml(q.id)}: ${escapeHtml(q.question)}</dt><dd><span class="rec">Recommendation:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
     parts.push(`<dl class="questions">${items.join('')}</dl>`);
   }
   if (card.progress !== null) {
@@ -200,6 +206,15 @@ const CSS = [
   '.bar span { display: block; height: 100%; background: var(--sky); }',
   '.progress { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; margin: 0; }',
   '.empty { border: 3px dashed var(--muted); border-radius: 10px; padding: 18px; color: var(--muted); font-size: 14px; margin: 0; }',
+  '.answer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }',
+  '.answer form { display: flex; flex-direction: column; gap: 8px; width: 100%; }',
+  '.follow { background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 999px; padding: 6px 14px; font: inherit; font-weight: 800; box-shadow: 3px 3px 0 #0E0C24; cursor: pointer; }',
+  '.reply, .send { background: transparent; color: var(--text); border: 3px solid var(--text); border-radius: 999px; padding: 6px 14px; font: inherit; font-weight: 600; cursor: pointer; }',
+  '.send { background: var(--sky); color: var(--ground); }',
+  'textarea { width: 100%; box-sizing: border-box; background: var(--ground); color: var(--text); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font: inherit; }',
+  'button:disabled { opacity: 0.5; cursor: default; }',
+  '.refused { color: var(--coral); font-weight: 600; margin: 0; }',
+  '.said { background: var(--card); border: 3px solid var(--green); border-radius: 10px; padding: 12px 18px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; white-space: pre-line; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
   '.offline { background: var(--coral); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 12px 18px; font-weight: 800; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
   '[hidden] { display: none !important; }',
   'a { color: var(--sky); }',
@@ -209,19 +224,76 @@ const CSS = [
 const SCRIPT = [
   "var board = document.getElementById('board');",
   "var offline = document.getElementById('offline');",
+  "var said = document.getElementById('said');",
+  "var token = document.querySelector('meta[name=\"selfwind-token\"]').getAttribute('content');",
+  'var held = null;',
   "var events = new EventSource('/events' + location.search);",
-  'events.onmessage = function (e) { board.innerHTML = e.data; offline.hidden = true; };',
+  'events.onmessage = function (e) {',
+  '  offline.hidden = true;',
+  "  if (board.querySelector('form:not([hidden])')) held = e.data;",
+  '  else board.innerHTML = e.data;',
+  '};',
   'events.onerror = function () { offline.hidden = false; };',
+  'function showHeld() {',
+  '  if (held !== null) { board.innerHTML = held; held = null; }',
+  '}',
+  'function setButtons(dd, on) {',
+  "  var buttons = dd.querySelectorAll('button');",
+  '  for (var i = 0; i < buttons.length; i++) buttons[i].disabled = !on;',
+  '}',
+  'function post(dd, card, extra) {',
+  "  var body = { repo: card.getAttribute('data-repo'), plan: card.getAttribute('data-id'), question: dd.getAttribute('data-question') };",
+  '  for (var k in extra) body[k] = extra[k];',
+  "  var form = dd.querySelector('form');",
+  "  var refused = dd.querySelector('.refused');",
+  '  refused.hidden = true;',
+  '  setButtons(dd, false);',
+  "  fetch('/answer', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Selfwind-Token': token }, body: JSON.stringify(body) })",
+  '    .then(function (r) { return r.json(); })',
+  '    .then(function (reply) {',
+  '      if (reply.ok) {',
+  "        said.textContent = [reply.said].concat(reply.steps).join('\\n');",
+  '        said.hidden = false;',
+  '        form.hidden = true;',
+  '        showHeld();',
+  '      } else {',
+  '        refused.textContent = reply.reason;',
+  '        refused.hidden = false;',
+  '        setButtons(dd, true);',
+  '      }',
+  '    }, function () {',
+  "      refused.textContent = 'The board cannot reach the daemon.';",
+  '      refused.hidden = false;',
+  '      setButtons(dd, true);',
+  '    });',
+  '}',
+  "board.addEventListener('click', function (e) {",
+  "  var btn = e.target.closest('button[data-act]');",
+  '  if (btn === null) return;',
+  "  var act = btn.getAttribute('data-act');",
+  "  var dd = e.target.closest('[data-question]');",
+  "  var card = e.target.closest('article.card');",
+  "  if (act === 'follow') post(dd, card, { accept: true });",
+  "  else if (act === 'open') { dd.querySelector('form').hidden = false; dd.querySelector('textarea').focus(); }",
+  "  else if (act === 'cancel') { dd.querySelector('form').hidden = true; dd.querySelector('textarea').value = ''; showHeld(); }",
+  '});',
+  "board.addEventListener('submit', function (e) {",
+  '  e.preventDefault();',
+  "  var dd = e.target.closest('[data-question]');",
+  "  var card = e.target.closest('article.card');",
+  "  post(dd, card, { text: dd.querySelector('textarea').value });",
+  '});',
 ].join('\n');
 
-// The whole page: one document with the look, the banner and the script that listens for pushes.
-export function pageHtml(): string {
+// The whole page: one document with the look, the banner and the script that listens for pushes and posts answers.
+export function pageHtml(token: string): string {
   return [
     '<!doctype html>',
     '<html lang="en">',
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<meta name="selfwind-token" content="${escapeHtml(token)}">`,
     '<title>Selfwind board</title>',
     '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;800&family=IBM+Plex+Mono:wght@500;600&display=swap">',
     '<style>',
@@ -232,6 +304,7 @@ export function pageHtml(): string {
     '<div class="wrap">',
     '<h1 class="brand">selfwind</h1>',
     '<p id="offline" class="offline" role="alert" hidden>The board cannot reach the daemon. It shows what it last got and comes back by itself when the daemon runs again.</p>',
+    '<div id="said" class="said" role="status" hidden></div>',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
     '</div>',
     '<script>',
