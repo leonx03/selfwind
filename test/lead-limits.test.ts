@@ -34,3 +34,14 @@ test('lead replaced: the plan rules of the lead skill say that a plan which chan
   assert.ok(at > rules && at < next, 'the rule stands in Plan rules');
   assert.ok(at > smallest && at < replan, 'the rule stands after the smallest change and before the re-plan rule');
 });
+
+test('lead open point: the lead skill says that an open point of the goal is settled from the code and asked about only when the code does not answer it', () => {
+  const lines = skill.replace(/\r\n/g, '\n').split('\n');
+  const line = '4. An open point that the goal names is yours to settle. Read the code first, and ask about it only when the code does not answer it and only the human can decide it. Never ask what the code answers.';
+  assert.equal(lines.filter((l) => l === line).length, 1, 'the line stands in the file exactly once');
+  const at = lines.indexOf(line);
+  const start = lines.indexOf('## Start');
+  const next = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+  assert.ok(start >= 0 && at > start && (next < 0 || at < next), 'the line stands in the section Start');
+  assert.ok(lines[at - 1]?.startsWith('3. Ask a question only when'), 'the line before it is the third step');
+});

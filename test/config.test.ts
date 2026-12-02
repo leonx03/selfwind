@@ -287,3 +287,35 @@ test('role list refused: models that is no object, a role that is not known and 
   assert.equal(two.config, null);
   assert.deepEqual(two.errors, ['models.planner must be a non-empty list of [model, effort] pairs', 'unknown key models.coder']);
 });
+
+test('intake list: without a list of its own the intake gets the list of the planner, and a list under models.intake is its own', () => {
+  const none = loadConfig(null).config;
+  assert.ok(none !== null);
+  assert.deepEqual(modelsOf(none, 'intake'), [['claude-fable-5-2', 'xhigh']]);
+  const plan = loadConfig('{"plan":["p","medium"]}').config;
+  assert.ok(plan !== null);
+  assert.deepEqual(modelsOf(plan, 'intake'), [['p', 'medium']]);
+  const planner = loadConfig('{"plan":["p","medium"],"models":{"planner":[["m2","max"],["m3","low"]]}}').config;
+  assert.ok(planner !== null);
+  assert.deepEqual(modelsOf(planner, 'intake'), [['m2', 'max'], ['m3', 'low']]);
+  const own = loadConfig('{"plan":["p","medium"],"models":{"planner":[["m2","max"]],"intake":[["i1","high"],["i2","low"]]}}');
+  assert.deepEqual(own.errors, []);
+  assert.ok(own.config !== null);
+  assert.deepEqual(modelsOf(own.config, 'intake'), [['i1', 'high'], ['i2', 'low']]);
+  assert.deepEqual(modelsOf(own.config, 'planner'), [['m2', 'max']]);
+  assert.deepEqual(own.config.models, { planner: [['m2', 'max']], intake: [['i1', 'high'], ['i2', 'low']] });
+  const other = loadConfig('{"models":{"intake":[["i1","high"]]}}').config;
+  assert.ok(other !== null);
+  assert.deepEqual(modelsOf(other, 'planner'), [['claude-fable-5-2', 'xhigh']]);
+  assert.deepEqual(modelsOf(other, 'lead'), DEFAULT_LADDER);
+  assert.deepEqual(modelsOf(other, 'builder'), DEFAULT_LADDER);
+  assert.deepEqual(modelsOf(other, 'reviewer'), DEFAULT_LADDER.slice(1));
+});
+
+test('intake refused: models.intake that is no list of pairs is refused with a line that names it', () => {
+  for (const v of ['[]', '{}', '[["m1"]]', '[["m1","extreme"]]', '"m1"', 'null']) {
+    const { config, errors } = loadConfig(`{"models":{"intake":${v}}}`);
+    assert.equal(config, null, v);
+    assert.deepEqual(errors, ['models.intake must be a non-empty list of [model, effort] pairs'], v);
+  }
+});

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 export interface Config {
   ladder: [string, string][];
   plan: [string, string];
-  models: { planner?: [string, string][]; lead?: [string, string][]; builder?: [string, string][]; reviewer?: [string, string][] };
+  models: { planner?: [string, string][]; intake?: [string, string][]; lead?: [string, string][]; builder?: [string, string][]; reviewer?: [string, string][] };
   deadlines: { build: number; test: number; review: number; use: number; suite: number; plan: number };
   window_ms: number;
   gates: string[];
@@ -15,14 +15,14 @@ export interface Config {
   suite: string[] | null;
 }
 
-export type ModelRole = 'planner' | 'lead' | 'builder' | 'reviewer';
+export type ModelRole = 'planner' | 'intake' | 'lead' | 'builder' | 'reviewer';
 
 export const CONFIG_FILE = 'selfwind.config.json';
 export const GATES: readonly string[] = ['merge', 'release'];
 
 const KEYS = ['ladder', 'plan', 'models', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
 const DEADLINE_KEYS = ['build', 'test', 'review', 'use', 'suite', 'plan'];
-const ROLE_KEYS = ['planner', 'lead', 'builder', 'reviewer'];
+const ROLE_KEYS = ['planner', 'intake', 'lead', 'builder', 'reviewer'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^[A-Za-z0-9._[\]-]+$/;
 const MAX_MS = 2147483647;
@@ -78,6 +78,7 @@ function isPair(v: unknown): v is [string, string] {
 export function modelsOf(config: Config, role: ModelRole): [string, string][] {
   const own = config.models[role];
   if (own !== undefined) return own;
+  if (role === 'intake') return modelsOf(config, 'planner');
   if (role === 'planner') return [config.plan];
   if (role === 'reviewer' && config.ladder.length > 1) return config.ladder.slice(1);
   return config.ladder;

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSession } from '../adapters/claude-code-open.ts';
@@ -24,30 +24,11 @@ export function bodyOf(text: string): string {
   return lines.slice(marks[1] + 1).join('\n').trim();
 }
 
-function numbersIn(dir: string): number[] {
-  if (!existsSync(dir)) return [];
-  const found: number[] = [];
-  for (const name of readdirSync(dir)) {
-    const m = /^(\d{4})-/.exec(name);
-    if (m) found.push(Number(m[1]));
-  }
-  return found;
-}
-
-// The next free plan number of a repo, as four digits.
-export function nextNumber(root: string): string {
-  const taken = [...numbersIn(join(root, 'plans')), ...numbersIn(join(root, '.selfwind', 'drafts'))];
-  const next = Math.max(0, ...taken) + 1;
-  return String(next).padStart(4, '0');
-}
-
 // The first message of a plan session: the plan skill, then the session brief.
 export function opening(root: string, idea: string): string {
   const skill = readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8');
-  const number = nextNumber(root);
-  const form = join(SELFWIND, 'skills', 'lead', 'SKILL.md');
-  const bin = BIN;
   const ideaLines = ['## Idea', '', idea, ''];
+  const bin = BIN;
   const brief = [
     '# Session brief',
     '',
@@ -55,12 +36,7 @@ export function opening(root: string, idea: string): string {
     '## This repo',
     '',
     `- Root: ${root}`,
-    `- Next plan number: ${number}`,
-    `- Draft file: .selfwind/drafts/${number}-<short name>.md`,
-    '- Short name: lower-case letters, digits and hyphens, starting with a letter or a digit',
-    `- Plan form file: ${form}`,
-    `- Check command: node ${bin} check <draft file>`,
-    `- Add command: node ${bin} add <draft file>`,
+    `- Start command: node ${bin} start "<goal>"`,
   ];
   return `${bodyOf(skill)}\n\n${brief.join('\n')}\n`;
 }
@@ -75,9 +51,8 @@ export async function planSession(opts: { root: string; idea: string; print?: bo
   if (text.length > MAX_PROMPT) throw new Error('the idea is too long for one command line: put it in a file and name the file in the idea');
   const { config, errors } = readConfig(opts.root);
   if (config === null) throw new Error(errors.join('; '));
-  mkdirSync(join(opts.root, '.selfwind', 'drafts'), { recursive: true });
   const open: Open = opts.open ?? openSession;
-  const [model, effort] = modelsOf(config, 'planner')[0];
+  const [model, effort] = modelsOf(config, 'intake')[0];
   return open({ prompt: text, cwd: opts.root, model, effort });
 }
 

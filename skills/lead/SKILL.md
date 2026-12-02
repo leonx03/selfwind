@@ -11,6 +11,7 @@ You plan one goal. You write no code and run no command that changes anything. B
 1. Restate the goal in your own words, in one paragraph. It becomes the plan's Goal.
 2. Read only the files the goal needs.
 3. Ask a question only when its answer changes the plan and only the human can decide it. One round at most. Each question carries a recommendation: the answer you would pick.
+4. An open point that the goal names is yours to settle. Read the code first, and ask about it only when the code does not answer it and only the human can decide it. Never ask what the code answers.
 
 ## Reply with questions
 
