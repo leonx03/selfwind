@@ -31,7 +31,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - Imports carry the `.ts` extension, stand on one line each and use single quotes: `scripts/build.ts` rewrites such lines for the package. Type-only imports use `import type`.
   - The page's CSS and script are plain text inside `src/board.ts`. No `${` reaches a template literal unless you mean it. The script is classic browser JavaScript: no modules, no imports, no template literals, no arrow functions.
   - Tests use `node:test` and `node:assert/strict`. A test builds its fixtures in a fresh directory under `os.tmpdir()` and removes it. A test file imports nothing from another test file.
-  - Each criterion has exactly one test. Its name starts with the pattern of the criterion's `test` command, and no other test name in that file contains that pattern. Every rule of a task section is asserted in the test that stands in brackets behind it.
+  - Each criterion has exactly one test. Its name starts with the pattern of the criterion's `test` command, and no other test name in that file contains that pattern. Every rule of a task section is asserted in the test that stands in brackets behind it, unless the section says why no test can tell it apart.
   - Child processes start from an argv array, never through a shell.
   - No secret-shaped literal in the repo, tests included. A test token is a plain word like `tok`. Everything is in English.
 - Work rules for every task:
@@ -126,7 +126,7 @@ on this PC only, at
     - `main` prints the answered line, the action lines, then the ready line (after `handOver`) or the open questions. `PLAN_ID` is a private const there.
     - `ActionResult` is `{ id, scripted, steps }`, where `steps` comes from `stepLines` in `src/actions.ts`.
   - `src/signal.ts`: `readyLine(planId, 'daemon')` gives `ready <plan>: the daemon carries it on`.
-  - `src/repos.ts`: `readRepos(home)` throws when the list cannot be read. `sameRepo(a, b)` compares paths without case on Windows.
+  - `src/repos.ts`: `readRepos(home)` throws when the list cannot be read. `sameRepo(a, b)` compares paths without case on Windows and exactly elsewhere, with no other normalising.
   - `src/align.ts`: `readQuestions`, `writeQuestions` and `Question`. `src/ledger.ts`: `ledgerFile(root)` is `<root>/.selfwind/ledger.jsonl`.
   - `src/boardserver.ts`:
     - `startBoard(opts)` has a route `Map` keyed `'<METHOD> <pathname>'`, with `GET /`, `GET /board` and `GET /events`, and `send(res, status, type, body)`. Every answer has `Cache-Control: no-store`. A path with a route under another method gives 405, and an unknown path gives 404.
@@ -142,7 +142,7 @@ on this PC only, at
     - `daemon` is assigned after the board starts. A closure that reads `daemon?.` at call time sees it.
   - `src/daemon.ts`: `wake()` sets `woken` and ends the wait of an idle daemon, so the next round starts at once.
   - `src/cmd/queue.ts`: `queue --one` carries only Ready and Building plans and prints `nothing to carry` otherwise, which the daemon does not log. A plan with an open question is Needs answer, so it is skipped. Once no question is open, the queue carries it and ships a plan that `shipOnBranch` made done.
-  - `test/daemon-cmd.test.ts` has the helpers `makeRepo`, `settings`, `shipOnBranch`, `homeDir`, `cliEnv`, `runCli`, `removeDir`, `waitUntil`, `within`, `startDaemonCli(home, port)` and `stopDaemon(child)`.
+  - `test/daemon-cmd.test.ts` has the helpers `makeRepo`, `settings`, `shipOnBranch`, `homeDir`, `cliEnv`, `runCli`, `removeDir`, `waitUntil`, `within`, `boardUrl(out)`, `startDaemonCli(home, port)` and `stopDaemon(child)`. `startDaemonCli` spawns the daemon with a fixed `timeout: 60000`, so the child is killed 60 s after its start.
   - `test/commands-doc.test.ts` holds `docs/commands.md` line for line in `DOC`. `test/readme-top.test.ts` holds `README.md` from line 22 on in `REST`.
   - `plans/0027-manual-actions-a-plan-can-name-steps.md` and `plans/0033-board-part-1-of-5-the-page-read-only.md` have no `## Replaced` section yet. A task that adds a Replaced line adds `## Replaced` as the last section of that file, after a blank line, in the form that `src/replaced.ts` reads.
 
@@ -167,11 +167,13 @@ export function pageHtml(token: string): string
 ```
 
 Controls (`board controls`):
-- In a Needs answer card, each question's `<dt>…</dt><dd>…</dd>` is followed by one `<dd class="answer" data-question="<escaped q.id>">`. It holds, in this order:
-  - `<button type="button" class="follow" data-act="follow">Follow advice</button>`;
-  - ` <button type="button" class="reply" data-act="open">Answer</button>`;
-  - `<form class="reply-form" hidden>`, holding `<textarea name="text" rows="3" aria-label="Your answer to <escaped q.id>"></textarea>`, `<button type="submit" class="send">Send</button>` and ` <button type="button" class="reply" data-act="cancel">Cancel</button>`, and then `</form>`;
-  - `<p class="refused" role="alert" hidden></p>`.
+- In a Needs answer card, each question's `<dt>…</dt><dd>…</dd>` is followed by one `<dd class="answer">`. For the question id `q1` it is exactly this text, on one line, with no other whitespace than the spaces shown:
+
+  ```text
+  <dd class="answer" data-question="q1"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to q1"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>
+  ```
+
+  For another id, both places that hold `q1` hold `escapeHtml(q.id)` instead.
 - A Ready or Building card holds no `<button`. A Needs answer card without questions (an unreadable questions file) holds no `<button` either.
 
 Page (`board controls`):
@@ -204,12 +206,12 @@ Script (`board script`). It is classic JavaScript and uses only these DOM calls,
 - `board.querySelector('form:not([hidden])')`.
 - The properties `hidden`, `disabled`, `value`, `textContent` and `innerHTML`, `focus()`, `e.preventDefault()`, `fetch` and `JSON`.
 
-Behaviour:
-- **A push.** `events.onmessage` sets `offline.hidden = true`. When `board.querySelector('form:not([hidden])')` gives an element, it keeps `e.data` as the held fragment. Otherwise it sets `board.innerHTML = e.data`. `events.onerror` shows `offline`.
+Behaviour (`board script`):
+- **A push.** `events.onmessage` sets `offline.hidden = true`. When `board.querySelector('form:not([hidden])')` gives an element, it keeps `e.data` as the held fragment. Otherwise it sets `board.innerHTML = e.data`. `events.onerror` sets `offline.hidden = false`.
 - **Showing the held fragment.** "Show the held fragment" means: when one is held, set `board.innerHTML` to it and drop it.
 - **A click on `data-act="follow"`.** It posts `{ repo, plan, question, accept: true }`. `repo` and `plan` are `data-repo` and `data-id` of the card, and `question` is `data-question` of the `dd`.
-- **A click on `data-act="open"`.** It shows the `dd`'s form and focuses its textarea.
-- **A click on `data-act="cancel"`.** It hides the form, empties the textarea and shows the held fragment.
+- **A click on `data-act="open"`.** It shows the `dd`'s form and calls `focus()` on its textarea.
+- **A click on `data-act="cancel"`.** It hides the form, sets the textarea's `value` to `''` and shows the held fragment.
 - **A submit.** It calls `e.preventDefault()` and posts `{ repo, plan, question, text: <textarea value> }`.
 - **A post:**
   - It sets `disabled = true` on each button of the `dd`.
@@ -220,22 +222,29 @@ Behaviour:
 
 Tests in `test/board.test.ts`:
 - `board controls`:
-  - A Needs answer card with questions `q1` and `a<b`: each has its `dd class="answer"` with the escaped `data-question`, both buttons, the hidden form with its textarea, Send and Cancel, and the hidden `.refused`, in this order.
+  - A Needs answer card with questions `q1` and `a<b`: right after the `<dt>…</dt><dd>…</dd>` of each, the card holds its `dd class="answer"` exactly as the text above. For `a<b` that is the text with `a&lt;b` in both places that hold `q1`. The test writes both expected texts out literally.
   - Ready and Building cards, and a Needs answer card without questions, hold no `<button`.
   - `pageHtml('t&k')` holds `<meta name="selfwind-token" content="t&amp;k">` and the `said` div after the `offline` paragraph and before `<main`.
   - Every CSS selector above is there.
 - `board script`:
-  - Setup: the script body is taken from `pageHtml('tok')` and run with `vm.runInNewContext`. The context holds fakes for `document`, `EventSource` (which records its instance), `location` (`{ search: '' }`), `JSON` and `fetch` (which records its calls and resolves with `{ json: () => Promise.resolve(reply) }`).
-  - The fake card has `data-repo` `C:\r` and `data-id` `0001-a`. The fake `dd` has `data-question` `q1`, a form, a textarea, a `.refused` and three buttons.
+  - Setup: the script body is taken from `pageHtml('tok')` and run with `vm.runInNewContext`. The context holds fakes for `document`, `EventSource` (which records its instance), `location` (`{ search: '' }`), `JSON` and `fetch`. The fake `fetch` records its calls. It resolves with `{ json: () => Promise.resolve(reply) }` for the reply that the test sets, or rejects when the test sets it to reject. The test lets pending promises settle (for example with `await new Promise((r) => setImmediate(r))`) before it asserts on a reply.
+  - The fake card has `data-repo` `C:\r` and `data-id` `0001-a`. The fake `dd` has `data-question` `q1`, a form (hidden at first), a textarea that counts its `focus()` calls, a `.refused` and three buttons. The fake `board.querySelector('form:not([hidden])')` gives the form when its `hidden` is false and `null` otherwise. Each fake event's `preventDefault` counts its calls.
+  - Push:
+    - `events.onerror()` sets `offline.hidden` to false.
+    - `events.onmessage({ data: 'P' })` with the form hidden sets `offline.hidden` to true and `board.innerHTML` to `P`.
   - Follow advice:
     - A click whose target's `closest('button[data-act]')` gives the follow button calls `fetch` once with `'/answer'`, method `POST`, `Content-Type` `application/json` and `X-Selfwind-Token` `tok`. The parsed body is `{ repo: 'C:\\r', plan: '0001-a', question: 'q1', accept: true }`.
     - Each button is disabled. After the reply `{ ok: true, said: 'answered 0001-a q1', steps: ['scripted x', 'start it yourself: selfwind act 0001-a x'] }`, `said.textContent` is those three lines joined by `\n`, and `said.hidden` is false.
   - Answer:
-    - A click on `open` shows the form.
-    - A push of `X` while the form is open leaves `board.innerHTML` as it was.
-    - A submit with the textarea value `no, later` posts a body with `text: 'no, later'` and no `accept`.
+    - A click on `open` sets the form's `hidden` to false and calls the textarea's `focus()` once.
+    - A push of `X` while the form is open leaves `board.innerHTML` as `P`.
+    - A submit with the textarea value `no, later` calls `preventDefault` once and posts a body with `text: 'no, later'` and no `accept`.
     - The reply `{ ok: false, reason: 'already answered: q1' }` sets `.refused` to that text, visible, and turns the buttons back on.
-    - A click on `cancel` hides the form, and `board.innerHTML` becomes `X`.
+    - A second submit with `fetch` set to reject sets `.refused` to `The board cannot reach the daemon.`, visible, and turns the buttons back on.
+    - A click on `cancel` hides the form, sets the textarea's `value` to `''`, and `board.innerHTML` becomes `X`.
+  - Answer that goes through:
+    - A click on `open`, then a push of `Y`, leaves `board.innerHTML` as `X`.
+    - A submit with the reply `{ ok: true, said: 'answered 0001-a q1', steps: [] }` hides the form, sets `board.innerHTML` to `Y` and `said.textContent` to `answered 0001-a q1`.
 
 ### t2
 
@@ -254,32 +263,37 @@ export const MAX_BODY = 65536;
 ```
 
 - **The token.** `token` is `randomBytes(32).toString('hex')`, made once per `startBoard`. `GET /` gives `opts.page(token)`. (`server answer`)
-- **The host check, on every route.** It runs before the route lookup. The lower-cased `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`, where `<port>` is the listening port. Otherwise the answer is 403 `forbidden: unknown host`, `text/plain`, with no-store. (`server host`)
-- **`POST /answer`** is in the route map only when `opts.answer` is given. Without it, `POST /answer` is 404. Each of its answers is `application/json; charset=utf-8` with no-store and no `Access-Control-*` header. The checks run in this order (`server guard`):
-  1. `Origin` must equal `http://` plus the `Host` header. Otherwise: 403 `{ ok: false, reason: 'forbidden: the request does not come from the board page' }`.
-  2. `X-Selfwind-Token` must have the token's length and match it under `timingSafeEqual`. Otherwise: the same 403.
+- **The host check, on every route.** It runs before the route lookup, so it also covers `/events`, a path with no route and a path under another method. The lower-cased `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`, where `<port>` is the listening port. Otherwise the answer is 403 `forbidden: unknown host`, `text/plain`, with no-store. (`server host`)
+- **`POST /answer`** is in the route map only when `opts.answer` is given. Without it, `POST /answer` is 404. Each of its answers is `application/json; charset=utf-8` with no-store and no `Access-Control-*` header (`server answer` and `server guard` assert this on each answer they get). The checks run in this order (`server guard`):
+  1. `Origin` must equal `http://` plus the request's own `Host` header, whichever of the two allowed names it holds. Otherwise: 403 `{ ok: false, reason: 'forbidden: the request does not come from the board page' }`.
+  2. `X-Selfwind-Token` must have the token's length and match it under `timingSafeEqual`. Otherwise, also for a token of another length: the same 403.
   3. The media type of `Content-Type`, before any `;`, trimmed and lower-cased, must be `application/json`. Otherwise: 415 `{ ok: false, reason: 'a request must be JSON' }`.
   4. A body over `MAX_BODY` bytes gives 413 `{ ok: false, reason: 'the request is too large' }`. A body that does not parse as JSON gives 400 `{ ok: false, reason: 'the request is not JSON' }`.
   5. `const reply = await opts.answer(body)`. The answer is 200 with the reply when `reply.ok === true`, and 409 with the reply otherwise. After 200 the server calls `changed()`. (`server answer`)
 - No request that fails a check reaches `opts.answer`. `OPTIONS /answer` gives 405 with no `Access-Control-*` header. (`server guard`)
 - Nothing else changes. The tests of part 1 stay as they are: their `page: () => …` still works.
 
-Tests in `test/boardserver.test.ts`. A post with a wrong `Host` goes through `node:http` `request`, because `fetch` sets `Host` itself:
+Tests in `test/boardserver.test.ts`. A request with a `Host` other than the one `fetch` sets goes through `node:http` `request`, because `fetch` sets `Host` itself. "No `Access-Control-*` header" means that no response header name starts with `access-control-`.
 - `server answer`:
   - Setup: `debounceMs` 50, a page that echoes its token, a fragment whose text the test sets, and an `answer` that records each body and gives the reply that the test sets.
   - `GET /` holds `board.token`, which matches `/^[0-9a-f]{64}$/`. A second server has another token.
   - A stream is open with its first event read. The text changes, and a post with the right `Origin`, the token and JSON gives 200 with the reply `{ ok: true, said: 's', steps: [] }`. The handler got the parsed body. An event with the new text comes within 3 s without a call of `changed()` by the test.
+  - A post with `Content-Type: Application/JSON; charset=utf-8`, all else right, gives 200 and reaches the handler.
+  - A post through `node:http` with `Host: localhost:<port>`, `Origin: http://localhost:<port>`, the token and JSON gives 200 and reaches the handler.
   - A reply `{ ok: false, reason: 'r' }` gives 409 with that JSON.
+  - Each answer of `POST /answer` above has `content-type` `application/json; charset=utf-8`, `cache-control` `no-store` and no `Access-Control-*` header.
   - A server without `answer` gives 404 for `POST /answer`.
 - `server guard`: each of these leaves the handler uncalled:
-  - no token, or a wrong token of the right length: 403 with the reason above;
+  - no token, a wrong token of the right length, the token `tok`, or the token with one more `0` at its end: 403 with the reason above;
   - no `Origin`, or `Origin` `http://evil.example`: 403;
+  - through `node:http`, `Host: localhost:<port>` with `Origin: http://127.0.0.1:<port>`: 403;
   - `Content-Type` `text/plain`: 415;
   - a body of `MAX_BODY + 1` bytes: 413;
   - `{` as body: 400;
-  - `OPTIONS /answer`: 405 with no `access-control-allow-origin`.
+  - each of the answers above has `content-type` `application/json; charset=utf-8`, `cache-control` `no-store` and no `Access-Control-*` header;
+  - `OPTIONS /answer`: 405 with no `Access-Control-*` header.
 - `server host`:
-  - `GET /` and a `POST /answer` that is right in all else, both sent with `Host: evil.example:<port>`, give 403 `forbidden: unknown host`. The body of `GET /` does not hold the token, and the handler was not called.
+  - Each of `GET /`, `GET /board`, `GET /events`, `GET /nope`, `POST /` and a `POST /answer` that is right in all else, sent with `Host: evil.example:<port>`, gives 403 `forbidden: unknown host` with `content-type` `text/plain` and ends its body. `GET /` with `Host: 127.0.0.1:<port + 1>` gives the same 403. The body of `GET /` does not hold the token, and the handler was not called.
   - `GET /` with `Host: localhost:<port>` gives 200.
 
 ### t3
@@ -309,8 +323,10 @@ export function boardAnswer(home: string, body: unknown, wake: () => void, now?:
 `boardAnswer` checks in this order. The first that fails gives `{ ok: false, reason }`, writes nothing and does not call `wake` (`board answer refuses`):
 1. `body` is an object whose keys are exactly `repo`, `plan` and `question` (all strings) plus either `accept`, which is `true`, or `text`, which is a string. Otherwise the reason is `the request names repo, plan, question and either accept or text`.
 2. `plan` matches `PLAN_ID`, else `invalid plan id: <plan>`. `question` matches `PLAN_ID`, else `invalid question id: <question>`.
-3. When `readRepos(home)` throws, the reason is `cannot read the repo list: <message>`. When no listed repo is `sameRepo` with `repo`, it is `not on the repo list: <repo>`. The root is the listed repo's `path`, not the posted text.
+3. When `readRepos(home)` throws, the reason is `cannot read the repo list: <message>`. When no listed repo is `sameRepo` with `repo`, it is `not on the repo list: <repo>`.
 4. `answer({ root, planId: plan, questionId: question, text: accept ? null : text, now })`. A refusal gives its `detail` as the reason, and a throw gives its message.
+
+The root in step 4 is the listed repo's `path`, not the posted text. No test can tell the two apart: `sameRepo` matches only a text that differs from the listed path in letter case on Windows, where both name the same directory, so both write the same files. The reviewer checks this rule in the code.
 
 On `answered` (`board answer same`, `board answer wakes`, `board answer action`):
 - `steps` is `actionLines(plan, r.action)` when there is an action, and `[]` when there is none.
@@ -325,25 +341,31 @@ Tests in `test/boardanswer.test.ts`. Each one has:
 
 The command runs as `node bin/selfwind.ts answer …` with `cwd` Y and `HOME`/`USERPROFILE` set to the fresh home (no daemon runs there). Questions are compared with `answered_at` set to 0, and ledger lines with `at` set to 0.
 - `board answer same`:
-  - With one open question `q1` (recommendation `yes`), `boardAnswer` with `accept: true` on X and the command `answer a q1 --accept` on Y leave equal questions files and equal ledgers. The ledger has one line, `kind` `touch` and `what` `answer q1`.
-  - With fresh twins, `text: 'no, later'` and the command `answer a q1 no, later` leave them equal too, with the answer `no, later`.
+  - With one open question `q1` (recommendation `yes`), `boardAnswer` with `accept: true` on X and the command `answer a q1 --accept` on Y leave equal questions files and equal ledgers. The ledger has one line, `kind` `touch` and `what` `answer q1`. The reply's `steps` equals `[]`.
+  - With fresh twins, `text: 'no, later'` and the command `answer a q1 no, later` leave them equal too, with the answer `no, later`. The reply's `steps` equals `[]`.
 - `board answer refuses`:
+  - X also holds `plans/b.questions.json` with the text `{`.
   - Each of these gives `ok: false`, with the reason named above or `answer()`'s detail:
     - a body that is not an object;
     - a body with both `accept` and `text`;
+    - a body with an extra key `x: 1` beside a good answer;
+    - a body without `question`;
+    - a body with `repo: 1`;
+    - a body with `text: 5`;
     - `accept: false`;
     - the plan `../a`;
     - the question `Q 1`;
     - an unlisted repo (Y);
     - a home whose `repos.json` holds `{`;
     - the unknown question `q9`;
+    - the plan `b`, whose questions file cannot be read: the reason equals the message of the error that `answer({ root: X, planId: 'b', questionId: 'q1', text: null })` throws, caught by the test;
     - an answer to `q1` after it was answered (reason `already answered: q1`);
     - `text: '  '`.
-  - After each, the questions file of X keeps its bytes from before that call. Before the one good answer there is no ledger, and the wake count stays 0.
+  - After each, the questions files of X keep their bytes from before that call. Before the one good answer there is no ledger, and the wake count stays 0.
   - The listed path written with other letter case passes on Windows only. The test asserts it only when `process.platform === 'win32'`.
 - `board answer wakes`:
-  - Two open questions `q1` and `q2`. Answering `q1` gives `said` `answered a q1; still open: q2`, and `wake` is not called.
-  - Answering `q2` gives `answered a q2; ready a: the daemon carries it on`, and `wake` is called once.
+  - Two open questions `q1` and `q2`. Answering `q1` gives `said` `answered a q1; still open: q2` and `steps` `[]`, and `wake` is not called.
+  - Answering `q2` gives `answered a q2; ready a: the daemon carries it on` and `steps` `[]`, and `wake` is called once.
 - `board answer action`:
   - A question `action-deploy` with an action `deploy` (steps: a run of `echo hi`, then an open of `https://example.invalid/x` with no fill).
   - The board answer `text: 'script it'` writes `plans/a.actions.json` equal to the twin's after `answer a action-deploy script it`. `steps` equals `['scripted a deploy: plans/a.actions.json', 'start it yourself: selfwind act a deploy']`, written out literally.
@@ -357,22 +379,25 @@ The command runs as `node bin/selfwind.ts answer …` with `cwd` Y and `HOME`/`U
 - `startBoard` also gets `answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); })`, written on the line that holds `watched: () => boardDirs(home)`. That line keeps `page: pageHtml`, the fragment and `watched`. (`board answer entry`)
 - It imports `boardAnswer` from `src/boardanswer.ts`.
 
-A new test at the end of `test/daemon-cmd.test.ts`. No test that exists changes. Timeout 120000.
-- `board answer entry`:
+`test/daemon-cmd.test.ts` changes in two places only:
+- The helper `startDaemonCli` gets an optional third parameter, `timeoutMs = 60000`, which it passes as the spawn `timeout` in place of the fixed `60000`. Its existing calls stay as they are, so no test that exists changes.
+- A new test at the end of the file.
+
+The new test `board answer entry` has the test timeout 230000:
   - Setup:
     - a fresh home;
     - repo R from `makeRepo(settings().files)` with `shipOnBranch(R, 'a', 'a1')`, then `writeQuestions(R, 'a', [{ id: 'q1', question: 'Ship it?', recommendation: 'yes', answer: null, asked_at: 0, answered_at: null }])`, left uncommitted;
     - repo S from `makeRepo({ 'README.md': 'x\n' })`;
     - the list `[{ path: R, branch: <R's branch> }, { path: S, branch: 'other' }]`.
 
-    The daemon starts with `startDaemonCli(home, '0')`.
+    The daemon starts with `startDaemonCli(home, '0', 200000)`. Its kill timeout of 200 s outlasts every wait of the test together (60 s for the lines, 10 s for the event, up to 30 s for `status --all`, 60 s for the ship).
   - The test waits for the lines `board: http://127.0.0.1:<n>/` and `skipped <S>: on <S's branch>, ships to other`, within 60 s. The second line comes after R's first queue run of the round, so the daemon is idle for 300 s from then on.
   - It reads the token from `GET <url>` with `/<meta name="selfwind-token" content="([0-9a-f]{64})">/`. It opens `<url>events` and reads the first event, which holds `data-id="a" data-state="Needs answer"`.
   - A post to `<url>answer` with the right `Origin` and JSON but no token gives 403. The questions file of R keeps its bytes, and `R/.selfwind/ledger.jsonl` does not exist.
   - A post with `Origin` (the url without its last `/`), `X-Selfwind-Token`, `Content-Type: application/json` and `{ repo: R, plan: 'a', question: 'q1', accept: true }` gives 200, with `ok` true and a `said` that starts with `answered a q1; ready a`.
   - `readQuestions(R, 'a')` gives `q1` the answer `yes` and a number as `answered_at`. The ledger of R holds exactly one line with `kind` `touch`, `plan` `a` and `what` `answer q1`.
   - Within 10 s an event comes in which no card has `data-id="a" data-state="Needs answer"`. `selfwind status --all` run with the same home has no line with `Needs answer` and `a`.
-  - Within 60 s stdout holds a line that starts with `<R>: shipped a `. No round would come for 300 s without the wake, so this line is the proof of it.
+  - Within 60 s stdout holds a line that starts with `<R>: shipped a `. No round would come for 300 s without the wake, so this line is the proof of it. The daemon is still alive while the test waits for it: the test asserts that its `exitCode` and `signalCode` are both `null` right before this wait starts.
   - `finally` stops the daemon with `stopDaemon` before it removes the home, R and S.
 
 ### t5
@@ -412,7 +437,7 @@ Early. The loop works, and Selfwind uses it to build itself: the newest plans in
 2. The driver does the rest in its fixed order: it builds each task in a scratch worktree, promotes the files the task owns, proves the criteria, has a fresh reviewer read the diff, runs the `use` command, and commits.
 3. The `use` command is the test `board answer entry`. It starts the real `bin/selfwind.ts daemon` with a throwaway home and two throwaway repos. It posts once without the token and checks that nothing was written. Then it posts as the page does and checks the questions file, the ledger, the push, `selfwind status --all` and the ship that the wake starts. The ship goes through the same path as the existing test `board taken`, so no session starts. If that ship is blocked by the uncommitted questions file, that is a finding to report, not a reason to commit the file.
 4. No browser runs. The test `board script` runs the page's script against fakes of exactly the DOM calls that t1 names. The owner sees the look the first time they open the board.
-5. The mutated run of `board answer entry` (no wake) waits up to 60 s for a ship that never comes. That is expected, and it stays inside the 300 s cap.
+5. The daemon of `board answer entry` is spawned with a kill timeout of 200 s, so it outlives all the waits of the test (at most 160 s together). The mutated run of `board answer entry` (no wake) waits up to 60 s for a ship that never comes, with the daemon still alive. That is expected, and the whole run stays inside the test's own 230 s timeout and the 300 s cap.
 6. This plan names no manual action: nothing in it needs a human.
 
 ## The proof
@@ -442,12 +467,12 @@ The reviewer gets the checkpoint's records and the diff, and answers:
 
 - Does each test really test its claim, and does each pin match its intent and change behaviour?
 - Can any request reach `opts.answer` without the right `Host`, the right `Origin`, the page's token and a small JSON body? Does any answer carry an `Access-Control-*` header?
-- Does the board call `answer()` of `src/cmd/answer.ts` rather than copy it, with the listed repo's path as root, never the posted text?
+- Does the board call `answer()` of `src/cmd/answer.ts` rather than copy it, with the listed repo's path as root, never the posted text? No test can tell these two apart, so this question is the check of that rule.
 - Does `selfwind answer` print exactly what it printed before? Do `test/answer.test.ts` and `test/action-question.test.ts` pass unchanged?
 - Does anything on the board run `selfwind act`, start a queue or a session, or knock the daemon's endpoint? Is the wake a direct `daemon?.wake()`, called only when no question stays open?
 - Is every text from disk or from a reply put in the page through `escapeHtml` or `textContent`, never `innerHTML`, except the pushed fragment?
 - Does every pinned text still stand exactly once? Do the three replaced ones have their lines under `## Replaced` in plans 0027 and 0033, in the same commit?
-- Does `--once` print exactly what it printed before? Did a test that exists change anywhere but in `board page`, `DOC` and `REST`?
+- Does `--once` print exactly what it printed before? Did a test that exists change anywhere but in `board page`, `DOC` and `REST`? Do the existing calls of `startDaemonCli` still pass two arguments and keep the 60 s timeout?
 - Does any test start a daemon without a fresh home and `SELFWIND_BOARD_PORT=0`, or leave a process, server or directory behind?
 - Did anything change outside the owned files, and is anything in the diff secret-shaped?
 
