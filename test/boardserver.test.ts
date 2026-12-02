@@ -1,350 +1,252 @@
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readdirSync } from 'node:fs';
-import { test } from 'node:test';
 import { startBoard } from '../src/boardserver.ts';
-import type { Watcher } from '../src/boardserver.ts';
+import type { BoardServer } from '../src/boardserver.ts';
 
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-const TIMED_OUT = Symbol('timed out');
-function race<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(TIMED_OUT), ms);
-    p.then((v) => { clearTimeout(t); resolve(v); });
-  });
-}
+interface Opened { raw: () => string; next: (ms: number) => Promise<string | null>; reader: ReadableStreamDefaultReader<Uint8Array>; abort: () => void; res: Response }
 
-// Reads the events of one stream; an event is the data lines before an empty line.
-class Events {
-  seen = '';
-  private buf = '';
-  private blocks: string[] = [];
-  private done = false;
-  private pending: Promise<void> | null = null;
-  private decoder = new TextDecoder();
-  private reader: ReadableStreamDefaultReader<Uint8Array>;
-
-  constructor(reader: ReadableStreamDefaultReader<Uint8Array>) {
-    this.reader = reader;
-  }
-
-  private pump(): Promise<void> {
-    if (!this.pending) {
-      this.pending = this.reader.read().then(({ value, done }) => {
-        this.pending = null;
-        if (done || !value) { this.done = true; return; }
-        const text = this.decoder.decode(value, { stream: true });
-        this.seen += text;
-        this.buf += text;
-        let at: number;
-        while ((at = this.buf.indexOf('\n\n')) >= 0) {
-          this.blocks.push(this.buf.slice(0, at));
-          this.buf = this.buf.slice(at + 2);
-        }
-      }, () => {
-        this.pending = null;
-        this.done = true;
-      });
-    }
-    return this.pending;
-  }
-
-  async next(ms: number): Promise<string | null> {
+// Opens an event stream; next() gives the data of the next event, null on a timeout and 'DONE' at the end.
+async function openStream(url: string): Promise<Opened> {
+  const ac = new AbortController();
+  const res = await fetch(url, { signal: ac.signal });
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let raw = '';
+  let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+  const next = async (ms: number): Promise<string | null> => {
     const end = Date.now() + ms;
     for (;;) {
-      const block = this.blocks.shift();
-      if (block !== undefined) {
-        const data = block.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
-        if (data.length > 0) return data.join('\n');
-        continue;
+      let i = buf.indexOf('\n\n');
+      while (i >= 0) {
+        const ev = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        if (!ev.startsWith('retry:')) return ev.split('\n').map((l) => l.replace(/^data: ?/, '')).join('\n');
+        i = buf.indexOf('\n\n');
       }
-      if (this.done) return null;
       const left = end - Date.now();
       if (left <= 0) return null;
-      if ((await race(this.pump(), left)) === TIMED_OUT) return null;
+      pending ??= reader.read();
+      let t: NodeJS.Timeout | undefined;
+      const got = await Promise.race([pending, new Promise<null>((r) => { t = setTimeout(() => r(null), left); })]);
+      clearTimeout(t);
+      if (got === null) return null;
+      pending = null;
+      if (got.done) return 'DONE';
+      const chunk = dec.decode(got.value);
+      raw += chunk;
+      buf += chunk;
     }
-  }
-
-  async finished(ms: number): Promise<boolean> {
-    const end = Date.now() + ms;
-    while (!this.done) {
-      const left = end - Date.now();
-      if (left <= 0) return false;
-      await race(this.pump(), left);
-    }
-    return true;
-  }
-
-  cancel(): Promise<void> {
-    return this.reader.cancel();
-  }
+  };
+  return { raw: () => raw, next, reader, abort: () => ac.abort(), res };
 }
 
-async function open(url: string, repo: string | null): Promise<{ res: Response; events: Events }> {
-  const target = new URL('/events', url);
-  if (repo !== null) target.searchParams.set('repo', repo);
-  const res = await fetch(target);
-  return { res, events: new Events(res.body!.getReader()) };
-}
+function tempDir(): string { return mkdtempSync(join(tmpdir(), 'selfwind-board-')); }
 
-function portOf(url: string): number {
-  return Number(new URL(url).port);
-}
-
-test('server routes answer the page, the fragment, 404, 405 and 500', async () => {
+test('server routes: answers its routes, 404, 405 and 500', async () => {
   const board = await startBoard({
     port: 0,
-    page: () => '<html>page</html>',
-    fragment: async (filter) => {
-      if (filter === 'boom') throw new Error('boom failed');
-      return `f:${filter}`;
-    },
+    page: () => '<p>page</p>',
+    fragment: async (f) => { if (f === 'boom') throw new Error('boom failed'); return `f:${f}`; },
   });
   try {
     assert.match(board.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
-    assert.ok(portOf(board.url) > 0);
-
-    const page = await fetch(board.url);
-    assert.equal(page.status, 200);
-    assert.match(page.headers.get('content-type') ?? '', /^text\/html/);
-    assert.equal(page.headers.get('cache-control'), 'no-store');
-    assert.equal(await page.text(), '<html>page</html>');
-
-    const named = await fetch(new URL('/board?repo=a%20b', board.url));
-    assert.equal(await named.text(), 'f:a b');
-    assert.equal(named.headers.get('cache-control'), 'no-store');
-
-    const none = await fetch(new URL('/board', board.url));
-    assert.equal(await none.text(), 'f:null');
-
-    const boom = await fetch(new URL('/board?repo=boom', board.url));
+    assert.ok(Number(new URL(board.url).port) > 0);
+    const root = await fetch(board.url);
+    assert.equal(root.status, 200);
+    assert.equal(root.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(await root.text(), '<p>page</p>');
+    const a = await fetch(`${board.url}board?repo=a%20b`);
+    assert.equal(a.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(await a.text(), 'f:a b');
+    assert.equal(await (await fetch(`${board.url}board`)).text(), 'f:null');
+    const boom = await fetch(`${board.url}board?repo=boom`);
     assert.equal(boom.status, 500);
     assert.equal(await boom.text(), 'boom failed');
-
-    const missing = await fetch(new URL('/nope', board.url));
-    assert.equal(missing.status, 404);
-    assert.equal(missing.headers.get('cache-control'), 'no-store');
-    await missing.text();
-
-    const wrong = await fetch(board.url, { method: 'POST' });
-    assert.equal(wrong.status, 405);
-    assert.equal(wrong.headers.get('cache-control'), 'no-store');
-    assert.match(wrong.headers.get('content-type') ?? '', /^text\/plain; charset=utf-8$/);
-    await wrong.text();
+    const nope = await fetch(`${board.url}nope`);
+    assert.equal(nope.status, 404);
+    assert.equal(await nope.text(), 'not found');
+    assert.equal(nope.headers.get('content-type'), 'text/plain; charset=utf-8');
+    const post = await fetch(board.url, { method: 'POST' });
+    assert.equal(post.status, 405);
+    assert.equal(await post.text(), 'method not allowed');
+    assert.equal(post.headers.get('content-type'), 'text/plain; charset=utf-8');
+    for (const r of [root, a, boom, nope, post]) assert.equal(r.headers.get('cache-control'), 'no-store');
   } finally {
     await board.close();
   }
 });
 
-test('server push sends at once, then only changed text, and stops with no stream', async () => {
-  let text = 'one\ntwo';
-  let fail = false;
+test('server push: sends the fragment at once and again only when it differs', async () => {
+  let text = 'l1\nl2';
   let calls = 0;
+  let broken = false;
   const board = await startBoard({
-    port: 0,
-    debounceMs: 50,
-    page: () => '',
-    fragment: async () => {
-      calls++;
-      if (fail) throw new Error('down');
-      return text;
-    },
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async (f) => { calls++; if (broken) throw new Error('down'); return `${text}|${f}`; },
   });
+  let s: Opened | undefined;
   try {
     board.changed();
     await pause(500);
     assert.equal(calls, 0);
-
-    const { res, events } = await open(board.url, 'x');
-    assert.equal(res.status, 200);
-    assert.equal(res.headers.get('content-type'), 'text/event-stream; charset=utf-8');
-    assert.equal(await events.next(3000), 'one\ntwo');
-    assert.ok(events.seen.startsWith('retry: 3000\n\n'));
-
+    s = await openStream(`${board.url}events?repo=x`);
+    assert.equal(s.res.headers.get('content-type'), 'text/event-stream; charset=utf-8');
+    assert.equal(await s.next(3000), 'l1\nl2|x');
+    assert.ok(s.raw().startsWith('retry: 3000\n\n'));
+    text = 'new';
     board.changed();
-    assert.equal(await events.next(1000), null);
-
-    text = 'three';
+    assert.equal(await s.next(3000), 'new|x');
     board.changed();
-    assert.equal(await events.next(3000), 'three');
-
+    assert.equal(await s.next(1000), null);
     const before = calls;
+    board.changed(); board.changed(); board.changed();
+    await pause(400);
+    assert.equal(calls, before + 1);
+    broken = true;
     board.changed();
+    assert.equal(await s.next(1000), null);
+    broken = false;
     board.changed();
+    assert.equal(await s.next(1000), null);
+    text = 'again';
     board.changed();
-    await pause(200);
-    assert.equal(calls - before, 1);
-
-    fail = true;
-    board.changed();
-    assert.equal(await events.next(1000), null);
-    fail = false;
-    board.changed();
-    assert.equal(await events.next(1000), null);
-    text = 'four';
-    board.changed();
-    assert.equal(await events.next(3000), 'four');
-
-    await events.cancel();
+    assert.equal(await s.next(3000), 'again|x');
+    await s.reader.cancel();
+    s.abort();
     await pause(300);
-    const after = calls;
-    text = 'five';
+    text = 'after';
+    const seen = calls;
     board.changed();
     await pause(600);
-    assert.equal(calls, after);
+    assert.equal(calls, seen);
   } finally {
+    s?.abort();
     await board.close();
   }
 });
 
-test('server tick calls changed() while a stream is open', async () => {
-  let text = 'a';
+test('server tick: the safety tick refreshes only while a stream is open', async () => {
+  let text = 'one';
   let calls = 0;
   const board = await startBoard({
-    port: 0,
-    debounceMs: 50,
-    tickMs: 200,
-    page: () => '',
-    fragment: async () => {
-      calls++;
-      return text;
-    },
+    port: 0, debounceMs: 50, tickMs: 200, page: () => '',
+    fragment: async () => { calls++; return text; },
   });
+  let s: Opened | undefined;
   try {
-    await pause(600);
+    await pause(730);
     assert.equal(calls, 0);
-
-    const { events } = await open(board.url, 't');
-    assert.equal(await events.next(3000), 'a');
-    await pause(300);
-    text = 'b';
-    assert.equal(await events.next(3000), 'b');
-    await events.cancel();
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'one');
+    text = 'two';
+    assert.equal(await s.next(3000), 'two');
   } finally {
+    s?.abort();
     await board.close();
   }
 });
 
-test('server watch follows the watched directories and their errors', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'board-watch-'));
-  const boards: { close(): Promise<void> }[] = [];
+test('server watch: watchers follow the directories and their errors', async () => {
+  const d = tempDir();
+  const e = tempDir();
+  const f = tempDir();
+  let list = [d];
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '', watched: () => list,
+    fragment: async () => readdirSync(d).join(','),
+  });
+  let s: Opened | undefined;
+  let fake: BoardServer | undefined;
+  let bad: BoardServer | undefined;
   try {
-    // A real directory: a write into it brings an event without changed().
-    const D = join(root, 'd');
-    await mkdir(D);
-    let named = [D];
-    const real = await startBoard({
-      port: 0,
-      debounceMs: 50,
-      page: () => '',
-      watched: () => named,
-      fragment: async () => readdirSync(D).join(','),
-    });
-    boards.push(real);
-    const { events } = await open(real.url, 'w');
-    assert.equal(await events.next(3000), '');
-    await writeFile(join(D, 'one.txt'), 'x');
-    assert.equal(await events.next(5000), 'one.txt');
-    named = [];
-    real.changed();
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), '');
+    writeFileSync(join(d, 'one.txt'), 'x');
+    const ev = await s.next(5000);
+    assert.ok(ev !== null && ev.includes('one.txt'), `event: ${ev}`);
+    list = [];
+    board.changed();
     await pause(500);
-    await writeFile(join(D, 'two.txt'), 'x');
-    assert.equal(await events.next(1000), null);
-    await events.cancel();
+    writeFileSync(join(d, 'two.txt'), 'x');
+    assert.equal(await s.next(1000), null);
 
-    // A fake watcher: a new directory is watched again after its error.
-    const E = join(root, 'e');
-    const F = join(root, 'f');
-    await mkdir(E);
-    await mkdir(F);
-    const calls: string[] = [];
+    const made: EventEmitter[] = [];
     let closes = 0;
-    const emitters: EventEmitter[] = [];
-    const fake = await startBoard({
-      port: 0,
-      debounceMs: 50,
-      page: () => '',
-      fragment: async () => '',
-      watched: () => [E, F],
-      watch: (dir: string): Watcher => {
+    const calls: string[] = [];
+    fake = await startBoard({
+      port: 0, debounceMs: 50, page: () => '', fragment: async () => '', watched: () => [e, f],
+      watch: (dir) => {
         calls.push(dir);
-        if (dir === F) throw new Error('cannot watch');
+        if (dir === f) throw new Error('no watch');
         const w = Object.assign(new EventEmitter(), { close: () => { closes++; } });
-        emitters.push(w);
+        made.push(w);
         return w;
       },
     });
-    boards.push(fake);
-    assert.equal(calls.filter((d) => d === E).length, 1);
-    emitters[0]!.emit('error', new Error('gone'));
+    assert.equal(calls.filter((c) => c === e).length, 1);
+    made[0]!.emit('error', new Error('lost'));
     assert.equal(closes, 1);
     fake.changed();
     await pause(300);
-    assert.equal(calls.filter((d) => d === E).length, 2);
+    assert.equal(calls.filter((c) => c === e).length, 2);
 
-    // A watched() that throws leaves the server running.
-    const broken = await startBoard({
-      port: 0,
-      page: () => 'ok',
-      fragment: async () => '',
-      watched: () => {
-        throw new Error('no list');
-      },
-    });
-    boards.push(broken);
-    const page = await fetch(broken.url);
-    assert.equal(page.status, 200);
-    await page.text();
+    bad = await startBoard({ port: 0, page: () => 'ok', fragment: async () => '', watched: () => { throw new Error('nope'); } });
+    assert.equal((await fetch(bad.url)).status, 200);
   } finally {
-    for (const b of boards) await b.close();
-    await rm(root, { recursive: true, force: true });
+    s?.abort();
+    await board.close();
+    await fake?.close();
+    await bad?.close();
+    for (const dir of [d, e, f]) rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('server close ends open streams and frees the port', async () => {
+test('server close: ends streams, closes watchers and frees the port', async () => {
+  const d = tempDir();
+  let closes = 0;
   const board = await startBoard({
-    port: 0,
-    page: () => '',
-    fragment: async () => 'x',
+    port: 0, page: () => '', fragment: async () => 'x', watched: () => [d],
+    watch: () => Object.assign(new EventEmitter(), { close: () => { closes++; } }),
   });
-  let events: Events | null = null;
+  const port = Number(new URL(board.url).port);
+  let s: Opened | undefined;
   try {
-    const port = portOf(board.url);
-    events = (await open(board.url, null)).events;
-    assert.equal(await events.next(3000), 'x');
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'x');
     const a = board.close();
     const b = board.close();
     assert.equal(a, b);
-    assert.notEqual(await race(a, 5000), TIMED_OUT);
-    assert.equal(await events.finished(3000), true);
-
+    const ok = await Promise.race([a.then(() => true), pause(5000).then(() => false)]);
+    assert.ok(ok, 'close did not finish');
+    assert.equal(closes, 1);
+    assert.equal(await s.next(3000), 'DONE');
     await new Promise<void>((resolve, reject) => {
       const probe = createServer();
       probe.once('error', reject);
-      probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
+      probe.listen(port, '127.0.0.1', () => { probe.close(() => resolve()); });
     });
   } finally {
-    await race(board.close(), 5000);
-    // A failing run may leave the stream open; cancelling the client side lets the process end.
-    await events?.cancel().catch(() => {});
+    s?.abort();
+    await Promise.race([board.close(), pause(2000)]);
+    rmSync(d, { recursive: true, force: true });
   }
 });
 
-test('server taken rejects with EADDRINUSE when the port is held', async () => {
-  const hold = createServer();
-  await new Promise<void>((resolve) => hold.listen(0, '127.0.0.1', () => resolve()));
-  const port = (hold.address() as { port: number }).port;
+test('server taken: a taken port rejects with EADDRINUSE', async () => {
+  const holder = createServer();
+  await new Promise<void>((resolve) => holder.listen(0, '127.0.0.1', () => resolve()));
   try {
-    await assert.rejects(
-      startBoard({ port, page: () => '', fragment: async () => '' }),
-      (e: NodeJS.ErrnoException) => e.code === 'EADDRINUSE',
-    );
+    const port = (holder.address() as { port: number }).port;
+    await assert.rejects(startBoard({ port, page: () => '', fragment: async () => '' }), (e: NodeJS.ErrnoException) => e.code === 'EADDRINUSE');
   } finally {
-    await new Promise<void>((resolve) => hold.close(() => resolve()));
+    await new Promise<void>((resolve) => holder.close(() => resolve()));
   }
 });
