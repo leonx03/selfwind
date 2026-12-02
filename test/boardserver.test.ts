@@ -486,6 +486,12 @@ test('server posts: each extra post route answers only POST, behind the guard of
     assert.equal(right.status, 200);
     assert.equal(answerBodies.length, 1);
 
+    const notKey = await post('/intake/nope', good(port, t));
+    assert.equal(notKey.status, 404);
+    assert.equal(notKey.body, 'not found');
+    assert.equal(intakeBodies.length, 1);
+    assert.equal(replyBodies.length, 1);
+
     const plain = await startBoard({ port: 0, page: () => '', fragment: async () => '' });
     try {
       const plainPort = Number(new URL(plain.url).port);
