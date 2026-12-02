@@ -19,7 +19,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 - Work rules for every task:
   - Cap every test run at 300 s. A test that hangs is a finding, not something to wait for.
   - Run your own test files in full before you reply. The driver runs the whole suite.
-  - Never start a real session, and never run `claude`, `npm`, `selfwind queue`, `selfwind start`, `selfwind daemon`, `selfwind run`, `selfwind plan` or `selfwind act`. `selfwind session` starts only inside a test, with `--bin` of the played harness and a home of its own, as `test/session.test.ts` does it.
+  - Never start a real session, and never run `claude`, `npm`, `selfwind queue`, `selfwind start`, `selfwind daemon`, `selfwind run`, `selfwind plan` or `selfwind act`. `selfwind session` starts only inside a test, with `--bin` of the played harness and a home of its own, as `test/session.test.ts` does it. `startSession` is called only inside a test, with `bin` of the played harness, as `test/adapter.test.ts` does it.
   - `selfwind.config.json` of this repo is the owner's. No task changes it.
   - Tests that exist change only in the three places t1 names. No other test that exists changes.
 - What exists, read on 2026-12-02 with plan 0028 as the last plan shipped on main:
@@ -27,12 +27,13 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `src/cmd/start.ts`: `align` plans a goal in `Math.max(2, planners.length)` tries. A try starts one lead session with `deadlineMs: d.config.deadlines.review` and writes it to the ledger. A limited session is asked again inside the same try. A try whose session is not ok, whose reply is refused or whose plan the check rejects leaves a note and the next try starts. After the last try `align` writes the question `NO_PLAN` and returns `parked`. `NO_PLAN` has the id `no-plan`, the question `No lead wrote a plan that passes the check for this goal. What should change about the goal?` and the recommendation `State the goal more narrowly: one change, and how to tell that it works.` `outcomeOf(r)` gives `limited`, `timeout`, `ok` or `error` for a session result. `Asked` (`{ id, question, recommendation }`) comes from `src/align.ts`.
   - `src/planreview.ts`: `session(o, as, prompt, model, effort)` starts the session that reads a plan (`as` is `plan-reviewer`) and the lead that rewrites it after a failed read (`as` is `lead`), both with `deadlineMs: o.config.deadlines.review`.
   - `src/run.ts` starts the lead that re-plans a checkpoint with `config.deadlines.review` too. This plan does not touch it.
-  - `src/adapters/claude-code.ts`: `startSession` starts the harness with `--output-format stream-json --verbose` and adds what it prints to the text `out`. When the harness ends by itself, `interpret` reads the last line of the type `result`, and `usageOf` takes the four numbers of its `usage`: `input_tokens`, `output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`, each 0 when it is no finite number. When the deadline timer fires first, the session is killed and the result is `ok: false`, `timedOut: true`, `limited: false`, `resetAt: null`, `limits: null`, `turns: null`, the last 2000 characters of the output as text, and a usage of four times 0.
+  - `src/adapters/claude-code.ts`: `startSession` starts the harness with `--output-format stream-json --verbose` and adds what it prints to the text `out`. When the harness ends by itself, `interpret` reads the last line of the type `result`, and `usageOf` takes the four numbers of its `usage`: `input_tokens`, `output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`, each 0 when it is no finite number. When the deadline timer fires first, the session is killed and the result is `ok: false`, `timedOut: true`, `limited: false`, `resetAt: null`, `limits: null`, `turns: null`, a usage of four times 0, and as text the last 2000 characters of what it printed, its standard output followed by its standard error, or `timed out` when it printed nothing.
   - What the harness prints: one JSON object per line. The lines of the type `assistant` hold a message of the model, with `message.id` and `message.usage`: the usage of that one call to the model, with the same four names as above. One message can come as more than one `assistant` line, with the same `message.id`. Lines of the types `system`, `user` and `rate_limit_event` stand between them. The last line of a session that ends by itself has the type `result`, and its `usage` is the sum over the session. A session that is killed has usually printed no `result` line, and its last line may be cut off in the middle.
   - Four places write a session to the ledger: `src/cmd/start.ts`, `src/planreview.ts`, `src/run.ts` and `src/cmd/session.ts`. Each writes `usage` of the session result as it is, with the outcome `timeout` when `timedOut` is true. So a usage the adapter gives for a killed session reaches every ledger line with no change in these four.
   - `src/cmd/session.ts`: `selfwind session --role <role> --prompt <text> [--deadline <ms>] [--bin <json array>]` runs one session, writes its ledger line to `.selfwind/ledger.jsonl` of the directory it runs in, prints the reply and then one numbers line such as `seat default · haiku/low · in 11 out 22 cache read 33 cache write 44 · 12 ms · ok`, and exits with 1 when the outcome is not `ok`.
   - `test/fixtures/fake-harness.ts` plays the harness. It reads its standard input to the end, writes what it was given to the file `--out` names, and then does what `--mode` says. The mode `hang` starts a child process and waits 8 s. The constant `INIT` is the line `{"type":"system","subtype":"init"}`.
-  - `test/start.test.ts` has the helpers `settings(over, ladder)`, `harness(leads, builder)`, `reply(text, over)`, `depsOf`, `startAndCarry`, `leadCalls`, `builderCalls`, `planReviews`, `planOne`, and the lists `ONE_LEVEL` and `TWO_SEATS`. A played session gets its `deadlineMs` and the harness keeps it in `calls`.
+  - `test/session.test.ts` has the helpers `sandbox()`, `run(sb, args)`, `bin(out, mode)` and `ledgerRows(sb)`, and the constant `FAKE`, the path of the played harness. Until now it starts the entry point only and imports nothing from `src`.
+  - `test/start.test.ts` has the helpers `settings(over, ladder)`, `harness(leads, builder)`, `reply(text, over)`, `depsOf`, `startAndCarry`, `leadCalls`, `builderCalls`, `planReviews`, `planOne`, and the lists `ONE_LEVEL` and `TWO_SEATS`. It imports `checkNewPlan` already. A played session gets its `deadlineMs` and the harness keeps it in `calls`.
 
 ## Tasks
 
@@ -55,7 +56,12 @@ The config, `src/config.ts`:
 - `deadlines.plan` follows the rule of the other names: a whole number from 1 to 2147483647. Any other value refuses the config: `config` is null and the one error is `deadlines.plan must be a whole number from 1 to 2147483647`. (`plan deadline refused`)
 - The test `defaults: no config file gives the default ladder, deadlines and no gates` compares `deadlines` with an object of five names. That object gets `plan: 1800000`. Nothing else in the test changes.
 
-The test `plan deadline default` asserts: `loadConfig(null)` gives `deadlines.plan` 1800000 and `deadlines.review` 600000; `{"deadlines":{"review":5}}` gives `plan` 1800000 and `review` 5; `{"deadlines":{"plan":3600000}}` gives `plan` 3600000 and `review` 600000; and `{"plan":["m1","high"],"deadlines":{"plan":5}}` gives the pair `['m1', 'high']` and `deadlines.plan` 5, with no error.
+The test `plan deadline default` compares the whole `deadlines` object each time, with `assert.deepEqual`, so that every name the file did not give is seen to keep its default. With `D` as `{ build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000, plan: 1800000 }`, it asserts:
+
+1. `loadConfig(null)` gives `D`.
+2. `{"deadlines":{"review":5}}` gives `D` with `review` 5.
+3. `{"deadlines":{"plan":3600000}}` gives `D` with `plan` 3600000.
+4. `{"plan":["m1","high"],"deadlines":{"plan":5}}` gives the pair `['m1', 'high']` and `D` with `plan` 5, with no error.
 
 The test `plan deadline refused` asserts, for each of the values `0`, `"long"`, `-1`, `1.5`, `2147483648` and `null` as `deadlines.plan`: `config` is null and `errors` is exactly `['deadlines.plan must be a whole number from 1 to 2147483647']`.
 
@@ -98,7 +104,13 @@ The test `out of time` uses `deadlines: { ...defaults().deadlines, plan: 120000 
 3. `ONE_LEVEL`, `TWO_SEATS`, `now: () => 1000000`, and the replies `reply('', { ok: false, limited: true })`, then two that timed out: three lead sessions started, and the question says `each of its 2 tries`.
 4. Called directly: the question of `outOfTime(2, 1800000)` holds `after 30 minutes (deadlines.plan is 1800000)`, that of `outOfTime(2, 90000)` holds `after 1.5 minutes (deadlines.plan is 90000)`, and that of `outOfTime(2, 60000)` holds `after 1 minute (deadlines.plan is 60000)`.
 
-The test `not only time` uses `ONE_LEVEL` and two cases: a reply that timed out and then `'I cannot plan this'`; and `reply('', { ok: false })` and then a reply that timed out. Each parks on `no-plan` with exactly the question and the recommendation of `NO_PLAN` as Read first gives them.
+The test `not only time` uses `ONE_LEVEL` and three cases, one for each other end of a try:
+
+1. A reply that is refused: a reply that timed out, and then `'I cannot plan this'`, which is neither a plan nor a list of questions.
+2. A session that is not ok: `reply('', { ok: false })`, and then a reply that timed out.
+3. A plan the check rejects: a reply that timed out, and then `planOne().replace('"task": "t1"', '"task": "t9"')`, a plan whose criterion names a task the plan does not have. The test asserts first that `checkNewPlan` of this text gives at least one error.
+
+Each of the three parks on `no-plan` with exactly the question and the recommendation of `NO_PLAN` as Read first gives them.
 
 The test names:
 
@@ -108,12 +120,13 @@ The test names:
 
 ### t2
 
-`src/adapters/claude-code.ts` changes in two places. `test/fixtures/fake-harness.ts` gets one mode. `test/adapter.test.ts` and `test/session.test.ts` each get one test. No test that exists changes.
+`src/adapters/claude-code.ts` changes in two places. `test/fixtures/fake-harness.ts` gets one mode. `test/adapter.test.ts` and `test/session.test.ts` each get one test. `test/session.test.ts` also gets the import of `startSession` from `../src/adapters/claude-code.ts`, for the third case of its test. No test that exists changes.
 
 `src/adapters/claude-code.ts` exports `usageSoFar(stdout: string): SessionResult['usage']`: the usage a harness has reported in what it printed so far.
 
 - The text is read line by line, split at `\n`. A line that is no JSON object counts nothing, so a last line that the kill cut off counts nothing. An empty text gives four times 0. (`usage so far`)
-- A line of the type `assistant` whose `message` is an object with a `usage` object is one reading of a message. Readings with the same `message.id`, a non-empty text, are one message, and its last reading counts. A reading without such an id is a message of its own. (`usage so far`)
+- A line of the type `assistant` whose `message` is an object with a `usage` object is one reading of a message. Two readings belong to the same message when `message.id` of both is the same string and that string is not empty. Of the readings of one message the last one counts. (`usage so far`)
+- A reading whose `message.id` is missing, is no string or is the empty string is a message of its own, also when another reading has the same value there. (`usage so far`)
 - An `assistant` line without a `usage` object in its message is no reading: it counts nothing and leaves an earlier reading of the same id as it is. (`usage so far`)
 - Lines of any other type count nothing, also when they hold a `usage`. (`usage so far`)
 - The usage is the sum over the messages: `input_tokens` as `in`, `output_tokens` as `out`, `cache_read_input_tokens` as `cache_read` and `cache_creation_input_tokens` as `cache_write`. A field that is no finite number counts 0. (`usage so far`)
@@ -121,7 +134,7 @@ The test names:
 
 In `startSession`:
 
-- When the deadline timer fires, the result is what it is today, with one difference: `usage` is `usageSoFar` of the standard output read up to that moment. `ok`, `timedOut`, `limited`, `resetAt`, `limits`, `turns` and the text stay as Read first gives them. (`killed session`)
+- When the deadline timer fires, the result is what it is today, with one difference: `usage` is `usageSoFar` of the standard output read up to that moment. The rest stays: `ok` is false, `timedOut` is true, `limited` is false, `resetAt`, `limits` and `turns` are null, and the text is the last 2000 characters of what the harness printed, its standard output followed by its standard error. (`killed session`)
 - A harness that printed nothing gives four times 0, as today. (`killed session`)
 - A session that ends by itself is read as today, by `interpret`. The tests of `test/adapter.test.ts` that exist assert that and stay as they are.
 
@@ -131,10 +144,12 @@ In `startSession`:
 {"type":"system","subtype":"init"}
 {"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"one"}],"usage":{"input_tokens":100,"output_tokens":1,"cache_read_input_tokens":1000,"cache_creation_input_tokens":10}}}
 {"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"two"}],"usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":1000,"cache_creation_input_tokens":10}}}
-{"type":"user","message":{"role":"user","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":5000,"output_tokens":5000,"cache_read_input_tokens":5000,"cache_creation_input_tokens":5000}}}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<filler>"}],"usage":{"input_tokens":5000,"output_tokens":5000,"cache_read_input_tokens":5000,"cache_creation_input_tokens":5000}}}
 {"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"three"}],"usage":{"input_tokens":200,"output_tokens":30,"cache_read_input_tokens":2000,"cache_creation_input_tokens":0}}}
 {"type":"assistant","message":{"id":"m3","usage":{"input_tokens":7000
 ```
+
+In the mode, `<filler>` is the letter `x` 2500 times. It makes the stream longer than 2000 characters, so that the cut of the text of a killed session shows. Where the test `usage so far` writes these lines itself, `<filler>` is `ok`.
 
 The usage of this stream is `in` 300, `out` 50, `cache_read` 3000 and `cache_write` 10.
 
@@ -143,15 +158,17 @@ The test `usage so far` starts no process. It calls `usageSoFar` with texts it w
 1. The empty text, and a text of the init line alone: four times 0.
 2. The first five lines above: 300, 50, 3000 and 10.
 3. All six, the last without a line break: the same four numbers.
-4. Two `assistant` lines without a `message.id`, each with a usage: the sum of both.
+4. Six `assistant` lines, each with a usage of its own: two without a `message.id`, two with the id `""`, the empty string, and two with the id `7`, a number. The usage is the sum of all six.
 5. A reading of `m1`, then an `assistant` line of `m1` whose message has no `usage`: the usage of the first reading.
 6. A usage with `input_tokens` as the text `'5'` and `output_tokens` 7: `in` 0 and `out` 7.
 7. The five lines and then a `result` line with the usage 11, 22, 33 and 44: exactly 11, 22, 33 and 44.
+8. The five lines, then a `result` line with the usage 11, 22, 33 and 44, then a second `result` line with the usage 1, 2, 3 and 4: exactly 1, 2, 3 and 4, those of the last one.
 
-The test `killed session` starts the real entry point as the other tests of `test/session.test.ts` do, with `sandbox`, `run` and `bin`:
+The test `killed session` has three cases. The first two start the real entry point as the other tests of `test/session.test.ts` do, with `sandbox`, `run` and `bin`. The third calls the adapter, because the entry point does not show every field of the result:
 
 1. `session --role lead --prompt x --deadline 5000 --bin <stream-hang>` exits with 1. The ledger has one line: the kind `session`, the outcome `timeout`, `in` 300, `out` 50, `cache_read` 3000 and `cache_write` 10. The last line of stdout matches `seat default · haiku/low · in 300 out 50 cache read 3000 cache write 10 · <digits> ms · timeout`.
 2. In a sandbox of its own, `session --role lead --prompt x --deadline 1500 --bin <hang>` exits with 1, and its ledger line has the outcome `timeout` and 0 for all four numbers.
+3. In a sandbox of its own, `startSession` is called with `bin: [process.execPath, FAKE, '--out', <a file in the sandbox>, '--mode', 'stream-hang']`, `prompt: 'x'`, `cwd` the project directory of the sandbox, `model: 'haiku'`, `effort: 'low'`, `role: 'lead'`, `seat: { name: 'default', dir: null }` and `deadlineMs: 5000`. The result has `ok` false, `timedOut` true, `limited` false, `resetAt` null, `limits` null, `turns` null, and the usage 300, 50, 3000 and 10. Its `text` is exactly 2000 characters long, holds the sixth text of the stream, and does not hold `"subtype":"init"`: the stream is longer than 2000 characters, so its first line is cut away. The test does not compare the whole text, because Node may print a warning of its own on the standard error.
 
 The test names:
 
@@ -170,7 +187,7 @@ The test names:
 
 1. One checkpoint with two tasks, built side by side. Neither reads a file the other writes: t1 gives the planner its deadline and its question, t2 lets the adapter keep the usage of a killed session.
 2. The driver does the rest in its fixed order: build each task in a scratch worktree, promote the files the task owns, prove the criteria, have a fresh reviewer with no write tools read the diff, run the `use` command, commit.
-3. The `use` command is the test `killed session`. It starts `bin/selfwind.ts session` as a process of its own, in a throwaway directory with a home of its own, with the played harness behind `--bin`. That is the second "works when" of the goal, through the real entry point: a session that reported usage, the kill at its deadline, and the ledger line with `timeout` and those tokens.
+3. The `use` command is the test `killed session`. It starts `bin/selfwind.ts session` as a process of its own, in a throwaway directory with a home of its own, with the played harness behind `--bin`. That is the second "works when" of the goal, through the real entry point: a session that reported usage, the kill at its deadline, and the ledger line with `timeout` and those tokens. Its third case calls the adapter with the same played harness, for the fields of the result that the entry point does not show.
 4. The other three "works when" have no way through the real entry point: `selfwind queue` always starts the real harness. The criteria of t1 show them with a played session, as every test of `test/start.test.ts` does.
 5. No task changes `selfwind.config.json`. Until the owner changes it, `deadlines.review` stays at 1800000 there and `deadlines.plan` has its default, also 1800000.
 6. The manual action below is the owner's. Selfwind asks one question about it as soon as this plan is written. The owner starts it after the ship and not before: until then the planner still runs with `deadlines.review`, and with 600000 there the next plan could run out of time again. Its first step shows the file as it stands on main; the owner changes the value in the file of the clone and presses Enter. Its second step commits that one file.
@@ -198,7 +215,7 @@ The test names:
 
 ## Review and hand over
 
-The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is `selfwind.config.json` untouched, is anything secret-shaped in the diff, does any test start a real session or `selfwind session` without `--bin` and a home of its own, does any test leave a directory or a process behind, is `NO_PLAN` still word for word what it was, and does any session but the planner and the plan fix run with `deadlines.plan`.
+The reviewer gets the checkpoint's records and the diff, and answers: does each test really test its claim, does each pin match its intent and change behaviour, did anything change outside the owned files, is `selfwind.config.json` untouched, is anything secret-shaped in the diff, does any test start a real session, call `startSession` without `bin` of the played harness, or start `selfwind session` without `--bin` and a home of its own, does any test leave a directory or a process behind, is `NO_PLAN` still word for word what it was, and does any session but the planner and the plan fix run with `deadlines.plan`.
 
 Hand over: the plan file and git are the whole state. After the ship the owner runs the action `review-deadline-back`, or does its two steps by hand. To see the numbers afterwards: the ledger line of a session that timed out has its tokens, so `tokens` in the last line of a ship no longer leaves those sessions out.
 
