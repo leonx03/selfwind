@@ -37,7 +37,7 @@ There is no attach command yet, so you set a repo up by hand, and Selfwind has r
 1. **Say how your repo is checked.** In the root of your repo, commit a file `selfwind.config.json` that names the command of your whole test suite, for example `{ "suite": ["node", "--test"] }`. Selfwind starts it without a shell, so name the program itself: `npm` does not start that way on Windows. Add the line `.selfwind/` to your `.gitignore`: that folder holds Selfwind's work trees and its ledger.
 2. **Put the repo on the list.** Run `selfwind repos add` in your repo, on the branch your changes land on.
 3. **Start the daemon.** Run `selfwind daemon` in a terminal of its own and leave it open. It builds what is ready in every repo on the list.
-4. **Give it work.** `selfwind start "<goal>"` takes one line, and Selfwind writes the plan itself. Or plan together first: `selfwind plan "<idea>"` opens a session in which you and an agent write one small plan, and `selfwind add <plan file>` puts a plan in the queue. A plan is a file in the folder `plans/` of your repo.
+4. **Give it work.** `selfwind plan "<idea>"` opens a session that restates your idea, waits for your yes and starts it as one goal, or as several when it is too big for one plan. `selfwind start "<goal>"` takes a goal you wrote yourself. Either way Selfwind writes the plan itself. `selfwind add <plan file>` puts a plan you wrote in the queue. A plan is a file in the folder `plans/` of your repo.
 5. **Answer when it asks.** `selfwind status --all` shows what is being built and every open question, each with a recommendation and the command that answers it.
 
 Know this before you start it on a repo you care about:
@@ -54,7 +54,7 @@ The eight you use most:
 | `selfwind daemon` | Builds what is ready in every repo on its list, until you stop it. |
 | `selfwind repos add` | Puts the repo you are in on that list. |
 | `selfwind start "<goal>"` | Writes a goal down. Selfwind plans it and builds it. |
-| `selfwind plan "<idea>"` | Opens a session in which you and an agent write one small plan. |
+| `selfwind plan "<idea>"` | Opens a session that restates your idea, waits for your yes and starts it as one goal or several. |
 | `selfwind add <plan file>` | Puts a finished plan in the queue. |
 | `selfwind status --all` | Shows every repo on the list: what is being built and which questions are open. |
 | `selfwind answer <plan> <question id> --accept` | Takes the recommendation as your answer, and the plan goes on. |
