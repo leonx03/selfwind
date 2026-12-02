@@ -70,7 +70,7 @@ Every command, and how Selfwind spreads its sessions over several logins: [`docs
 
 ## Status
 
-Early. The loop works, and Selfwind uses it to build itself: the newest plans in [`plans/`](plans/) were built, proved and merged by the daemon without a human touch. It has run on Windows only, with Claude Code as the harness. Its board only shows the work for now: you answer in the terminal.
+Early. The loop works, and Selfwind uses it to build itself: the newest plans in [`plans/`](plans/) were built, proved and merged by the daemon without a human touch. It has run on Windows only, with Claude Code as the harness. You answer its questions on the board or in the terminal, and a manual action still runs in the terminal.
 
 ## Credits
 

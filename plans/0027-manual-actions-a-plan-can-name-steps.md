@@ -374,3 +374,8 @@ Next plans, in order. Each is planned when its turn comes:
 
 1. Publishing from GitHub when the owner pushes a version tag, with the first publish by hand as a manual action of that plan.
 2. Ctrl+C during a step: end the step, log out, keep the step for the rerun.
+
+## Replaced
+
+- answer-lists, replaced by 0034-board-part-2-of-5-answer-on-a-card-issue: actionLines in src/cmd/answer.ts gives each step of a do it yourself answer with two spaces in front, and selfwind answer prints those lines.
+- action-flow, replaced by 0034-board-part-2-of-5-answer-on-a-card-issue: actionLines in src/cmd/answer.ts gives the line that starts with scripted and names plans/<plan>.actions.json, and selfwind answer prints it.

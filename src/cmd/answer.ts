@@ -7,11 +7,19 @@ import { handOver, readyLine } from '../signal.ts';
 
 export const summary = 'answer <plan> <question id> <text> | --accept: write an answer down for the queue';
 
-const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
+export const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
 const USAGE = 'usage: selfwind answer <plan> <question id> <text> | --accept';
 
 export interface ActionResult { id: string; scripted: boolean; steps: string[] }
 export type Answered = { state: 'answered'; open: Question[]; action?: ActionResult } | { state: 'refused'; detail: string };
+
+// The lines that tell a human what to do with an action: the act command for a script answer, the numbered steps otherwise.
+export function actionLines(planId: string, action: ActionResult): string[] {
+  if (action.scripted) {
+    return [`scripted ${planId} ${action.id}: plans/${planId}.actions.json`, `start it yourself: selfwind act ${planId} ${action.id}`];
+  }
+  return [`do it yourself, ${planId} ${action.id}:`, ...action.steps.map((s) => `  ${s}`)];
+}
 
 // Writes the answer down and logs one human touch. Starts nothing: the queue carries the plan on.
 // An answer that starts with script writes the action of the question to the actions file first.
@@ -59,13 +67,7 @@ export async function main(args: string[]): Promise<number> {
       return 1;
     }
     log(`answered ${planId} ${questionId}`);
-    if (r.action !== undefined && r.action.scripted) {
-      log(`scripted ${planId} ${r.action.id}: plans/${planId}.actions.json`);
-      log(`start it yourself: selfwind act ${planId} ${r.action.id}`);
-    } else if (r.action !== undefined) {
-      log(`do it yourself, ${planId} ${r.action.id}:`);
-      for (const line of r.action.steps) log(`  ${line}`);
-    }
+    if (r.action !== undefined) for (const line of actionLines(planId, r.action)) log(line);
     if (r.open.length === 0) {
       log(readyLine(planId, await handOver(process.cwd())));
       return 0;

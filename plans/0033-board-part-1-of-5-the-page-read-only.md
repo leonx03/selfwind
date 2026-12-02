@@ -459,3 +459,7 @@ Left out on purpose, with the reason:
 - **No change to `AGENTS.md`.** The owner changes the charter in a pull request of their own.
 
 Next plans, in order: parts 2 to 5 of the board (plans 0034 to 0037), each already started as a goal.
+
+## Replaced
+
+- readme-board, replaced by 0034-board-part-2-of-5-answer-on-a-card-issue: The Status paragraph of the README says that you answer on the board or in the terminal, and that a manual action still runs in the terminal.

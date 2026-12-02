@@ -5,7 +5,9 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startBoard } from '../src/boardserver.ts';
+import { request as httpRequest } from 'node:http';
+import type { IncomingHttpHeaders } from 'node:http';
+import { startBoard, MAX_BODY } from '../src/boardserver.ts';
 import type { BoardServer } from '../src/boardserver.ts';
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -248,5 +250,168 @@ test('server taken: a taken port rejects with EADDRINUSE', async () => {
     await assert.rejects(startBoard({ port, page: () => '', fragment: async () => '' }), (e: NodeJS.ErrnoException) => e.code === 'EADDRINUSE');
   } finally {
     await new Promise<void>((resolve) => holder.close(() => resolve()));
+  }
+});
+
+interface Raw { status: number; headers: IncomingHttpHeaders; body: string }
+
+// Sends a request with node:http, so the Host header can be any value.
+function raw(port: number, method: string, path: string, headers: Record<string, string>, body = ''): Promise<Raw> {
+  return new Promise<Raw>((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('error', reject);
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+function good(port: number, token: string, extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    host: `127.0.0.1:${port}`,
+    origin: `http://127.0.0.1:${port}`,
+    'x-selfwind-token': token,
+    'content-type': 'application/json',
+    ...extra,
+  };
+}
+
+function postAnswer(port: number, headers: Record<string, string>, body: string): Promise<Raw> {
+  return raw(port, 'POST', '/answer', { ...headers, 'content-length': String(Buffer.byteLength(body)) }, body);
+}
+
+function assertAnswerHeaders(r: Raw): void {
+  assert.equal(r.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(r.headers['cache-control'], 'no-store');
+  assert.deepEqual(Object.keys(r.headers).filter((k) => k.startsWith('access-control-')), []);
+}
+
+test('server answer: a post from the board page reaches the answer and refreshes the open pages', async () => {
+  let text = 'before';
+  const bodies: unknown[] = [];
+  let reply: { ok: boolean; [key: string]: unknown } = { ok: true, said: 's', steps: [] };
+  const board = await startBoard({
+    port: 0, debounceMs: 50,
+    page: (token) => token,
+    fragment: async () => text,
+    answer: async (body) => { bodies.push(body); return reply; },
+  });
+  const port = Number(new URL(board.url).port);
+  const other = await startBoard({ port: 0, page: () => '', fragment: async () => '' });
+  let s: Opened | undefined;
+  try {
+    assert.match(board.token, /^[0-9a-f]{64}$/);
+    assert.equal(await (await fetch(board.url)).text(), board.token);
+    assert.notEqual(other.token, board.token);
+    assert.match(other.token, /^[0-9a-f]{64}$/);
+
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'before');
+    text = 'after';
+    const ok = await postAnswer(port, good(port, board.token), JSON.stringify({ a: 1 }));
+    assert.equal(ok.status, 200);
+    assert.deepEqual(JSON.parse(ok.body), { ok: true, said: 's', steps: [] });
+    assertAnswerHeaders(ok);
+    assert.deepEqual(bodies[0], { a: 1 });
+    assert.equal(await s.next(3000), 'after');
+
+    const typed = await postAnswer(port, good(port, board.token, { 'content-type': 'Application/JSON; charset=utf-8' }), '{}');
+    assert.equal(typed.status, 200);
+    assert.equal(bodies.length, 2);
+
+    const local = await postAnswer(port, good(port, board.token, { host: `localhost:${port}`, origin: `http://localhost:${port}` }), '{}');
+    assert.equal(local.status, 200);
+    assert.equal(bodies.length, 3);
+
+    reply = { ok: false, reason: 'r' };
+    const refused = await postAnswer(port, good(port, board.token), '{}');
+    assert.equal(refused.status, 409);
+    assert.deepEqual(JSON.parse(refused.body), { ok: false, reason: 'r' });
+    assertAnswerHeaders(refused);
+
+    const plain = await startBoard({ port: 0, page: () => '', fragment: async () => '' });
+    try {
+      const plainPort = Number(new URL(plain.url).port);
+      assert.equal((await postAnswer(plainPort, good(plainPort, plain.token), '{}')).status, 404);
+    } finally {
+      await plain.close();
+    }
+  } finally {
+    s?.abort();
+    await other.close();
+    await board.close();
+  }
+});
+
+test('server guard: a post that is not from the board page or is not small JSON never reaches the answer', async () => {
+  let calls = 0;
+  const board = await startBoard({ port: 0, page: () => '', fragment: async () => '', answer: async () => { calls++; return { ok: true }; } });
+  const port = Number(new URL(board.url).port);
+  const t = board.token;
+  const wrong = t.slice(0, -1) + (t.endsWith('0') ? '1' : '0');
+  const forbidden = 'forbidden: the request does not come from the board page';
+  const cases: Array<{ name: string; headers: Record<string, string>; body?: string; status: number; reason: string }> = [
+    { name: 'no token', headers: (() => { const h = good(port, t); delete h['x-selfwind-token']; return h; })(), status: 403, reason: forbidden },
+    { name: 'wrong token of the right length', headers: good(port, wrong), status: 403, reason: forbidden },
+    { name: 'token tok', headers: good(port, 'tok'), status: 403, reason: forbidden },
+    { name: 'token with one more 0', headers: good(port, t + '0'), status: 403, reason: forbidden },
+    { name: 'no origin', headers: (() => { const h = good(port, t); delete h.origin; return h; })(), status: 403, reason: forbidden },
+    { name: 'foreign origin', headers: good(port, t, { origin: 'http://evil.example' }), status: 403, reason: forbidden },
+    { name: 'origin of another host name', headers: good(port, t, { host: `localhost:${port}` }), status: 403, reason: forbidden },
+    { name: 'text body type', headers: good(port, t, { 'content-type': 'text/plain' }), status: 415, reason: 'a request must be JSON' },
+    { name: 'too large body', headers: good(port, t), body: 'x'.repeat(MAX_BODY + 1), status: 413, reason: 'the request is too large' },
+    { name: 'body that is not JSON', headers: good(port, t), body: '{', status: 400, reason: 'the request is not JSON' },
+  ];
+  try {
+    for (const c of cases) {
+      const body = c.body ?? '{}';
+      const r = await postAnswer(port, c.headers, body);
+      assert.equal(r.status, c.status, c.name);
+      assert.deepEqual(JSON.parse(r.body), { ok: false, reason: c.reason }, c.name);
+      assertAnswerHeaders(r);
+    }
+    assert.equal(calls, 0);
+    const options = await raw(port, 'OPTIONS', '/answer', good(port, t));
+    assert.equal(options.status, 405);
+    assert.deepEqual(Object.keys(options.headers).filter((k) => k.startsWith('access-control-')), []);
+    assert.equal(calls, 0);
+  } finally {
+    await board.close();
+  }
+});
+
+test('server host: a request under another host name is refused on every route', async () => {
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, page: (token) => `<p>${token}</p>`, fragment: async () => '',
+    answer: async () => { calls++; return { ok: true }; },
+  });
+  const port = Number(new URL(board.url).port);
+  const evil = `evil.example:${port}`;
+  try {
+    const cases: Array<[string, string]> = [['GET', '/'], ['GET', '/board'], ['GET', '/events'], ['GET', '/nope'], ['POST', '/'], ['POST', '/answer']];
+    for (const [method, path] of cases) {
+      const headers = good(port, board.token, { host: evil, origin: `http://${evil}` });
+      const res = method === 'POST' && path === '/answer'
+        ? await postAnswer(port, headers, '{}')
+        : await raw(port, method, path, { host: evil });
+      assert.equal(res.status, 403, `${method} ${path}`);
+      assert.equal(res.headers['content-type'], 'text/plain; charset=utf-8', `${method} ${path}`);
+      assert.equal(res.body, 'forbidden: unknown host', `${method} ${path}`);
+    }
+    const other = await raw(port, 'GET', '/', { host: `127.0.0.1:${port + 1}` });
+    assert.equal(other.status, 403);
+    assert.equal(other.body, 'forbidden: unknown host');
+    assert.equal(other.body.includes(board.token), false);
+    assert.equal(calls, 0);
+
+    const root = await raw(port, 'GET', '/', { host: `localhost:${port}` });
+    assert.equal(root.status, 200);
+    assert.equal(root.body, `<p>${board.token}</p>`);
+  } finally {
+    await board.close();
   }
 });

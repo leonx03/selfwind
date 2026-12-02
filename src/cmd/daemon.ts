@@ -9,6 +9,7 @@ import { claim, endpointName, knock } from '../endpoint.ts';
 import type { Held } from '../endpoint.ts';
 import { boardData, boardHtml, pageHtml } from '../board.ts';
 import { startBoard } from '../boardserver.ts';
+import { boardAnswer } from '../boardanswer.ts';
 import type { BoardServer } from '../boardserver.ts';
 import { readRepos } from '../repos.ts';
 import { BIN } from '../self.ts';
@@ -163,7 +164,7 @@ export async function main(args: string[]): Promise<number> {
       if ('error' in chosen) log(notStarted(chosen, BOARD_PORT));
       else {
         try {
-          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home) });
+          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home), answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); }) });
           log(`board: ${board.url}`);
         } catch (e) {
           log(notStarted(e as Error, chosen.port));
