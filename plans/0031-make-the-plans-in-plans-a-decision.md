@@ -88,7 +88,7 @@ const fresh = parseActions(replies.get(taskId) ?? '').filter((a) => !asked.has(`
   - `src/paths.ts`: `safePath(p)` is true for a relative path with forward slashes and no `.` or `..` part.
   - `src/run.ts`, `proveStep`: it starts `selfwind prove <plan file> <checkpoint id>` in the work tree as `const r = await runProcess([process.execPath, bin, 'prove', planFile, cp.id], ...)` and then reads the plan file: `const failed = loadCurrent().criteria.filter((c) => ids.has(c.task) && c.status !== 'passed');`. The next line is `if (failed.length === 0) { st.proof = 'passed'; return; }`, so the exit code of `selfwind prove` is not looked at. Otherwise it sets `st.proof = 'failed'`, blames the tasks of the failed criteria and gives each the note `not proved: <ids>` and the output. An empty `st.blamed` sends every task of the checkpoint one level up.
   - `test/cli.test.ts` has, not exported: `MODULE` (a module with `return a + b;` and the line `export const label = 'sum';`), `TEST`, `TASK` (`t1`, owns `thing.mjs` and `thing.test.mjs`), `CHECKPOINT` (`c1`, open), `CRITERION` (`add-sum`, pinned on `return a + b;`), `block`, `planText(criteria, tasks, checkpoints)`, `cli(cwd, ...args)`, which starts `bin/selfwind.ts` without `NODE_TEST_CONTEXT`, `inFixture` and `readPlan`. A text of `planText` ends with `Hand over.` and one line break.
-  - `test/run.test.ts` has `planFor(spec)`, `withRepo`, `fakeStart(calls, behave)`, `normal`, `runOpts`, `ladderCfg`, `TWO_LEVELS`, `ONE_CP` and `PLAN` (`plans/p1.md`). `planFor` gives task `<id>` the files `src/<id>.js` and `test/<id>.test.js`. For a `done` checkpoint its criterion `<id>-run` is `passed` and pinned, and the text holds `"find": "return 1;"`. `normal` builds a module with one `return 1;` and pins it. Its test `a failed proof steps the task up one level with the proof output as its note` shows how the second build is read.
+  - `test/run.test.ts` has `planFor(spec)`, `withRepo`, `fakeStart(calls, behave)`, `normal`, `runOpts`, `ladderCfg`, `TWO_LEVELS`, `ONE_CP`, `TWO_TASKS` (one checkpoint `c1` with the tasks `t1` and `t2`), `buildsOf(calls, task)` (the builder sessions of one task, in their order) and `PLAN` (`plans/p1.md`). `planFor` gives task `<id>` the files `src/<id>.js` and `test/<id>.test.js`. For a `done` checkpoint its criterion `<id>-run` is `passed` and pinned, and the text holds `"find": "return 1;"`. `normal` builds a module with one `return 1;` and pins it. Its test `a failed proof steps the task up one level with the proof output as its note` shows how the second build is read.
   - `skills/plan/SKILL.md` has 65 lines, and `test/plan-skill.test.ts` holds it line for line in the template text `AGREED`, with each backtick written as a backslash and a backtick. `skills/lead/SKILL.md` has 65 lines; its section `Plan rules` has three paragraphs, the second starts with `Plan the smallest change` and the third with `On a re-plan`. `test/lead-limits.test.ts` has two tests, and `lead smallest change` shows how a sentence is held to a line of its own in that section. `test/skills.test.ts` holds each role skill to 80 lines.
   - `src/cmd/start.ts` gives the planner of a goal the lead skill, and `src/cmd/plan.ts` gives a plan session the plan skill with the lead skill as its plan form.
   - No plan file has a section Replaced today.
@@ -107,7 +107,16 @@ const fresh = parseActions(replies.get(taskId) ?? '').filter((a) => !asked.has(`
 
 ### t1
 
-`src/replaced.ts` and `test/replaced.test.ts` are new. `src/replaced.ts` imports `readdirSync` and `readFileSync` from `node:fs`, `join` from `node:path`, `loadPlan` from `./plan.ts` and `safePath` from `./paths.ts`, and nothing else. It exports `Replaced`, `Broken`, `replacedOf` and `brokenPins` as Read first gives them. Neither function writes a file or starts a process.
+`src/replaced.ts` and `test/replaced.test.ts` are new. `src/replaced.ts` exports `Replaced`, `Broken`, `replacedOf` and `brokenPins` as Read first gives them.
+
+- The lines of `src/replaced.ts` that start with `import` are the four below and no other, and the file holds neither `import(` nor `require(`. So neither function has a way to write a file or to start a process. (`broken pins`)
+
+```text
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadPlan } from './plan.ts';
+import { safePath } from './paths.ts';
+```
 
 `replacedOf(text)`:
 
@@ -140,12 +149,23 @@ Both tests build plan texts with their own copies of `block` and `planText` of `
 
 The test `broken pins`: `repo/a.txt` holds `one\ntwo\ntwo\n`, and `secret.txt` in the fresh directory, above the root, holds `one`. `repo/plans/0001-a.md` is a plan with one task that owns `a.txt` and `gone.txt`, one `done` checkpoint and six `passed` criteria, in this order: `once` (file `a.txt`, find `one`), `twice` (`a.txt`, `two`), `none` (`a.txt`, `three`), `no-file` (`gone.txt`, `x`), `marked` (`a.txt`, `four`) and `outside` (`../secret.txt`, `one`). Its text ends with a section Replaced that holds the line `- marked, replaced by 0002-b: four is gone.` `repo/plans/0002-b.md` is a plan with the one criterion `b-none` (`a.txt`, `five`). `brokenPins(<repo>, '', null)` is exactly these five records in this order: `0001-a twice a.txt`, `0001-a none a.txt`, `0001-a no-file gone.txt`, `0001-a outside ../secret.txt` and `0002-b b-none a.txt`. Afterwards `a.txt` and the two plan files have the bytes they had.
 
-The test `pins scope` uses the same fixture and adds `repo/plans/0003-c.md`, an open plan whose one criterion has `a.txt` as its file and the empty text as `find` and `replace`; `repo/plans/notes.md` with the text `hello`; `repo/plans/list.txt` with the text of `0002-b.md`; and `repo/plans/0004-d.md`, a plan text whose one criterion record has no `mutation` field. It asserts:
+The test `broken pins` also reads `src/replaced.ts`, which it finds from its own place with `join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'replaced.ts')`, with `\r\n` read as `\n`. It asserts that the lines that start with `import` are, sorted, exactly the four lines above, sorted, and that the text holds neither `import(` nor `require(`.
 
-1. `brokenPins(<repo>, '', null)` is the five records of the test `broken pins` and no more.
-2. `brokenPins(<repo>, '0001-a', null)` is the one record of `0002-b`.
+The test `pins scope` uses the same fixture and adds these files. It imports `loadPlan` from `../src/plan.ts` for the one assertion about `0005-e.md`:
+
+- `repo/plans/0003-c.md`, an open plan whose one criterion has `a.txt` as its file and the empty text as `find` and `replace`.
+- `repo/plans/notes.md` with the text `hello`.
+- `repo/plans/list.txt` with the text of `0002-b.md`.
+- `repo/plans/0004-d.md`, a plan text with three criterion records, none of which may give a record: `d-bare` has no `mutation` field; `d-file` has a `mutation` whose `file` is the number 7 and whose `find` is `nine`; `d-find` has a `mutation` whose `file` is `a.txt` and whose `find` is the number 7.
+- `repo/plans/0005-e.md`, a plan text with the task and the checkpoint of `0002-b.md` and the one criterion `e-none` (`a.txt`, `six`), which names the task `no-such`, a task the plan does not have. The test asserts that `loadPlan` of this text gives a plan that is not null and at least one error: a plan with errors is still checked.
+
+It asserts:
+
+1. `brokenPins(<repo>, '', null)` is the five records of the test `broken pins` and then `0005-e e-none a.txt`, six records and no more.
+2. `brokenPins(<repo>, '0001-a', null)` is the record of `0002-b` and then the record of `0005-e`.
 3. `brokenPins(<repo>, '', ['gone.txt'])` is the one record of `no-file`, and `brokenPins(<repo>, '', [])` is the empty list.
 4. `brokenPins` of a fresh directory without `plans` is the empty list.
+5. The order of the plans does not come from the file system. The test takes the default export of `node:fs` and `syncBuiltinESMExports` of `node:module`. It sets `readdirSync` of that object to a function that counts its calls, calls the real function with the same arguments and gives its list reversed, and then calls `syncBuiltinESMExports()`, so that the `readdirSync` that `src/replaced.ts` imported is the new one. `brokenPins(<repo>, '', null)` is then the six records of assertion 1 in the same order, and the count is at least one. In a `finally` the test puts the real function back and calls `syncBuiltinESMExports()` again.
 
 The test names in `test/replaced.test.ts`:
 
@@ -179,6 +199,7 @@ The tests start `bin/selfwind.ts` as a process, with their own copies of `MODULE
 - `OLD` is a criterion `add-old` of task `t1`, `passed` with the evidence `an old proof`. Its test is `['node', '-e', "require('node:fs').writeFileSync('ran.txt', 'x')"]`, and its mutation has the file `thing.mjs`, the find `return a * b;` and the replace `return a - b;`. Its line is not in the module, and its test leaves `ran.txt` behind when it runs.
 - `TAIL` is `'\n## Replaced\n\n- add-old, replaced by 0002-new: add sums again.\n'`.
 - `LABEL` is a criterion `label-sum` of task `o1`, `passed` with the evidence `an old proof`. Its test is `['node', '--test', 'thing.test.mjs']`, and its mutation has the file `thing.mjs`, the find `export const label = 'sum';` and the replace `export const label = 'all';`. `O1` is a task `o1` of checkpoint `k1` that owns `thing.mjs`. `K1` is `DONE` with the id `k1`.
+- `TIMES` is `LABEL` with the id `add-times`, the find `return a * b;` and the replace `return a - b;`. Its line is not in the module.
 
 The test `replaced skipped`, each case in a directory of its own with `thing.mjs`, `thing.test.mjs` and `plan.md`:
 
@@ -198,12 +219,14 @@ The test `pinned line` is the demo. Its directory holds `thing.mjs` as `MODULE` 
 1. `prove plans/0002-new.md c1` exits with 1. The lines of stdout that are not empty are exactly `PASS add-sum`, then `PINNED 0001-old label-sum: its line does not stand exactly once in thing.mjs, and plans/0001-old.md does not name it under Replaced`, then `1 of 1 proved`. `add-sum` is `passed` in `plans/0002-new.md`, and `plans/0001-old.md` has the bytes it had.
 2. The test adds `'\n## Replaced\n\n- label-sum, replaced by 0002-new: the label is total.\n'` to the end of `plans/0001-old.md`. `prove plans/0002-new.md c1` then exits with 0, no line starts with `PINNED`, and the last line is `1 of 1 proved`.
 3. `prove plans/0001-old.md k1` then exits with 0, and its lines are exactly `REPLACED label-sum by 0002-new` and `0 of 0 proved, 1 replaced`.
+4. A fresh directory as at the start of case 1, but with `plans/0001-old.md` as `planText([LABEL, TIMES], [O1], [K1])`: two broken pins. `prove plans/0002-new.md c1` exits with 1, and the lines of stdout that are not empty are exactly `PASS add-sum`, the `PINNED` line of case 1, `PINNED 0001-old add-times: its line does not stand exactly once in thing.mjs, and plans/0001-old.md does not name it under Replaced` and `1 of 1 proved`: one line for each record, in their order.
 
 The test `pinned scope`. `OTHER` is `LABEL` with the file `other.mjs`, and `O2` is `O1` owning `other.mjs` instead; no file `other.mjs` exists. `T2` is a task `t2` of checkpoint `c2` that owns `other.mjs`, `C2` is `CHECKPOINT` with the id `c2`, and `X` is a criterion `other-x` of task `t2` with the file `other.mjs` and the empty text as `find` and `replace`:
 
 1. A directory with `thing.mjs` as `MODULE`, `thing.test.mjs`, `plans/0001-old.md` as `planText([OTHER], [O2], [K1])` and `plans/0002-new.md` as `planText([CRITERION, X], [TASK, T2], [CHECKPOINT, C2])`. `prove plans/0002-new.md c1` exits with 0 and no line starts with `PINNED`: `c1` does not own `other.mjs`. `prove plans/0002-new.md c2` exits with 1, and a line of its stdout starts with `PINNED 0001-old label-sum: its line does not stand exactly once in other.mjs`.
 2. In a fresh copy of that directory `prove plans/0002-new.md`, with no checkpoint, exits with 1 and prints that `PINNED` line: the files of every open checkpoint count.
 3. A directory with `thing.mjs` whose label is `'total'`, `thing.test.mjs` and only `plans/0002-new.md`, as `planText([LABEL, CRITERION], [O1, TASK], [K1, CHECKPOINT])`. `prove plans/0002-new.md c1` exits with 0 and no line starts with `PINNED`: a plan is not checked against itself.
+4. A fresh copy of the directory of case 3. The test writes the text of that plan once more, to the path that `join` of `node:path` gives for the directory and the name `.\plans\0002-new.md`, written with backslashes: on Windows that is the file `plans/0002-new.md` again, and on other systems it is a file with that name in the directory itself. `prove .\plans\0002-new.md c1`, with the argument written that way, exits with 0 and no line starts with `PINNED`: `own` is what stands after the last `\`, so the plan is still not checked against itself.
 
 The test names in `test/prove-replaced.test.ts`:
 
@@ -222,8 +245,8 @@ The test names in `test/prove-replaced.test.ts`:
 
 The test `proof exit` uses the helpers of the file. `OLD` is `planFor({ cps: [{ id: 'k1', status: 'done' }], tasks: [{ id: 't1', cp: 'k1' }] })` with `"find": "return 1;"` replaced by `"find": "return 7;"`: a plan of another id whose criterion `t1-run` pins a line of `src/t1.js` that no build writes.
 
-1. A repo with `plans/p1.md` as `planFor(ONE_CP)` and `plans/p0.md` as `OLD`, run with `fakeStart(calls, normal)` and `ladderCfg(TWO_LEVELS)`. The result has the state `parked`. Two builder sessions ran and the second was on `sonnet`. The prompt of the second holds `## Last attempt`, `the proof failed` and `PINNED p0 t1-run`. No reviewer session ran.
-2. The same repo, with `'\n## Replaced\n\n- t1-run, replaced by p1: the module returns one.\n'` at the end of `plans/p0.md`. The result is `{ state: 'done' }`, with one builder session and one reviewer session.
+1. A repo with `plans/p1.md` as `planFor(TWO_TASKS)` and `plans/p0.md` as `OLD`, run with `fakeStart(calls, normal)` and `ladderCfg(TWO_LEVELS)`. The result has the state `parked`. Each of the tasks `t1` and `t2` has two builder sessions, read with `buildsOf`, and the second of each was on `sonnet`. The prompt of the second session of each of the two tasks holds `## Last attempt`, `the proof failed` and `PINNED p0 t1-run`: the broken line is in a file of `t1`, and `t2` gets the note too. No reviewer session ran.
+2. The same repo, with `'\n## Replaced\n\n- t1-run, replaced by p1: the module returns one.\n'` at the end of `plans/p0.md`. The result is `{ state: 'done' }`, with one builder session for each of the two tasks and one reviewer session.
 
 The test name: `proof exit: a checkpoint whose proof names a pinned line of another plan is built again with that line as its note, and is done once the older plan names the criterion under Replaced`
 
