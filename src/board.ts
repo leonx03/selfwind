@@ -4,8 +4,6 @@ import os from 'node:os';
 import { basename, join } from 'node:path';
 import { goalFile } from './align.ts';
 import type { Question } from './align.ts';
-import { readIntakes } from './boardintake.ts';
-import type { Intake } from './boardintake.ts';
 import { endpointName, knock } from './endpoint.ts';
 import { viewRepo } from './overview.ts';
 import type { RepoView } from './overview.ts';
@@ -19,7 +17,7 @@ export const LANES: readonly Lane[] = ['Needs answer', 'Ready', 'Building'];
 export interface Progress { done: number; total: number }
 export interface Card { repo: string; id: string; state: Lane; title: string; note: string; questions: Question[]; progress: Progress | null; now: boolean }
 export interface BoardRepo { path: string; name: string; problem: string | null }
-export interface BoardData { builder: string | null; listError: string | null; repos: BoardRepo[]; cards: Card[]; intakes?: Intake[]; intakeError?: string | null }
+export interface BoardData { builder: string | null; listError: string | null; repos: BoardRepo[]; cards: Card[] }
 
 const CHIPS = 5;
 const TITLE_MAX = 80;
@@ -94,18 +92,11 @@ export function cardsOf(view: RepoView, builder: string | null): Card[] {
 // What the board shows, read from the home: the list, each repo, and the builder. It never knocks the daemon.
 export async function boardData(home: string = os.homedir()): Promise<BoardData> {
   const builder = await knock(endpointName(home, 'worker'));
-  let intakes: Intake[] = [];
-  let intakeError: string | null = null;
-  try {
-    intakes = readIntakes(home);
-  } catch (e) {
-    intakeError = (e as Error).message;
-  }
   let repos: Repo[];
   try {
     repos = readRepos(home);
   } catch (e) {
-    return { builder, listError: (e as Error).message, repos: [], cards: [], intakes, intakeError };
+    return { builder, listError: (e as Error).message, repos: [], cards: [] };
   }
   const views = repos.map(viewRepo);
   const boardRepos: BoardRepo[] = views.map((v) => {
@@ -115,26 +106,7 @@ export async function boardData(home: string = os.homedir()): Promise<BoardData>
     return { path: v.repo.path, name: basename(v.repo.path), problem };
   });
   const cards = views.flatMap((v) => cardsOf(v, builder));
-  return { builder, listError: null, repos: boardRepos, cards, intakes, intakeError };
-}
-
-// The body of one direction, by its state: the controls the state allows.
-function directionBody(d: Intake): string {
-  if (d.state === 'reading') return '<p class="progress">Reading the repo for the direction. This takes minutes, and you can close the page.</p><button type="button" class="reply" data-act="drop">Cancel</button>';
-  if (d.state === 'waiting') {
-    const note = d.reason === null ? '' : `<p class="note">${escapeHtml(d.reason)}</p>`;
-    return `<div class="direction-text">${escapeHtml(d.direction ?? '')}</div>${note}<div class="actions"><button type="button" class="new" data-act="yes">Yes, start it</button> <button type="button" class="reply" data-act="correct">Correct it</button> <button type="button" class="reply" data-act="drop">Cancel</button></div><form class="correct-form" hidden><textarea name="correction" rows="3" aria-label="Your correction"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="correct-cancel">Cancel</button></form>`;
-  }
-  if (d.state === 'writing') return '<p class="progress">Writing the goals.</p>';
-  if (d.state === 'started') return `<p class="progress">Started: ${escapeHtml(d.plans.join(', '))}. They wait in Ready.</p><button type="button" class="reply" data-act="drop">Close</button>`;
-  return `<p class="note">${escapeHtml(d.reason ?? '')}</p><button type="button" class="reply" data-act="drop">Close</button>`;
-}
-
-// One direction of the new-goal section: its repo chip, its idea and its body.
-function directionHtml(d: Intake, repos: BoardRepo[], chip: number): string {
-  const listed = repos.find((r) => r.path === d.repo);
-  const name = listed === undefined ? (d.repo.split(/[\\/]/).pop() ?? d.repo) : listed.name;
-  return `<article class="direction" data-box data-intake="${escapeHtml(d.id)}" data-state="${escapeHtml(d.state)}"><p class="meta"><span class="chip chip-${chip}">${escapeHtml(name)}</span> <span class="id">${escapeHtml(d.id)}</span></p><p class="idea">${escapeHtml(d.idea)}</p>${directionBody(d)}<p class="refused" role="alert" hidden></p></article>`;
+  return { builder, listError: null, repos: boardRepos, cards };
 }
 
 function link(path: string, name: string, current: boolean): string {
@@ -193,13 +165,6 @@ export function boardHtml(data: BoardData, filter: string | null): string {
     const empty = lane === 'Needs answer' && shown.length === 0 ? `<p class="empty">${NO_WAIT}</p>` : '';
     return `<section class="lane" data-lane="${lane}"><h2 class="head ${LANE_HEAD[lane]}"><span>${lane}</span> <span class="count">${shown.length}</span></h2>${body}${empty}</section>`;
   });
-  const options = data.repos.map((r) => `<option value="${escapeHtml(r.path)}"${chosen !== undefined && r.path === chosen.path ? ' selected' : ''}>${escapeHtml(r.name)}</option>`).join('');
-  const newGoal = `<div class="new-goal" data-box><button type="button" class="new" data-act="new-goal">+ New goal</button><form class="goal-form" hidden><select name="repo" aria-label="Repo">${options}</select><textarea name="idea" rows="4" aria-label="Your idea"></textarea><button type="submit" class="send">Show the direction</button> <button type="button" class="reply" data-act="new-cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></div>`;
-  const intakeError = data.intakeError ?? null;
-  const problem = intakeError === null ? '' : `<p class="problem">cannot read the directions: ${escapeHtml(intakeError)}</p>`;
-  const intakes = (data.intakes ?? []).filter((d) => chosen === undefined || d.repo === chosen.path);
-  const directions = intakes.map((d) => directionHtml(d, data.repos, index(d.repo) % CHIPS)).join('');
-  out.push(`<section class="intake" aria-label="New goal">${newGoal}${problem}${directions}</section>`);
   out.push(`<div class="lanes">${lanes.join('')}</div>`);
   return out.join('');
 }
@@ -251,13 +216,6 @@ const CSS = [
   '.refused { color: var(--coral); font-weight: 600; margin: 0; }',
   '.said { background: var(--card); border: 3px solid var(--green); border-radius: 10px; padding: 12px 18px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; white-space: pre-line; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
   '.offline { background: var(--coral); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 12px 18px; font-weight: 800; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
-  '.intake { display: flex; flex-direction: column; gap: 16px; }',
-  '.new { background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 999px; padding: 6px 14px; font: inherit; font-weight: 800; box-shadow: 3px 3px 0 #0E0C24; cursor: pointer; }',
-  '.goal-form, .correct-form { display: flex; flex-direction: column; gap: 8px; }',
-  'select { background: var(--ground); color: var(--text); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font: inherit; }',
-  '.direction { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 5px 5px 0 var(--yellow); }',
-  '.direction-text { white-space: pre-line; color: var(--text); }',
-  '.actions { display: flex; flex-wrap: wrap; gap: 8px; }',
   '[hidden] { display: none !important; }',
   'a { color: var(--sky); }',
   ':focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }',
@@ -283,10 +241,6 @@ const SCRIPT = [
   "  var buttons = dd.querySelectorAll('button');",
   '  for (var i = 0; i < buttons.length; i++) buttons[i].disabled = !on;',
   '}',
-  'function send(path, body) {',
-  "  return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Selfwind-Token': token }, body: JSON.stringify(body) })",
-  '    .then(function (r) { return r.json(); });',
-  '}',
   'function post(dd, card, extra) {',
   "  var body = { repo: card.getAttribute('data-repo'), plan: card.getAttribute('data-id'), question: dd.getAttribute('data-question') };",
   '  for (var k in extra) body[k] = extra[k];',
@@ -294,7 +248,8 @@ const SCRIPT = [
   "  var refused = dd.querySelector('.refused');",
   '  refused.hidden = true;',
   '  setButtons(dd, false);',
-  "  send('/answer', body)",
+  "  fetch('/answer', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Selfwind-Token': token }, body: JSON.stringify(body) })",
+  '    .then(function (r) { return r.json(); })',
   '    .then(function (reply) {',
   '      if (reply.ok) {',
   "        said.textContent = [reply.said].concat(reply.steps).join('\\n');",
@@ -312,36 +267,6 @@ const SCRIPT = [
   '      setButtons(dd, true);',
   '    });',
   '}',
-  'function boxPost(box, path, body) {',
-  "  var refused = box.querySelector('.refused');",
-  '  refused.hidden = true;',
-  '  setButtons(box, false);',
-  '  send(path, body)',
-  '    .then(function (reply) {',
-  '      if (reply.ok) {',
-  '        said.textContent = reply.said;',
-  '        said.hidden = false;',
-  "        var form = box.querySelector('form');",
-  '        if (form !== null) form.hidden = true;',
-  '        showHeld();',
-  '      } else {',
-  '        refused.textContent = reply.reason;',
-  '        refused.hidden = false;',
-  '        setButtons(box, true);',
-  '      }',
-  '    }, function () {',
-  "      refused.textContent = 'The board cannot reach the daemon.';",
-  '      refused.hidden = false;',
-  '      setButtons(box, true);',
-  '    });',
-  '}',
-  'function intakeClick(act, box) {',
-  "  var id = box.getAttribute('data-intake');",
-  "  if (act === 'new-goal' || act === 'correct') { box.querySelector('form').hidden = false; box.querySelector('textarea').focus(); }",
-  "  else if (act === 'new-cancel' || act === 'correct-cancel') { box.querySelector('form').hidden = true; box.querySelector('textarea').value = ''; showHeld(); }",
-  "  else if (act === 'yes') boxPost(box, '/intake/reply', { id: id, yes: true });",
-  "  else if (act === 'drop') boxPost(box, '/intake/cancel', { id: id });",
-  '}',
   "board.addEventListener('click', function (e) {",
   "  var btn = e.target.closest('button[data-act]');",
   '  if (btn === null) return;',
@@ -351,19 +276,12 @@ const SCRIPT = [
   "  if (act === 'follow') post(dd, card, { accept: true });",
   "  else if (act === 'open') { dd.querySelector('form').hidden = false; dd.querySelector('textarea').focus(); }",
   "  else if (act === 'cancel') { dd.querySelector('form').hidden = true; dd.querySelector('textarea').value = ''; showHeld(); }",
-  "  else intakeClick(act, e.target.closest('[data-box]'));",
   '});',
   "board.addEventListener('submit', function (e) {",
   '  e.preventDefault();',
   "  var dd = e.target.closest('[data-question]');",
-  '  if (dd !== null) {',
-  "    post(dd, e.target.closest('article.card'), { text: dd.querySelector('textarea').value });",
-  '    return;',
-  '  }',
-  "  var box = e.target.closest('[data-box]');",
-  "  var id = box.getAttribute('data-intake');",
-  "  if (id !== null) boxPost(box, '/intake/reply', { id: id, correction: box.querySelector('textarea').value });",
-  "  else boxPost(box, '/intake', { repo: box.querySelector('select').value, idea: box.querySelector('textarea').value });",
+  "  var card = e.target.closest('article.card');",
+  "  post(dd, card, { text: dd.querySelector('textarea').value });",
   '});',
 ].join('\n');
 

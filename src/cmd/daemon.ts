@@ -10,7 +10,6 @@ import type { Held } from '../endpoint.ts';
 import { boardData, boardHtml, pageHtml } from '../board.ts';
 import { startBoard } from '../boardserver.ts';
 import { boardAnswer } from '../boardanswer.ts';
-import { intakeDesk } from '../boardintake.ts';
 import type { BoardServer } from '../boardserver.ts';
 import { readRepos } from '../repos.ts';
 import { BIN } from '../self.ts';
@@ -161,13 +160,11 @@ export async function main(args: string[]): Promise<number> {
     if (held === null) return running(await knock(path));
     log(`daemon started: pid ${process.pid}`);
     if (!once) {
-      const intake = intakeDesk({ home, wake: () => { daemon?.wake(); }, log });
-      intake.recover();
       const chosen = boardPort();
       if ('error' in chosen) log(notStarted(chosen, BOARD_PORT));
       else {
         try {
-          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home), answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); }), posts: { '/intake': async (b) => intake.begin(b), '/intake/reply': async (b) => intake.reply(b), '/intake/cancel': async (b) => intake.cancel(b) } });
+          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home), answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); }) });
           log(`board: ${board.url}`);
         } catch (e) {
           log(notStarted(e as Error, chosen.port));
