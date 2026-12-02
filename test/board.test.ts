@@ -90,6 +90,8 @@ test('board questions', () => {
   assert.ok(html.includes('<span class="rec">Recommendation:</span> No'));
   const ready = boardHtml(data(repos, [card('/r/alpha', '0002-b', 'Ready')]), null);
   assert.equal(ready.includes('<dl'), false);
+  const bare = boardHtml(data(repos, [card('/r/alpha', '0003-c', 'Needs answer')]), null);
+  assert.ok(bare.includes('<dl class="questions"></dl>'));
 });
 
 test('board lanes', () => {

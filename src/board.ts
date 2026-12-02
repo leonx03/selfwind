@@ -119,7 +119,7 @@ function cardHtml(card: Card, chip: number): string {
   parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span></p>`);
   parts.push(`<h3 class="title">${escapeHtml(card.title)}</h3>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
-  if (card.state === 'Needs answer' && card.questions.length > 0) {
+  if (card.state === 'Needs answer') {
     const items = card.questions.map((q) => `<dt>${escapeHtml(q.id)}: ${escapeHtml(q.question)}</dt><dd><span class="rec">Recommendation:</span> ${escapeHtml(q.recommendation)}</dd>`);
     parts.push(`<dl class="questions">${items.join('')}</dl>`);
   }
