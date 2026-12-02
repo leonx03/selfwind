@@ -20,3 +20,17 @@ test('lead smallest change: the plan rules of the lead skill say to plan the sma
   assert.ok(at > rules && at < next, 'the sentence stands on a line of its own in Plan rules');
   assert.equal(lines.filter((line) => line === smallest).length, 1);
 });
+
+test('lead replaced: the plan rules of the lead skill say that a plan which changes a pinned line names its criterion and adds the Replaced line to the older plan', () => {
+  const lines = skill.replace(/\r\n/g, '\n').split('\n');
+  const rules = lines.indexOf('## Plan rules');
+  const next = lines.findIndex((line, i) => i > rules && line.startsWith('## '));
+  assert.ok(rules >= 0 && next > rules, 'the section Plan rules is found');
+  const rule = 'A plan that changes a line a criterion of an older plan pins names that criterion under Pinned lines in Read first. The task that changes the line owns the older plan file too and adds `- <criterion id>, replaced by <plan id>: <the new rule in one sentence>` to `## Replaced`, the last section of that file, so one commit holds both.';
+  const at = lines.indexOf(rule);
+  assert.equal(lines.filter((line) => line === rule).length, 1, 'the rule stands on a line of its own exactly once');
+  const smallest = lines.findIndex((line) => line.startsWith('Plan the smallest change'));
+  const replan = lines.findIndex((line) => line.startsWith('On a re-plan'));
+  assert.ok(at > rules && at < next, 'the rule stands in Plan rules');
+  assert.ok(at > smallest && at < replan, 'the rule stands after the smallest change and before the re-plan rule');
+});

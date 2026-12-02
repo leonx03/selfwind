@@ -46,6 +46,7 @@ Write the plan in the form that the plan form file of the session brief describe
 - Plan the smallest change that reaches the goal: reuse what the repo already has, and add no task for something nobody asked for.
 - Read first carries every rule of the repo that a builder needs. A builder reads nothing else: no `AGENTS.md`, no README.
 - A task section holds its signatures, its steps and the exact line a pin will change.
+- A plan that changes a line an older criterion pins names that criterion under Pinned lines. The task that changes the line owns the older plan file too and adds `- <criterion id>, replaced by <plan id>: <the new rule in one sentence>` to `## Replaced`, the last section of that file, so one commit holds both.
 - Every rule in a task section has a test line that names it: each refusal, each exit code, each "otherwise".
 - A fact about the code carries the date you read it.
 - What is left out on purpose is named, each with its reason.
