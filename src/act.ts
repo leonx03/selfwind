@@ -1,11 +1,15 @@
 import type { Action } from './actions.ts';
 import { stepLines } from './actions.ts';
 
+// A run step whose command failed: its number, its exit code (null when it did not start) and the asked values of this call.
+export interface Failed { step: number; code: number | null; asked: [string, string][] }
+
 // What the runner talks to: the human's screen and keyboard, and the commands it starts.
 export interface Io {
   say(line: string): void;
   ask(): string | null;
-  run(command: string[]): number | null;
+  run(command: string[]): number | null | Promise<number | null>;
+  failed?(f: Failed): void;
 }
 
 export interface Outcome { ok: boolean; failedAt: number | null }
@@ -13,7 +17,7 @@ export interface Outcome { ok: boolean; failedAt: number | null }
 const REF = /\{([a-z][a-z0-9_]*)\}/g;
 
 // Runs an action step by step. Steps are numbered from 1. A rerun from step k goes on at k.
-export function runAction(action: Action, io: Io, startAt = 1): Outcome {
+export async function runAction(action: Action, io: Io, startAt = 1): Promise<Outcome> {
   const steps = action.steps;
   const last = steps.length - 1;
   const lines = stepLines(action);
@@ -31,8 +35,18 @@ export function runAction(action: Action, io: Io, startAt = 1): Outcome {
 
   const fill = (command: string[]): string[] => command.map((c) => c.replace(REF, (m: string, name: string) => values.get(name) ?? m));
 
+  // The asked values of this call, in the order of the steps.
+  const asked = (): [string, string][] => {
+    const pairs: [string, string][] = [];
+    for (const s of steps) {
+      const value = s.kind === 'ask' ? values.get(s.name) : undefined;
+      if (s.kind === 'ask' && value !== undefined) pairs.push([s.name, value]);
+    }
+    return pairs;
+  };
+
   // Runs one step, shown already. Gives the reason it failed, or null when it went on.
-  const once = (i: number): string | null => {
+  const once = async (i: number): Promise<string | null> => {
     const s = steps[i];
     const n = i + 1;
     if (s.kind === 'ask') {
@@ -51,7 +65,8 @@ export function runAction(action: Action, io: Io, startAt = 1): Outcome {
       const answer = io.ask();
       if (answer === null || !['y', 'Y'].includes(answer.trim())) return `step ${n} failed: not confirmed`;
     }
-    const code = io.run(fill(s.command));
+    const code = await io.run(fill(s.command));
+    if (code !== 0) io.failed?.({ step: n, code, asked: asked() });
     if (code === null) return `step ${n} failed: the command did not start`;
     if (code !== 0) return `step ${n} failed: exit code ${code}`;
     if (s.login) loggedIn = true;
@@ -69,7 +84,7 @@ export function runAction(action: Action, io: Io, startAt = 1): Outcome {
     // The logout runs only after a login that went on in this call.
     if (s.kind === 'run' && s.logout && !loggedIn) continue;
     io.say(lines[i]);
-    const reason = once(i);
+    const reason = await once(i);
     if (reason !== null) {
       failure = reason;
       failedIndex = i;
@@ -86,7 +101,7 @@ export function runAction(action: Action, io: Io, startAt = 1): Outcome {
   const logout = logoutAt >= 0 ? steps[logoutAt] : null;
   if (loggedIn && logout !== null && logout.kind === 'run' && failedIndex !== logoutAt) {
     io.say('logging out');
-    if (io.run(fill(logout.command)) !== 0) io.say('the logout failed');
+    if ((await io.run(fill(logout.command))) !== 0) io.say('the logout failed');
   }
   return { ok: false, failedAt };
 }
