@@ -384,3 +384,9 @@ Next plans, in order. Each is planned when its turn comes:
 3. The signal: `selfwind add`, `answer`, `start` and `repos add` tell the daemon at once, so it starts within seconds.
 4. One overview over all repos: `selfwind status --all`.
 5. Selfwind builds in a folder of its own on the branch the repo ships to, so the folder the owner works in is left alone. The skip of part 2 stays as a safeguard.
+
+## Replaced
+
+- questions-used-field, replaced by 0027-manual-actions-a-plan-can-name-steps: A questions file may hold used_at and action on a question, and is read as it is.
+- readme-start, replaced by 0023-readme-short: The line that start writes a goal down and the queue builds it now stands in docs/commands.md, which commands-lines holds.
+- readme-answer, replaced by 0023-readme-short: The line that answer writes the answer down and the queue carries the plan on now stands in docs/commands.md, which commands-lines holds.

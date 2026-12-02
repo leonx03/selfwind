@@ -728,3 +728,7 @@ Next plans, in order. Each is planned when its turn comes:
 1. The model of `plan` in the config plans a bare goal and splits a goal that is too big into goals of their own. The rewrite after a failed plan review moves to that model with it.
 2. The seat picker takes the seat with the most room.
 3. A pass over the README: diagrams, a logo, how to use it.
+
+## Replaced
+
+- reply-bare-list, replaced by 0027-manual-actions-a-plan-can-name-steps: A reply that is a bare list of pins still reads as pins, with no skipped lines and no actions.
