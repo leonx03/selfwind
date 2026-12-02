@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { startBoard, type Watcher } from '../src/boardserver.ts';
+import { startBoard } from '../src/boardserver.ts';
+import type { Watcher } from '../src/boardserver.ts';
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -311,9 +312,10 @@ test('server close ends open streams and frees the port', async () => {
     page: () => '',
     fragment: async () => 'x',
   });
-  const port = portOf(board.url);
-  const { events } = await open(board.url, null);
+  let events: Events | null = null;
   try {
+    const port = portOf(board.url);
+    events = (await open(board.url, null)).events;
     assert.equal(await events.next(3000), 'x');
     const a = board.close();
     const b = board.close();
@@ -328,6 +330,8 @@ test('server close ends open streams and frees the port', async () => {
     });
   } finally {
     await race(board.close(), 5000);
+    // A failing run may leave the stream open; cancelling the client side lets the process end.
+    await events?.cancel().catch(() => {});
   }
 });
 

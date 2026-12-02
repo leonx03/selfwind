@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, watch as fsWatch } from 'node:fs';
 
 export interface Watcher { on(event: 'error', listener: (e: Error) => void): unknown; close(): void }
