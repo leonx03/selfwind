@@ -137,6 +137,9 @@ test('release environment: both publish jobs run in the environment release, and
   assert.ok(direct(job('npm')).includes('environment: release'));
   assert.ok(!direct(job('build')).some((l) => l.startsWith('environment:')));
   assert.equal(ALL.map((l) => l.trim()).filter((l) => l.startsWith('environment:')).length, 2);
+  // The comment names the site whose publisher settings name the environment.
+  assert.ok(RAW.includes('    environment: release # the pending publisher on pypi.org names this environment'));
+  assert.ok(RAW.includes('    environment: release # the trusted publisher on npmjs.com names this environment'));
 });
 
 test('tag version: the build job takes the version from the tag without its v, or from the input, and hands it to both scripts', () => {
