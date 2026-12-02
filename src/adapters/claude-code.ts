@@ -140,6 +140,42 @@ function sift(stdout: string): { result: Record<string, unknown> | null; limits:
   return { result, limits, plain: plain.join('\n') };
 }
 
+// The usage a harness has reported in what it printed so far: the last result line when it printed one,
+// else the sum over its messages, each message counted once with its last reading.
+export function usageSoFar(stdout: string): SessionResult['usage'] {
+  let result: Record<string, unknown> | null = null;
+  const byId = new Map<string, Record<string, unknown>>();
+  const alone: Record<string, unknown>[] = [];
+  for (const line of stdout.split('\n')) {
+    let o: unknown = null;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isRecord(o)) continue;
+    if (o.type === 'result') {
+      result = o;
+      continue;
+    }
+    if (o.type !== 'assistant' || !isRecord(o.message) || !isRecord(o.message.usage)) continue;
+    const reading = { usage: o.message.usage };
+    const id = o.message.id;
+    if (typeof id === 'string' && id !== '') byId.set(id, reading);
+    else alone.push(reading);
+  }
+  if (result !== null) return usageOf(result);
+  const total = { ...NO_USAGE };
+  for (const reading of [...byId.values(), ...alone]) {
+    const u = usageOf(reading);
+    total.in += u.in;
+    total.out += u.out;
+    total.cache_read += u.cache_read;
+    total.cache_write += u.cache_write;
+  }
+  return total;
+}
+
 function interpret(code: number | null, stdout: string, stderr: string, now: number): Outcome {
   const tail = (stdout + stderr).slice(-TAIL);
   const seen = sift(stdout);
@@ -234,7 +270,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
     child.on('close', (code) => finish(interpret(code, out, err, Date.now())));
     timer = setTimeout(() => {
       kill(child);
-      finish({ ...failed((out + err).slice(-TAIL) || 'timed out'), timedOut: true });
+      finish({ ...failed((out + err).slice(-TAIL) || 'timed out'), timedOut: true, usage: usageSoFar(out) });
     }, Math.min(opts.deadlineMs, MAX_TIMER_MS));
   });
 }

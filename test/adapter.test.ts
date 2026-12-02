@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { limitsOf, startSession, parseReset, turnsOf } from '../src/adapters/claude-code.ts';
+import { limitsOf, startSession, parseReset, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
 import { removeDir } from './fixtures/rm.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
@@ -387,4 +387,46 @@ test('turn shapes: turnsOf takes a whole number of 0 or more and gives null for 
     assert.equal(turnsOf({ num_turns: bad }), null, String(bad));
   }
   assert.equal(turnsOf({}), null);
+});
+
+test('usage so far: the usage of a stream without a result line is the sum over its messages, each counted once with its last usage', () => {
+  const u = (i: unknown, o: unknown, r: unknown, c: unknown): unknown => ({
+    input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: c,
+  });
+  const line = (v: unknown): string => JSON.stringify(v);
+  const asst = (message: Record<string, unknown>): string => line({ type: 'assistant', message });
+  const four = (i: number, o: number, r: number, c: number) => ({ in: i, out: o, cache_read: r, cache_write: c });
+  const init = line({ type: 'system', subtype: 'init' });
+  const m1a = asst({ id: 'm1', content: [], usage: u(100, 1, 1000, 10) });
+  const m1b = asst({ id: 'm1', content: [], usage: u(100, 20, 1000, 10) });
+  const user = line({ type: 'user', message: { role: 'user', content: [], usage: u(5000, 5000, 5000, 5000) } });
+  const m2 = asst({ id: 'm2', content: [], usage: u(200, 30, 2000, 0) });
+  const five = [init, m1a, m1b, user, m2];
+  const partial = '{"type":"assistant","message":{"id":"m3","usage":{"input_tokens":7000';
+
+  // 1. nothing printed, or only the init line
+  assert.deepEqual(usageSoFar(''), four(0, 0, 0, 0));
+  assert.deepEqual(usageSoFar(init), four(0, 0, 0, 0));
+  // 2. the five lines, and 3. the same with a last line cut off without a line break
+  assert.deepEqual(usageSoFar(`${five.join('\n')}\n`), four(300, 50, 3000, 10));
+  assert.deepEqual(usageSoFar([...five, partial].join('\n')), four(300, 50, 3000, 10));
+  // 4. messages with no id, an empty id and a numeric id count each line on its own
+  const six = [
+    asst({ content: [], usage: u(1, 1, 0, 0) }),
+    asst({ content: [], usage: u(2, 2, 0, 0) }),
+    asst({ id: '', content: [], usage: u(4, 0, 0, 0) }),
+    asst({ id: '', content: [], usage: u(8, 0, 0, 0) }),
+    asst({ id: 7, content: [], usage: u(16, 0, 0, 0) }),
+    asst({ id: 7, content: [], usage: u(32, 0, 0, 0) }),
+  ];
+  assert.deepEqual(usageSoFar(six.join('\n')), four(63, 3, 0, 0));
+  // 5. a reading of m1 followed by an m1 line without usage keeps the reading
+  assert.deepEqual(usageSoFar([m1a, asst({ id: 'm1', content: [] })].join('\n')), four(100, 1, 1000, 10));
+  // 6. a field that is no finite number counts 0
+  assert.deepEqual(usageSoFar(asst({ id: 'x', content: [], usage: { input_tokens: '5', output_tokens: 7 } })), four(0, 7, 0, 0));
+  // 7. a result line gives its own usage, and adds no message
+  const result = (i: number, o: number, r: number, c: number) => line({ type: 'result', usage: u(i, o, r, c) });
+  assert.deepEqual(usageSoFar([...five, result(11, 22, 33, 44)].join('\n')), four(11, 22, 33, 44));
+  // 8. with two result lines, the last one counts
+  assert.deepEqual(usageSoFar([...five, result(11, 22, 33, 44), result(1, 2, 3, 4)].join('\n')), four(1, 2, 3, 4));
 });

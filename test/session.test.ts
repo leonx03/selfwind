@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { removeDir } from './fixtures/rm.ts';
+import { startSession } from '../src/adapters/claude-code.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -451,5 +452,64 @@ test('session with a malformed seat file: the errors go to stderr, and nothing r
     assert.equal(existsSync(ledgerFileOf(sb)), false, 'the ledger must not be written');
   } finally {
     sb.cleanup();
+  }
+});
+
+test('killed session: a session that printed usage and is killed at its deadline leaves a ledger line with the outcome timeout and those tokens', async () => {
+  const sb = sandbox();
+  try {
+    const out = join(sb.root, 'h.json');
+    const r = run(sb, ['session', '--role', 'lead', '--prompt', 'x', '--deadline', '5000', '--bin', bin(out, 'stream-hang')]);
+    assert.equal(r.status, 1, r.stderr);
+    const rows = ledgerRows(sb);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].kind, 'session');
+    assert.equal(rows[0].outcome, 'timeout');
+    assert.equal(rows[0].in, 300);
+    assert.equal(rows[0].out, 50);
+    assert.equal(rows[0].cache_read, 3000);
+    assert.equal(rows[0].cache_write, 10);
+    const last = r.stdout.trimEnd().split('\n').at(-1) ?? '';
+    assert.match(last, /^seat default · haiku\/low · in 300 out 50 cache read 3000 cache write 10 · \d+ ms · timeout$/);
+  } finally {
+    sb.cleanup();
+  }
+
+  const other = sandbox();
+  try {
+    const r = run(other, ['session', '--role', 'lead', '--prompt', 'x', '--deadline', '1500', '--bin', bin(join(other.root, 'h.json'), 'hang')]);
+    assert.equal(r.status, 1, r.stderr);
+    const rows = ledgerRows(other);
+    assert.equal(rows[0].outcome, 'timeout');
+    assert.deepEqual([rows[0].in, rows[0].out, rows[0].cache_read, rows[0].cache_write], [0, 0, 0, 0]);
+  } finally {
+    other.cleanup();
+  }
+
+  const direct = sandbox();
+  try {
+    const out = join(direct.root, 'h.json');
+    const r = await startSession({
+      bin: [process.execPath, FAKE, '--out', out, '--mode', 'stream-hang'],
+      prompt: 'x',
+      cwd: direct.project,
+      model: 'haiku',
+      effort: 'low',
+      role: 'lead',
+      seat: { name: 'default', dir: null },
+      deadlineMs: 5000,
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.timedOut, true);
+    assert.equal(r.limited, false);
+    assert.equal(r.resetAt, null);
+    assert.equal(r.limits, null);
+    assert.equal(r.turns, null);
+    assert.deepEqual(r.usage, { in: 300, out: 50, cache_read: 3000, cache_write: 10 });
+    assert.equal(r.text.length, 2000);
+    assert.ok(r.text.includes('{"type":"assistant","message":{"id":"m3","usage":{"input_tokens":7000'));
+    assert.equal(r.text.includes('"subtype":"init"'), false);
+  } finally {
+    direct.cleanup();
   }
 });
