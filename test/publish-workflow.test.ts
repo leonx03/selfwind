@@ -14,6 +14,8 @@ function code(line: string): string {
 }
 const ALL = RAW.map(code);
 const indentOf = (line: string): number => line.length - line.trimStart().length;
+// The commands of the steps of a job that are written as `run:`, in every job of the file.
+const commandsOf = (lines: string[]): string[] => steps(lines).filter((s) => s[0] === '- run: |').flatMap((s) => s.slice(1));
 
 // The lines under the line whose trimmed text is `key`, trimmed, down to the first line not deeper than it.
 function under(lines: string[], key: string): string[] {
@@ -29,11 +31,11 @@ function under(lines: string[], key: string): string[] {
   return out;
 }
 
-// The jobs: a name line is two spaces deep under `jobs:`; each job keeps its lines as they stand.
+// The jobs: a name line is two spaces deep under `jobs:`; each job keeps its lines, comments cut off.
 function jobsOf(): Map<string, string[]> {
   const map = new Map<string, string[]>();
   let name = '';
-  for (const l of RAW.slice(RAW.indexOf('jobs:') + 1)) {
+  for (const l of ALL.slice(ALL.indexOf('jobs:') + 1)) {
     if (l.trim() === '') continue;
     const m = /^  ([a-z]+):$/.exec(l);
     if (m) {
@@ -122,7 +124,7 @@ test('identity token: only the two publish jobs may ask GitHub for one, and ever
   assert.ok(!direct(job('build')).includes('permissions:'));
   assert.deepEqual(under(job('pypi'), 'permissions:'), ['id-token: write']);
   assert.deepEqual(under(job('npm'), 'permissions:'), ['id-token: write']);
-  assert.equal(RAW.filter((l) => l.trim() === 'id-token: write').length, 2);
+  assert.equal(ALL.filter((l) => l.trim() === 'id-token: write').length, 2);
 });
 
 test('stored key: the workflow names no secret, no password and no token of a registry', () => {
@@ -131,8 +133,8 @@ test('stored key: the workflow names no secret, no password and no token of a re
 });
 
 test('release environment: both publish jobs run in the environment release, and the build job in none', () => {
-  assert.ok(direct(job('pypi')).includes('environment: release # the pending publisher on pypi.org names this environment'));
-  assert.ok(direct(job('npm')).includes('environment: release # the trusted publisher on npmjs.com names this environment'));
+  assert.ok(direct(job('pypi')).includes('environment: release'));
+  assert.ok(direct(job('npm')).includes('environment: release'));
   assert.ok(!direct(job('build')).some((l) => l.startsWith('environment:')));
   assert.equal(ALL.map((l) => l.trim()).filter((l) => l.startsWith('environment:')).length, 2);
 });
@@ -144,7 +146,11 @@ test('tag version: the build job takes the version from the tag without its v, o
   assert.deepEqual(runs[0], [C[0]]);
   assert.equal(runs[1][0], C[1]);
   assert.equal(runs[2][0], C[6]);
-  assert.ok(!runs.flat().some((c) => c.includes('${{')));
+  // Every `run` key is written `run: |`, so no command is read as YAML, and no command holds `${{`.
+  const keys = ALL.map((l) => l.trim().replace(/^- /, '')).filter((l) => l.startsWith('run:'));
+  assert.ok(keys.length > 0 && keys.every((k) => k === 'run: |'), `a run key not written run: |: ${keys.join(' / ')}`);
+  const commands = [...commandsOf(job('build')), ...commandsOf(job('pypi')), ...commandsOf(job('npm'))];
+  assert.ok(!commands.some((c) => c.includes('${{')));
 });
 
 test('checked install: the build job installs each package and stops when its selfwind version prints another version', () => {
