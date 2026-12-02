@@ -328,7 +328,7 @@ test('board controls', () => {
   const said = page.indexOf('<div id="said" class="said" role="status" hidden></div>');
   assert.ok(off > 0 && said > page.indexOf('</p>', off) && said < page.indexOf('<main'));
 
-  for (const sel of ['.answer {', '.answer form {', '.follow {', '.reply, .send {', '.send {', 'textarea {', 'button:disabled {', '.refused {', '.said {', '.intake {', '.new {', '.goal-form, .correct-form {', 'select {', '.direction {', '.direction-text {', '.actions {']) {
+  for (const sel of ['.answer {', '.answer form {', '.follow {', '.reply, .send {', '.send {', 'textarea {', 'button:disabled {', '.refused {', '.said {']) {
     assert.ok(page.includes(sel), sel);
   }
 });
@@ -532,6 +532,19 @@ test('board intake panel', async () => {
   // A direction file that cannot be read: its problem stands right after the new-goal part.
   const broken = boardHtml({ ...base, intakes: [], intakeError: 'x<y' }, null);
   assert.ok(broken.includes('<p class="refused" role="alert" hidden></p></div><p class="problem">cannot read the directions: x&lt;y</p>'));
+
+  // The chip of a direction is its repo's index modulo five: the sixth repo takes chip 0, and a repo not listed takes chip 0.
+  const six: BoardRepo[] = [0, 1, 2, 3, 4, 5].map((n) => ({ path: `/r/n${n}`, name: `n${n}`, problem: null }));
+  const wrapped = boardHtml({ ...base, repos: six, intakes: [intakeRec('666666666666', '/r/n5', 'reading'), intakeRec('777777777777', '/r/n4', 'reading'), intakeRec('888888888888', '/r/nope', 'reading')], intakeError: null }, null);
+  assert.ok(wrapped.includes('<span class="chip chip-0">n5</span>'));
+  assert.ok(wrapped.includes('<span class="chip chip-4">n4</span>'));
+  assert.ok(wrapped.includes('<span class="chip chip-0">nope</span>'));
+
+  // Every new CSS selector is in the page.
+  const page = pageHtml('tok');
+  for (const sel of ['.intake {', '.new {', '.goal-form, .correct-form {', 'select {', '.direction {', '.direction-text {', '.actions {']) {
+    assert.ok(page.includes(sel), sel);
+  }
 
   // boardData reads the directions from the home, and a broken file or list is reported apart.
   const home = mkdtempSync(join(tmpdir(), 'selfwind-board-intake-'));
