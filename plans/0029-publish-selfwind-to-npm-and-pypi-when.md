@@ -66,7 +66,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 `package.json` of the repo gets two fields, and nothing else in it changes. (`root fields`)
 
 - `description` is `An open-source software factory you attach to an existing repo.`, the first sentence of the README. It is one line.
-- `repository` is the record with `type` `git` and `url` `https://github.com/leonx03/selfwind`. The `url` stands on a line of its own.
+- `repository` is the record with `type` `git` and `url` `https://github.com/leonx03/selfwind`, with `type` first and `url` last, so the line of the `url` ends without a comma. The `url` stands on a line of its own: exactly one line of the file, with the spaces at its ends cut off, is `"url": "https://github.com/leonx03/selfwind"`. (`root fields`)
 - `version` stays `0.0.0` and `private` stays `true`.
 
 `scripts/build.ts`: `build(root: string, out: string, version?: string): { files: number }`.
@@ -89,7 +89,7 @@ The three new tests:
 
 - `given version` builds with `build(ROOT, <a fresh folder>/node_modules/selfwind, '1.2.3')`. It compares the `package.json` of that package with the one of `pkg`: equal but for `version`, which is `1.2.3`. `filesIn` of both are equal, and every file but `package.json` has the same bytes. It starts `bin/selfwind.js version` of that package and sees `1.2.3` and a line break on stdout and exit code 0. Then it starts the command with a folder and `4.5.6`: exit code 0, the line `built ...` on stdout, and `4.5.6` in the `package.json` of that folder.
 - `bad version` calls `build(ROOT, out, text)` for each of the eight refused texts of Read first, sees the throw with the line for that text, and sees that `out` is not there. Then it starts the command with a folder and `1.2`, and with a folder and `v1.2.3`: exit code 1, the line and a line break as the whole stderr, an empty stdout, and no folder.
-- `root fields` reads the `package.json` of the repo: `description` is a text of one line that is not empty, `repository` is exactly the record above, `private` is true and `version` is `0.0.0`.
+- `root fields` reads the `package.json` of the repo: `description` is a text of one line that is not empty, `repository` is exactly the record above, `private` is true and `version` is `0.0.0`. It also reads the file as text, with `\r\n` read as `\n`, and sees that exactly one of its lines, with the spaces at its ends cut off, is `"url": "https://github.com/leonx03/selfwind"`.
 
 The test names in `test/build.test.ts`:
 
@@ -118,7 +118,8 @@ The pins change these lines:
 - A version argument that breaks the version rule of Read first is refused first: the line of that rule on stderr, nothing on stdout, exit code 1, and no folder is made. (`bad version`)
 - That check comes before the script looks for node: with a PATH that holds no node, the line is still the line of the version rule. (`bad version`)
 - With a version, the wheel is `selfwind-<version>-py3-none-any.whl`, its folder of information is `selfwind-<version>.dist-info`, `METADATA` says `Version: <version>`, and `RECORD` ends with the line `selfwind-<version>.dist-info/RECORD,,`. (`given version`)
-- With a version, the script starts `scripts/build.ts` with the folder and that version, so `selfwind/js/package.json` in the wheel holds it, and the starter of the wheel prints it for `version`. Without one it starts `scripts/build.ts` with the folder only, as today. (`given version`)
+- With a version, the script starts `scripts/build.ts` with the folder and that version, so `selfwind/js/package.json` in the wheel holds it, and the starter of the wheel prints it for `version`. (`given version`)
+- Without a version, the wheel carries the version of the `package.json` of the repo, as today: in its name, in the line `Version:` of `METADATA`, and in `selfwind/js/package.json`, which has the same bytes as the `package.json` that `build(ROOT, <folder>)` writes without a version. Its starter prints that version for `version`. (`given version`)
 - `METADATA` is exactly these seven lines, each with a line break at its end: `Metadata-Version: 2.1`, `Name: selfwind`, `Version: <version>`, `Summary: <the description of package.json>`, `License: <the license of package.json>`, `Project-URL: Repository, <the url of repository of package.json>`, `Requires-Python: >=3.8`. (`wheel information`)
 
 `test/wheel.test.ts`, the two tests that change:
@@ -128,19 +129,19 @@ The pins change these lines:
 
 The two new tests, both with `{ skip }` as the other tests that need Python:
 
-- `given version` starts the script in `top` with the folder `tagged` and `1.2.3`: exit code 0, and the folder holds the one file `selfwind-1.2.3-py3-none-any.whl`. It unpacks that wheel as `before` does. The unpacked folder holds `selfwind` and `selfwind-1.2.3.dist-info` at its top, a line of `METADATA` is `Version: 1.2.3`, `selfwind/js/package.json` holds the version `1.2.3`, `RECORD` ends with its line above, and the starter run with `START` and `version` prints `1.2.3`. The wheel of `before` in `dist` still has the name with the version of the repo.
+- `given version` starts the script in `top` with the folder `tagged` and `1.2.3`: exit code 0, and the folder holds the one file `selfwind-1.2.3-py3-none-any.whl`. It unpacks that wheel as `before` does. The unpacked folder holds `selfwind` and `selfwind-1.2.3.dist-info` at its top, a line of `METADATA` is `Version: 1.2.3`, `selfwind/js/package.json` holds the version `1.2.3`, `RECORD` ends with its line above, and the starter run with `START` and `version` prints `1.2.3`. Then it looks at the path without a version, on the wheel that `before` made with the folder `dist` alone and unpacked into `site`: `dist` still holds the one file `selfwind-<the version of the repo>-py3-none-any.whl`, a line of the `METADATA` in `site` is `Version: <the version of the repo>`, `selfwind/js/package.json` in `site` holds the version of the repo and has the same bytes as the `package.json` in `js`, which `before` built with `build(ROOT, js)` and no version, and the starter of `site` run with `START` and `version` prints the version of the repo.
 - `bad version` starts the script with the folder `refused` and each of the eight refused texts of Read first: exit code 1, a stderr that starts with `the version is not three numbers with dots between them: `, an empty stdout, and no folder `refused`. Then once more with `1.2` and the PATH `empty`: the stderr, trimmed, is the line for `1.2`.
 
 The test names in `test/wheel.test.ts`:
 
 - `wheel information: METADATA names selfwind with the version, the description, the license and the repository of package.json, WHEEL says any Python 3, and the entry point is the command selfwind`
 - `wheel command: without a folder, or with more than a folder and a version, it prints its usage, and it refuses a version of package.json that pip does not take and a PC without node`
-- `given version: with a version as its last argument the wheel, its METADATA and the JavaScript in it carry that version, and the starter prints it`
+- `given version: with a version as its last argument the wheel, its METADATA and the JavaScript in it carry that version and the starter prints it, and without one they carry the version of the repo`
 - `bad version: a version argument that is not three numbers with dots between them is refused before node is looked for, and no folder is made`
 
 The pins change these lines:
 
-- `wheel-version`: the line that starts `scripts/build.ts`.
+- `wheel-version`: the line of the `subprocess.check_call` call, the call that runs `node scripts/build.ts`. Keep that call on one line, with the given version among its arguments, so the pin takes the version out of that line.
 - `wheel-bad-version`: the line that tests the shape of a version argument.
 - `wheel-page-fields`: the line that holds the text of `METADATA`.
 - `wheel-usage`: the line of the constant `USAGE`.
