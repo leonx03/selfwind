@@ -1,0 +1,80 @@
+name: publish
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
+        description: 'The version to build, for example 0.1.0. Nothing is published by a start by hand.'
+permissions:
+  contents: read
+env:
+  REF: ${{ inputs.version || github.ref_name }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      - run: |
+          echo "VERSION=${REF#v}" >> "$GITHUB_ENV"
+      - run: |
+          node scripts/build.ts out/package "$VERSION"
+          mkdir -p out/npm
+          npm pack ./out/package --pack-destination out/npm
+          npm install --global --prefix out/prefix "./out/npm/selfwind-$VERSION.tgz"
+          test "$(out/prefix/bin/selfwind version)" = "$VERSION"
+      - run: |
+          python scripts/wheel.py out/wheel "$VERSION"
+          python -m venv out/venv
+          out/venv/bin/pip install "out/wheel/selfwind-$VERSION-py3-none-any.whl"
+          test "$(out/venv/bin/selfwind version)" = "$VERSION"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: npm
+          path: out/npm/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v5
+        with:
+          name: wheel
+          path: out/wheel/*.whl
+          if-no-files-found: error
+  pypi:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: release # the pending publisher on pypi.org names this environment
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: wheel
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+  npm:
+    needs: pypi
+    runs-on: ubuntu-latest
+    environment: release # the trusted publisher on npmjs.com names this environment
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v6
+        with:
+          name: npm
+          path: tarball
+      - run: |
+          npm publish ./tarball/*.tgz
