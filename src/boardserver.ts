@@ -1,25 +1,32 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync, watch as fsWatch } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { URL } from 'node:url';
 
 export interface Watcher { on(event: 'error', listener: (e: Error) => void): unknown; close(): void }
+export interface AnswerReply { ok: boolean }
 export interface BoardOptions {
   port: number;
-  page: () => string;
+  page: (token: string) => string;
   fragment: (filter: string | null) => Promise<string>;
   watched?: () => string[];
   watch?: (dir: string, onChange: () => void) => Watcher;
   debounceMs?: number;
   tickMs?: number;
+  answer?: (body: unknown) => Promise<AnswerReply>;
 }
-export interface BoardServer { url: string; changed(): void; close(): Promise<void> }
+export interface BoardServer { url: string; token: string; changed(): void; close(): Promise<void> }
+
+export const TOKEN_HEADER = 'x-selfwind-token';
+export const MAX_BODY = 65536;
 
 interface Stream { res: ServerResponse; filter: string | null; last: string | null }
 type Handler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<void>;
 
 const TEXT = 'text/plain; charset=utf-8';
 const HTML = 'text/html; charset=utf-8';
+const JSON_TYPE = 'application/json; charset=utf-8';
 
 function send(res: ServerResponse, status: number, type: string, body: string): void {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -36,6 +43,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
     let timer: NodeJS.Timeout | null = null;
     let tick: NodeJS.Timeout | null = null;
     let closing: Promise<void> | null = null;
+    const token = randomBytes(32).toString('hex');
 
     const push = (s: Stream, text: string): void => {
       if (s.last === text) return;
@@ -86,7 +94,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
     };
 
     const routes = new Map<string, Handler>();
-    routes.set('GET /', async (_req, res) => { send(res, 200, HTML, opts.page()); });
+    routes.set('GET /', async (_req, res) => { send(res, 200, HTML, opts.page(token)); });
     routes.set('GET /board', async (_req, res, url) => {
       send(res, 200, HTML, await opts.fragment(url.searchParams.get('repo')));
     });
@@ -100,7 +108,47 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       try { push(s, await opts.fragment(s.filter)); } catch { /* the next refresh tries again */ }
     });
 
+    const answer = opts.answer;
+    if (answer) {
+      routes.set('POST /answer', async (req, res) => {
+        const refuse = (status: number, reason: string): void => { send(res, status, JSON_TYPE, JSON.stringify({ ok: false, reason })); };
+        const got = req.headers[TOKEN_HEADER];
+        const given = Buffer.from(typeof got === 'string' ? got : '');
+        const want = Buffer.from(token);
+        if (req.headers.origin !== `http://${req.headers.host ?? ''}` || given.length !== want.length || !timingSafeEqual(given, want)) {
+          refuse(403, 'forbidden: the request does not come from the board page');
+          return;
+        }
+        const media = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+        if (media !== 'application/json') { refuse(415, 'a request must be JSON'); return; }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req as AsyncIterable<Buffer>) {
+          size += chunk.length;
+          if (size <= MAX_BODY) chunks.push(chunk);
+        }
+        if (size > MAX_BODY) { refuse(413, 'the request is too large'); return; }
+        let body: unknown;
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { refuse(400, 'the request is not JSON'); return; }
+        const reply = await answer(body);
+        if (reply.ok === true) {
+          send(res, 200, JSON_TYPE, JSON.stringify(reply));
+          changed();
+        } else {
+          send(res, 409, JSON_TYPE, JSON.stringify(reply));
+        }
+      });
+    }
+
+    const allowedHost = (host: string | undefined): boolean => {
+      const addr = server.address();
+      if (typeof addr !== 'object' || !addr) return false;
+      const h = (host ?? '').toLowerCase();
+      return h === `127.0.0.1:${addr.port}` || h === `localhost:${addr.port}`;
+    };
+
     const server = createServer((req, res) => {
+      if (!allowedHost(req.headers.host)) { send(res, 403, TEXT, 'forbidden: unknown host'); return; }
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const handler = routes.get(`${req.method} ${url.pathname}`);
       if (!handler) {
@@ -142,7 +190,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
         }
         return closing;
       };
-      resolve({ url, changed, close });
+      resolve({ url, token, changed, close });
     });
   });
 }
