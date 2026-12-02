@@ -757,6 +757,9 @@ test('board answer entry: an answer posted as the board page posts it is written
     })();
     await within(gone, 10000, 'an event without the card in Needs answer');
 
+    // Read in this process: `selfwind status --all` knocks the daemon, which would wake it and spoil the proof below.
+    assert.notEqual(statusOf(r).find((p) => p.id === 'a')?.state, 'Needs answer');
+
     // The daemon is still alive and idle, so the ship below can only come from the wake.
     assert.equal(child.exitCode, null);
     assert.equal(child.signalCode, null);
