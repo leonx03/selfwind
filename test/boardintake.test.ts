@@ -139,6 +139,16 @@ test('intake store: the list is read from intake.json, bad records are skipped, 
     writeFileSync(intakeFile(bare), JSON.stringify([A, { id: 1 }, { ...A, state: 'gone' }, { ...A, plans: 'x' }], null, 2));
     assert.deepEqual(readIntakes(bare), [A]);
 
+    // Each field has its own shape rule: every bad copy is skipped, and the good copy with nulls is kept.
+    const good = { ...A, id: 'bbbbbbbbbbbb', direction: null, correction: 'fix', reason: null };
+    const bad: unknown[] = [
+      { ...A, id: 'AAAAAAAAAAAA' }, { ...A, id: 'aaaa' }, { ...A, repo: 1 }, { ...A, idea: null },
+      { ...A, direction: 3 }, { ...A, correction: true }, { ...A, reason: {} }, { ...A, at: '10' },
+      { ...A, at: null }, null, 'x', [A],
+    ];
+    writeFileSync(intakeFile(bare), JSON.stringify([A, ...bad, good], null, 2));
+    assert.deepEqual(readIntakes(bare), [A, good]);
+
     const blocked = join(w.root, 'blocked');
     const B = rec('bbbbbbbbbbbb', { repo: w.X });
     writeIntakes(blocked, [A]);
@@ -150,7 +160,13 @@ test('intake store: the list is read from intake.json, bad records are skipped, 
 
 test('intake direction: an idea for a listed repo runs one read-only session with the plan skill, is logged, and waits as a direction', async () => {
   await withWorld(async (w) => {
-    const f = fake(says('Goal: dark mode'), failed);
+    // While the third session runs, another record is added to the store: the change must keep it.
+    const other = rec('eeeeeeeeeeee', { state: 'failed', reason: 'kept', direction: null });
+    const meddle: Reply = () => {
+      writeIntakes(w.home, [...readIntakes(w.home), other]);
+      return says('Goal: dark mode')();
+    };
+    const f = fake(says('Goal: dark mode'), failed, meddle);
     const d = makeDesk(w, f.start);
     const r = d.begin({ repo: w.X, idea: ' dark mode ' });
     assert.deepEqual(r, { ok: true, said: `reading ${basename(w.X)} for the direction of aaaaaaaaaaaa`, id: 'aaaaaaaaaaaa' });
@@ -168,7 +184,7 @@ test('intake direction: an idea for a listed repo runs one read-only session wit
     assert.equal(c.effort, 'high');
     assert.equal(c.seat.name, 's1');
     assert.equal(c.deadlineMs, defaults().deadlines.plan);
-    assert.ok(c.prompt.startsWith(bodyOf(readFileSync(SKILL, 'utf8'))));
+    assert.ok(c.prompt.startsWith(bodyOf(readFileSync(SKILL, 'utf8')) + '\n\n# Session brief\n\n## Idea\n\n'));
     for (const s of ['dark mode', `- Root: ${w.X}`, 'Do step 1 now and nothing more']) assert.ok(c.prompt.includes(s), s);
     assert.ok(!c.prompt.includes('Start command:'));
 
@@ -189,6 +205,15 @@ test('intake direction: an idea for a listed repo runs one read-only session wit
       'intake bbbbbbbbbbbb: failed: the intake session ended with error',
     ]);
     assert.ok(opening(w.X, 'dark mode').includes('- Start command: '));
+
+    // The record keeps the listed path, not the text posted (which differs in case on Windows).
+    const posted = process.platform === 'win32' ? w.X.toUpperCase() : w.X;
+    const id3 = okId(d.begin({ repo: posted, idea: 'third idea' }));
+    await d.idle();
+    assert.equal(id3, 'cccccccccccc');
+    assert.equal(recordOf(w, id3).repo, w.X);
+    assert.equal(recordOf(w, id3).state, 'waiting');
+    assert.deepEqual(readIntakes(w.home).find((r) => r.id === 'eeeeeeeeeeee'), other);
   });
 });
 
@@ -325,6 +350,7 @@ test('intake correction: a correction reaches the second session in its prompt b
     assert.ok(c.prompt.includes('only the settings page'));
     assert.equal(goalFiles(w.X).length, 1);
     assert.equal(recordOf(w, id).state, 'started');
+    assert.equal(recordOf(w, id).correction, 'only the settings page');
   });
 });
 

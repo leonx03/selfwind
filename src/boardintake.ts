@@ -2,7 +2,7 @@
 // Two one-shot read-only sessions run without a terminal. The daemon writes the goals with startGoal.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSession } from './adapters/claude-code.ts';
@@ -252,6 +252,8 @@ export function intakeDesk(deps: IntakeDeps): IntakeDesk {
     try {
       for (const goal of got.goals) plans.push((await startGoal({ root: rec.repo, goal })).plan);
     } catch (e) {
+      // Goals already written for this reply are taken back, so a yes again writes them once.
+      for (const plan of plans) rmSync(join(rec.repo, 'plans', `${plan}.goal.txt`), { force: true });
       return back(`the goals did not come back: ${(e as Error).message}`);
     }
     const updated = change(rec.id, (cur) => ({ ...cur, state: 'started', plans, reason: null }));
