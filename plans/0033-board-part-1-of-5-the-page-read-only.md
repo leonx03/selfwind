@@ -2,10 +2,10 @@
 
 ## Goal
 
-While `selfwind daemon` runs, it also serves the board: one local web page that the owner can glance at instead of running `selfwind status --all` in a terminal (issue #57). The daemon listens with Node's built-in `http` module on 127.0.0.1 only, prints the address of the board when it starts, and closes the listener on a clean stop. The page shows every plan that is not shipped, from every repo on `~/.selfwind/repos.json`, in three lanes in this order: Needs answer, Ready, Building. It shows the same plans in the same states as `selfwind status --all`, because it reads them through the same `viewRepo`. A card shows the repo name, the plan id, a title and the note of its state. A Needs answer card also shows each open question with its recommendation, read only. A Building card shows how many checkpoints the plan's branch has done, and says when the plan is the one on the line now. A row of repo links shows one repo or all of them. The top of the page says that the daemon runs and what the builder does, and a banner says when the page can no longer reach the daemon. An empty Needs answer lane says that nothing waits.
+While `selfwind daemon` runs, it also serves the board: one local web page that the owner can glance at instead of running `selfwind status --all` in a terminal (issue #57). The daemon listens with Node's built-in `http` module on 127.0.0.1 only, prints the address of the board when it starts, and closes the listener when it stops. The page shows every plan that is not shipped, from every repo on `~/.selfwind/repos.json`, in three lanes in this order: Needs answer, Ready, Building. It shows the same plans in the same states as `selfwind status --all`, because it reads them through the same `viewRepo`. A card shows the repo name, the plan id, a title and the note of its state. A Needs answer card also shows each open question with its recommendation, read only. A Building card shows how many checkpoints the plan's branch has done, and says when the plan is the one on the line now. A row of repo links shows one repo or all of them. The top of the page says that the daemon runs and what the builder does, and a banner says when the page can no longer reach the daemon. An empty Needs answer lane says that nothing waits.
 
 The page refreshes by itself through a push from the daemon, a Server-Sent Events stream. The daemon pushes when one of these happens:
-- one of its own log lines;
+- one of its own log lines. `log` appends each line to `~/.selfwind/daemon.log`, and that folder is watched;
 - a change in the `plans/` folder of a listed repo, or in `~/.selfwind`, seen through `fs.watch`;
 - a safety tick every 30 s while a page is open.
 
@@ -77,13 +77,13 @@ It asks nothing else
 `README.md`: `](docs/faq.md)`, `srcset="docs/img/logo-dark.svg"`, `srcset="docs/img/board-dark.svg"` and `waits for your yes and starts it as one goal, or as several`.
 
 - What exists, read on 2026-12-02 with main at commit e49f79e:
-  - `src/status.ts`: `statusOf(root)` gives a `PlanStatus` (`id`, `state`, `note`, `questions`) for each plan id in `plans/`, sorted by id. An id counts as a plan when one of `<id>.md`, `<id>.goal.txt` or `<id>.questions.json` exists. A plan with an open question, or with a questions file that cannot be read, is `Needs answer`. A plan whose branch `selfwind/<id>` exists is `Building`. The note is `''`, `no plan yet`, `check fails: …` or `cannot read the questions: …`. `questions` holds the open questions only when the state is `Needs answer`.
-  - `src/overview.ts`: `viewRepo(repo)` gives `{ repo, branch, error, plans }` with the plans that are not shipped. `gather(home)` knocks the endpoint of the daemon and of the worker. A knock on the daemon's endpoint wakes the daemon (`onKnock` in `src/cmd/daemon.ts`), so the board must never call `gather` and never knock the daemon's endpoint: that would start a round on every refresh. `overviewLines` prints `daemon: running|not running`, `builder: idle|building|building, <line>`, then per repo `<path>  <branch>`, the lines `  cannot read: <error>` or `  on <branch>, ships to <branch>: the daemon skips this repo`, and one line per plan, `  <state padded to 12> <id>[ (<note>)]`.
+  - `src/status.ts`: `statusOf(root)` gives a `PlanStatus` (`id`, `state`, `note`, `questions`) for each plan id in `plans/`, sorted by id, and `[]` when `plans/` does not exist. An id counts as a plan when one of `<id>.md`, `<id>.goal.txt` or `<id>.questions.json` exists. A plan with an open question, or with a questions file that cannot be read, is `Needs answer`. A plan whose branch `selfwind/<id>` exists is `Building`. The note is `''`, `no plan yet`, `check fails: …` or `cannot read the questions: …`. `questions` holds the open questions only when the state is `Needs answer`.
+  - `src/overview.ts`: `viewRepo(repo)` gives `{ repo, branch, error, plans }` with the plans that are not shipped. For a directory that is not a git repository, `error` is `not a git repository: <path>` (from `inspect` in `src/repos.ts`). `gather(home)` knocks the endpoint of the daemon and of the worker. A knock on the daemon's endpoint wakes the daemon (`onKnock` in `src/cmd/daemon.ts`), so the board must never call `gather` and never knock the daemon's endpoint: that would start a round on every refresh. `overviewLines` prints `daemon: running|not running`, `builder: idle|building|building, <line>`, then per repo `<path>  <branch>`, the lines `  cannot read: <error>` or `  on <branch>, ships to <branch>: the daemon skips this repo`, and one line per plan, `  <state padded to 12> <id>[ (<note>)]`.
   - `src/endpoint.ts`: `endpointName(home, name)`, `claim(path, { info, onKnock })` and `knock(path)`, which gives the holder's line, `''` or `null`. The queue holds the endpoint `worker` with the line `<root> <plan id> pid <pid>`, or `<root> pid <pid>` before it has a plan (`holderLine` in `src/cmd/queue.ts`).
-  - `src/repos.ts`: `readRepos(home)` throws when `~/.selfwind/repos.json` cannot be read. `sameRepo(a, b)` compares paths without case on Windows.
-  - `src/tree.ts`: `git(cwd, args)` gives stdout and throws on failure. `branchName(id)` is `selfwind/<id>`. `src/plan.ts`: `loadPlan(text)` gives `{ plan, errors }`, and a checkpoint has `status` `'open'` or `'done'`. `src/align.ts`: `writeQuestions(root, id, questions)`. A question is `{ id, question, recommendation, answer: null, asked_at: 0, answered_at: null }` while it is open.
-  - `src/cmd/daemon.ts` `main`: it parses `--once`, defines `log` (stdout plus `~/.selfwind/daemon.log`), claims the endpoint, logs `daemon started: pid <pid>`, starts the loop, waits for `daemon.done`, logs `daemon stopped`, and closes the endpoint in `finally`.
-  - `test/daemon-cmd.test.ts` has the helpers `planFor`, `makeRepo`, `withRepo`, `settings`, `cliEnv`, `spawnCli`, `runCli`, `homeDir`, `removeDir`, `shipOnBranch`, `pause`, `waitUntil`, `within` and `tempDir`, and the constants `CLI` and `WHEN_IT_RUNS_LINE`. Its tests with `--once` assert stdout line for line, so `--once` must print nothing new.
+  - `src/repos.ts`: `readRepos(home)` throws when `~/.selfwind/repos.json` cannot be read. `writeRepos(repos, home)` writes the list. `sameRepo(a, b)` compares paths without case on Windows.
+  - `src/tree.ts`: `git(cwd, args)` gives stdout and throws on failure. `branchName(id)` is `selfwind/<id>`. `src/plan.ts`: `loadPlan(text)` gives `{ plan, errors }`, and a checkpoint has `status` `'open'` or `'done'`. Its check gives errors when a task names a checkpoint that does not exist, when a checkpoint has no task, or when a task has no criterion. `src/align.ts`: `writeQuestions(root, id, questions)`. A question is `{ id, question, recommendation, answer: null, asked_at: 0, answered_at: null }` while it is open.
+  - `src/cmd/daemon.ts` `main`: it parses `--once` and defines `log` (stdout plus `~/.selfwind/daemon.log`). It claims the endpoint, logs `daemon started: pid <pid>`, starts the loop, waits for `daemon.done` and logs `daemon stopped`. It closes the endpoint in `finally`. Only a signal (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGBREAK`) ends a loop that runs without `--once`. `bin/selfwind.ts` sets `process.exitCode` and does not call `process.exit`, so a listener that stays open would keep the process alive after `daemon stopped`.
+  - `test/daemon-cmd.test.ts` has the helpers `git` (argv through `spawnSync`), `json`, `planFor`, `makeRepo`, `withRepo`, `settings`, `cliEnv`, `spawnCli`, `runCli`, `homeDir`, `removeDir`, `shipOnBranch`, `pause`, `waitUntil`, `within` and `tempDir`, and the constants `CLI`, `FENCE` and `WHEN_IT_RUNS_LINE`. `makeRepo` sets up a repo with `git init -q`, `git config user.name test`, `git config user.email test@example.invalid` and `git config core.autocrlf false`, then commits. Its tests with `--once` assert stdout line for line, so `--once` must print nothing new.
   - `scripts/build.ts` puts every `.ts` file of `bin/` and `src/` in the package as `.js`. `scripts/wheel.py` wraps what `scripts/build.ts` writes. Neither changes.
   - `test/readme.test.ts` holds the daemon line of `docs/commands.md` exactly, and holds that the next line is the repos line. It also holds the status line exactly. That is why the board gets a line of its own after the status line, starting with `- The board:`, and the daemon line stays as it is.
   - `test/commands-doc.test.ts` holds `docs/commands.md` line for line in `DOC`. `test/readme-top.test.ts` holds `README.md` from line 22 on in `REST`, with step 3 and the Status paragraph among its entries.
@@ -148,7 +148,7 @@ Data:
    - for a Needs answer card, a `<dl class="questions">` with one `<dt><q.id>: <q.question></dt><dd><span class="rec">Recommendation:</span> <q.recommendation></dd>` per question (`board questions`);
    - for a Building card with progress, `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="<total>" aria-valuenow="<done>"><span style="width: <round(done/total*100)>%"></span></div><p class="progress"><done> of <total> checkpoints done</p>` (`board progress`);
    - for a card with `now`, `<p class="progress">on the line now</p>` (`board progress`).
-6. An empty Needs answer lane holds `<p class="empty">Nothing waits for you. The line runs.</p>`. An empty Ready or Building lane holds no card and no text. (`board empty`)
+6. An empty Needs answer lane holds `<p class="empty">Nothing waits for you. The line runs.</p>`. An empty Ready or Building lane holds its `<h2>` and nothing else. (`board empty`)
 
 The filter (`board filter`):
 - A `filter` that equals the path of a repo in `data.repos` shows only that repo's cards and problems, and the counts count only those cards.
@@ -191,27 +191,65 @@ events.onerror = function () { offline.hidden = false; };
   - `.offline`: coral background, ground text, a 3px solid text border, 10px radius, padding 12px 18px, weight 800, `box-shadow: 5px 5px 0 #0E0C24`. Also add `[hidden] { display: none !important; }`.
   - `a` has the sky colour. `:focus-visible` has `outline: 3px solid var(--yellow); outline-offset: 2px`.
 
+Helpers of `test/board.test.ts`, copied rather than imported:
+
+- `git(cwd, args)`, `json(value)` and `FENCE`, as in `test/daemon-cmd.test.ts`.
+- `makeRepo()`: a fresh directory under `os.tmpdir()`, set up as `makeRepo` in `test/daemon-cmd.test.ts` does: `git init -q`, `user.name test`, `user.email test@example.invalid`, `core.autocrlf false`, a `.gitignore` and a first commit.
+- `planOf(done: boolean[])`: a plan text in the shape `planFor` of `test/daemon-cmd.test.ts` writes, but with one checkpoint per entry. For entry n (from 1), there is a checkpoint `c<n>`, a task `t<n>` of checkpoint `c<n>` that owns `src/t<n>.js`, and a criterion `t<n>-run` of task `t<n>`. The checkpoint's mutation file is `src/t<n>.js`, its test names the pattern `t<n> returns`, and its `why` is `test`. A `true` entry makes the checkpoint `done` with commit `abc1234` and evidence `old`, and its criterion `passed` with evidence `old`, find `return 1;` and replace `return 2;`. A `false` entry leaves them `open`/`null` and `failed`/`null`/`''`/`''`. `loadPlan(planOf(...))` must give a plan without errors, and the test asserts that.
+
 The tests in `test/board.test.ts`:
 
-- `board lanes`: `boardHtml` of hand-made data with two repos, one card per lane and the builder line `C:\r b0001 pid 9`. The three lane sections stand in the order Needs answer, Ready, Building, and each card stands in its own lane with its attributes, chip, id, title and note. The counts are right. The top holds `daemon: running` and `builder: building, C:\r b0001 pid 9`. A repo with a problem gets its line. Data with no repos gets the no-repos line, and data with `listError` gets its line.
+- `board lanes`:
+  - Setup: `boardHtml` of hand-made data with two repos, one card per lane and the builder line `C:\r b0001 pid 9`.
+  - Order and content: the three lane sections stand in the order Needs answer, Ready, Building. Their `<h2>` carry `head head-needs`, `head head-ready` and `head head-building`. Each card stands in its own lane with its attributes in order, a `chip chip-0` or `chip chip-1` that follows its repo's index, and its id, title and note. The counts are right.
+  - The top: it holds `daemon: running` and `builder: building, C:\r b0001 pid 9`. With builder `null` it holds `builder: idle`. With builder `''` it holds `builder: building` and no `builder: building,`.
+  - Problems: a repo with a problem gets its `<name>: <problem>` line. Data with no repos gets the no-repos line, and data with `listError` gets its line.
+  - Six repos, with one card from the sixth: that card's chip is `chip chip-0`.
 - `board questions`: a Needs answer card with two questions shows each `<id>: <question>` and `Recommendation: <recommendation>`, with `<b>&"'` in a question arriving escaped. A Ready card has no `<dl`.
-- `board filter`: with the path of the second repo, only its cards are shown, the counts follow, and its link has `aria-current="page"` while `All repos` does not. With `null`, and with a path that is not on the list, all cards are shown and `All repos` is current. The links' `href` is `/?repo=` plus `encodeURIComponent(path)`, escaped.
-- `board empty`: data without Needs answer cards gives the empty text exactly once, inside the Needs answer lane. Data with one gives no empty text.
-- `board title`: in a fresh git repo, a plan file `# Plan 0001: the queue` gives `the queue`. A goal `Board part 1 of 5, the page (issue #57): the owner wants more. Next.` gives `Board part 1 of 5, the page (issue #57)`. A goal of 200 characters without `: ` or `. ` gives 80 characters ending in `…`. Without either file the title is the id.
-- `board progress`: in a fresh git repo, the root's plan has two open checkpoints. Branch `selfwind/0001-a` has the same plan with the first checkpoint `done`, made as `shipOnBranch` in `test/daemon-cmd.test.ts` makes one, with the helper copied into this file. `progressOf` gives `{ done: 1, total: 2 }`. An id without a branch gives `null`. `cardsOf` with the builder line `<root> 0001-a pid 5` marks that Building card `now`, and with the line of another id it does not. `boardHtml` shows `1 of 2 checkpoints done`, `width: 50%` and `on the line now`.
-- `board page`: `pageHtml()` holds each rule of the section above. All eight colours appear. The `:focus-visible` rule holds a 3px outline. Every `box-shadow` value matches `/^\d+px \d+px 0 /`. `'Rubik'` stands in a stack that ends in `sans-serif`, and `'IBM Plex Mono'` in one that ends in `monospace`. There is exactly one `<script>` and it has no `src`. Its body equals the five lines above and compiles with `new vm.Script(body)` without being run. The offline paragraph is there with `hidden`. The only match of `/https?:\/\//` is the fonts link.
-- `board quiet`: in a fresh home with an empty repo list written by `writeRepos`, the test claims the endpoint `daemon` with an `onKnock` that counts, and the endpoint `worker` with the line `x 0001-a pid 1`. `boardData(home)` gives that line as `builder`, and the count stays 0. A home whose `repos.json` holds `{` gives a `listError` that starts with `cannot read`.
+- `board filter`:
+  - Setup: two repos that each have a problem.
+  - With the path of the second repo, only its cards are shown, the counts follow, and only its problem line is shown. Its link has `aria-current="page"` and `All repos` does not.
+  - With `null`, and with a path that is not on the list, all cards and both problem lines are shown, and `All repos` is current.
+  - Each repo link has `href` set to `/?repo=` plus `encodeURIComponent(path)`, escaped, and `title` set to the escaped path.
+- `board empty`: data without Needs answer cards gives the empty text exactly once, inside the Needs answer lane. Data with one Needs answer card and no other card gives no empty text, and its Ready and Building sections each hold their `<h2 …>…</h2>` and nothing else: no `<article` and no `<p`.
+- `board title`:
+  - Setup: a fresh directory.
+  - A plan file `# Plan 0001: the queue` gives `the queue`.
+  - A goal `Board part 1 of 5, the page (issue #57): the owner wants more. Next.` gives `Board part 1 of 5, the page (issue #57)`.
+  - A goal `Fix  the\n  page. Then: more` gives `Fix the page`, which cuts at `. ` and collapses the whitespace.
+  - A goal of 200 characters without `: ` or `. ` gives 80 characters ending in `…`.
+  - Without either file the title is the id.
+- `board progress`:
+  - Setup: a repo from `makeRepo()`. The root holds `plans/0001-a.md` as `planOf([false, false, false])`, committed. The branch `selfwind/0001-a`, made from that commit, holds `planOf([true, false, false])`, committed, and the first branch is checked out again, as `shipOnBranch` does. The branch `selfwind/0002-b` holds `plans/0002-b.md` as `planOf([false])` with its first `"checkpoint": "c1"` replaced by `"checkpoint": "c9"`, so that `loadPlan` gives errors.
+  - `progressOf(root, '0001-a')` gives `{ done: 1, total: 3 }`. `progressOf(root, '0002-b')` gives `null`. An id without a branch gives `null`.
+  - `cardsOf` with the builder line `<root> 0001-a pid 5` marks the Building card `0001-a` `now`, and with the line of another id it does not.
+  - `boardHtml` shows `role="progressbar" aria-valuemin="0" aria-valuemax="3" aria-valuenow="1"`, `width: 33%`, `1 of 3 checkpoints done` and `on the line now`.
+- `board page`:
+  - The head: `pageHtml()` starts with `<!doctype html>`, and holds `<html lang="en">`, both `<meta>` tags exactly, `<title>Selfwind board</title>` and the fonts `<link>` exactly.
+  - Colours: all eight colours of `:root` and the five chip colours appear. The `:focus-visible` rule holds a 3px outline.
+  - Rules: it holds `repeat(auto-fit, minmax(280px, 1fr))` and `[hidden] { display: none !important; }`.
+  - Shadows: every `box-shadow` value matches `/^\d+px \d+px 0 /`. `5px 5px 0 var(--coral)` and `5px 5px 0 var(--sky)` each stand in a rule whose selector holds the `data-state` of their state.
+  - Font stacks: `'Rubik'` stands in a stack that ends in `sans-serif`, and `'IBM Plex Mono'` in one that ends in `monospace`.
+  - The script: there is exactly one `<script>` and it has no `src`. Its body equals the five lines above, and it compiles with `new vm.Script(body)` without being run.
+  - The offline paragraph is there with `hidden`. The only match of `/https?:\/\//` is the fonts link.
+- `board quiet`:
+  - Setup: a fresh home. Repo R1 from `makeRepo()` is listed with its own branch, read with `git symbolic-ref --short HEAD`. Repo R2 from `makeRepo()` is listed with `other`. R3 is an empty directory under `os.tmpdir()` that is not a git repository. All three are written with `writeRepos`. The test claims the endpoint `daemon` with an `onKnock` that counts, and the endpoint `worker` with the line `x 0001-a pid 1`.
+  - `boardData(home)` gives that line as `builder`, and the count stays 0.
+  - `repos` holds the three repos in list order, each `name` the `basename` of its path. Their problems are `null`, `on <R2's branch>, ships to other: the daemon skips this repo` and `cannot read: not a git repository: <R3>`.
+  - A home whose `repos.json` holds `{` gives a `listError` that starts with `cannot read`, with no repos and no cards.
 
 ### t2
 
 `src/boardserver.ts` is new. It uses only `node:http`, `node:fs` and `node:url`.
 
 ```ts
+export interface Watcher { on(event: 'error', listener: (e: Error) => void): unknown; close(): void }
 export interface BoardOptions {
   port: number;
   page: () => string;
   fragment: (filter: string | null) => Promise<string>;
   watched?: () => string[];
+  watch?: (dir: string, onChange: () => void) => Watcher;
   debounceMs?: number;
   tickMs?: number;
 }
@@ -225,58 +263,86 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer>
   - A path that has a route, asked with another method, gives 405 `method not allowed`. Both answers are `text/plain; charset=utf-8`.
   - Every answer has `Cache-Control: no-store`.
   - `GET /` gives `opts.page()` as `text/html; charset=utf-8`.
-  - `GET /board` gives `await opts.fragment(repo)` as `text/html; charset=utf-8`. `repo` is `searchParams.get('repo')`, which is `null` when the parameter is missing. A fragment that throws gives 500 with its message.
-  - `GET /events` is the push stream. It answers 200 with `text/event-stream; charset=utf-8`, writes `retry: 3000` and an empty line, and then sends the current fragment for the stream's `repo` at once.
+  - `GET /board` gives `await opts.fragment(repo)` as `text/html; charset=utf-8`. `repo` is `searchParams.get('repo')`, which is `null` when the parameter is missing. A fragment that throws gives 500 with its message as the body.
+  - `GET /events` is the push stream (`server push`). It answers 200 with `text/event-stream; charset=utf-8`, writes `retry: 3000` and an empty line, and then sends the current fragment for the stream's `repo` at once.
 - An event is the fragment split on `\n`, with each line written as `data: <line>\n`, and then one `\n`. The server keeps, per open stream, its filter and the last text it sent. A stream that closes leaves that set. (`server push`)
 - `changed()` arms one timer of `debounceMs` (default 300). Calls that come before the timer runs join it. When the timer runs, the server does a refresh. (`server push`)
   - A refresh first syncs the watchers, then does nothing more when no stream is open.
   - Otherwise it calls `fragment` once per distinct filter of the open streams. It sends to a stream only when the text differs from what that stream last got.
   - A fragment that throws is skipped and the streams keep their last text.
 - Watchers (`server watch`):
+  - `opts.watch` defaults to `(dir, onChange) => fs.watch(dir, onChange)`.
   - At start and at every refresh, the server compares the directories of `opts.watched?.()` with those it watches.
-  - It starts `fs.watch(dir)` for each new directory that exists, and each event calls `changed()`. It closes a watcher whose directory is no longer named, and one that emits `error`.
-  - An error from `watched()` or from `fs.watch` is swallowed.
-- A safety tick (`setInterval`, `tickMs`, default 30000, `unref()`) calls `changed()` when at least one stream is open.
+  - It calls `watch(dir, () => changed())` for each newly named directory that exists, and adds an `error` listener to what it gets back.
+  - It closes and forgets a watcher whose directory is no longer named.
+  - On `error`, it closes that watcher and forgets it, so the next refresh starts it again while its directory is named and exists.
+  - A throw from `watched()` leaves the watchers as they are. A throw from `watch` skips that directory. Neither stops the start or the refresh.
+- A safety tick (`setInterval`, `tickMs`, default 30000, `unref()`) calls `changed()` when at least one stream is open. (`server tick`)
 - `close()` (`server close`):
   - It clears the timers, closes the watchers, ends every open stream, calls `server.closeAllConnections()`, and resolves when `server.close` is done.
-  - A second call gives the same promise.
+  - A second call gives the same promise object.
   - After it, the port is free.
 
-The tests in `test/boardserver.test.ts` read streams with `fetch` and the body's reader, and parse events on the empty line:
+The tests in `test/boardserver.test.ts` read streams with `fetch` and the body's reader, and parse events on the empty line. Each test closes every server it started in `finally`:
 
-- `server routes`: port 0, a fixed page and a fragment that echoes its filter as `f:<filter>`. `url` matches `/^http:\/\/127\.0\.0\.1:\d+\/$/` with a port above 0. `GET /` gives the page and an HTML content type. `GET /board?repo=a%20b` gives `f:a b`, and `GET /board` gives `f:null`. `GET /nope` is 404, `POST /` is 405, and every answer has `cache-control: no-store`.
-- `server push`: the first event of `/events?repo=x` holds the fragment for `x` at once. A fragment of two lines comes back with its line break. After the fragment's text changes and `changed()` is called, a new event comes within 3 s. After `changed()` with the same text, no event comes within 1 s. Three calls of `changed()` within 50 ms call `fragment` once.
-- `server watch`: `watched` names a fresh directory, and `fragment` gives its file names joined by commas. Writing a file there brings an event with its name within 5 s, without a call of `changed()`.
-- `server close`: with one stream open, `close()` resolves within 5 s. The stream's reader reaches `done`, and a new `net` server can listen on `127.0.0.1` at the same port.
+- `server routes`:
+  - Setup: port 0, a fixed page, and a fragment that echoes its filter as `f:<filter>` and throws `Error('boom failed')` for the filter `boom`.
+  - `url` matches `/^http:\/\/127\.0\.0\.1:\d+\/$/`, with a port above 0.
+  - `GET /` gives the page and an HTML content type. `GET /board?repo=a%20b` gives `f:a b`, `GET /board` gives `f:null`, and `GET /board?repo=boom` gives 500 with the body `boom failed`.
+  - `GET /nope` is 404, `POST /` is 405, and every answer has `cache-control: no-store`.
+- `server push`:
+  - Setup: `debounceMs` 50, and a fragment whose text the test sets and whose calls it counts.
+  - Before any stream is open, `changed()` and a wait of 500 ms leave the count at 0.
+  - `/events?repo=x` answers with `content-type` `text/event-stream; charset=utf-8`. The stream's text starts with `retry: 3000\n\n`, and its first event holds the fragment for `x` at once. A fragment of two lines comes back with its line break.
+  - Changes: after the text changes and `changed()` is called, a new event comes within 3 s. After `changed()` with the same text, no event comes within 1 s. Three calls of `changed()` within 50 ms call `fragment` once.
+  - Errors: after the fragment is made to throw and `changed()` is called, no event comes within 1 s. It then gives the last text sent again, and after `changed()` no event comes within 1 s either. Then it gives a new text, and after `changed()` an event with it comes within 3 s.
+  - A closed stream: after the reader is cancelled and 300 ms have passed, a new text and `changed()` leave the count where it was for 600 ms.
+- `server tick`: `debounceMs` 50 and `tickMs` 200. With no stream open, the fragment is not called within 600 ms. With one stream open and its first event read, a new text arrives as an event within 3 s without a call of `changed()`.
+- `server watch`:
+  - Real watcher: `debounceMs` 50, and `watched` gives a list that the test can change, at first one fresh directory D. `fragment` gives the file names of D joined by commas. With a stream open, writing `one.txt` into D brings an event that holds `one.txt` within 5 s, without a call of `changed()`. The list then becomes empty, `changed()` is called, and after 500 ms writing `two.txt` brings no event within 1 s.
+  - Fake watcher: a second server, with `debounceMs` 50, `watched` naming two fresh directories E and F, and a `watch` that records its calls. For E it gives back an `EventEmitter` with a `close` that counts, and for F it throws. `startBoard` resolves. Emitting `error` on E's watcher calls its `close` once. After `changed()` and 300 ms, `watch` has been called for E a second time.
+  - A third server, whose `watched` throws, resolves, and `GET /` answers 200.
+- `server close`: with one stream open, `const a = board.close(); const b = board.close();` gives `a === b`. `a` resolves within 5 s. The stream's reader reaches `done`, and a new `net` server can listen on `127.0.0.1` at the same port.
 - `server taken`: the test holds a port with a `net` server on `127.0.0.1`. `startBoard` with that port rejects with `code` `EADDRINUSE`.
 
 ### t3
 
-`src/cmd/daemon.ts` changes in `main` and gets `BOARD_PORT` and `boardPort`. `summary`, `USAGE`, `runQueue`, `branchOf`, `logFile`, every pinned line, and everything printed with `--once` stay as they are.
+`src/cmd/daemon.ts` changes in `main` and gets `BOARD_PORT`, `boardPort`, `boardDirs` and `notStarted`. `summary`, `USAGE`, `runQueue`, `branchOf`, `logFile`, `log`, every pinned line, and everything printed with `--once` stay as they are.
 
 ```ts
 export const BOARD_PORT = 4747;
 export function boardPort(env: NodeJS.ProcessEnv = process.env): { port: number } | { error: string }
+export function boardDirs(home: string): string[]
+export function notStarted(problem: { error: string } | Error, port: number): string
 ```
 
-- `boardPort` reads `env.SELFWIND_BOARD_PORT` (`board port`):
+- `boardPort` reads `env.SELFWIND_BOARD_PORT` and trims it (`board port`):
   - missing, or empty after trimming, gives `{ port: 4747 }`;
-  - digits only, with a value from 0 to 65535, give that number;
+  - after trimming, digits only with a value from 0 to 65535 give that number;
   - anything else gives `{ error: 'SELFWIND_BOARD_PORT must be a whole number from 0 to 65535' }`.
-- In `main`, `let board: BoardServer | null = null;` stands before `log`, and `log` also calls `board?.changed()` after it writes. (`board live`)
+- `boardDirs(home)` gives `join(home, '.selfwind')`, then `join(path, 'plans')` for each repo of `readRepos(home)` in list order. When `readRepos` throws, it gives only the first. (`board dirs`)
+- `notStarted` gives one log line (`board not started`):
+  - `{ error }` gives `board not started: <error>`;
+  - an `Error` whose `code` is `EADDRINUSE` gives `board not started: port <port> is taken; set SELFWIND_BOARD_PORT to another port`;
+  - any other `Error` gives `board not started: <message>`.
+- In `main`, `let board: BoardServer | null = null;` stands next to `let daemon` and `let held`.
 - Right after the line `daemon started: pid <pid>`, and only when not `once`, the daemon opens the board (`board entry`):
-  - `startBoard` gets `port` from `boardPort()`, `page: pageHtml`, `fragment: async (f) => boardHtml(await boardData(home), f)`, and `watched`.
-  - `watched` gives `join(home, '.selfwind')` and `join(path, 'plans')` for each repo of `readRepos(home)`, or only the first when `readRepos` throws.
+  - `startBoard` gets `port` from `boardPort()`, `page: pageHtml`, `fragment: async (f) => boardHtml(await boardData(home), f)` and `watched: () => boardDirs(home)`.
   - On success the daemon logs `board: <url>`.
-- When the board cannot start, the daemon logs one line and goes on: it starts the loop, carries plans, and returns what it returns today. (`board taken`)
-  - A bad port gives `board not started: <error>`.
-  - `EADDRINUSE` gives `board not started: port <port> is taken; set SELFWIND_BOARD_PORT to another port`.
-  - Any other error gives `board not started: <message>`.
-- On a clean stop, `await board?.close()` comes after `await daemon.done` and before `log('daemon stopped')`. The `finally` also closes it, before the endpoint.
+  - Because `boardDirs` names `~/.selfwind` and `log` appends to `~/.selfwind/daemon.log`, every log line reaches an open page. `log` itself does not change.
+- When the board cannot start, the daemon logs `notStarted(<the boardPort error or the thrown error>, <port>)` and goes on: it starts the loop, carries plans, and returns what it returns today. (`board taken`)
+- The `finally` of `main` calls `await board?.close()` before `await held?.close()`. Every way out of `main` passes through it, a clean stop included, so the process can end after `daemon stopped`. No test reaches it, because only a signal ends the loop. The reviewer reads this line (see How it runs, point 5).
 
 New tests at the end of `test/daemon-cmd.test.ts`. No test that exists changes. Each daemon starts as the test `knock` starts one, with `{ ...cliEnv(home), SELFWIND_BOARD_PORT: <value> }` as its environment and a timeout of 60000:
 
-- `board port`: `{}` gives 4747, `''` gives 4747, `'0'` gives 0, `'65535'` gives 65535, and `'65536'`, `'-1'`, `'x'` and `'4.5'` give the error.
+- `board port`: `{}` gives 4747, `''` gives 4747, `'   '` gives 4747, `'0'` gives 0, `' 80 '` gives 80, and `'65535'` gives 65535. `'65536'`, `'-1'`, `'x'` and `'4.5'` give the error.
+- `board dirs`:
+  - A fresh home with repos A and B written by `writeRepos` gives `[join(home, '.selfwind'), join(A, 'plans'), join(B, 'plans')]`. A and B are fresh directories, which `readRepos` does not inspect.
+  - A home whose `repos.json` holds `{` gives `[join(home, '.selfwind')]`.
+- `board not started`:
+  - `notStarted({ error: 'SELFWIND_BOARD_PORT must be a whole number from 0 to 65535' }, 4747)` gives `board not started: SELFWIND_BOARD_PORT must be a whole number from 0 to 65535`.
+  - An `Error` with `code` `EADDRINUSE` and port 5123 gives `board not started: port 5123 is taken; set SELFWIND_BOARD_PORT to another port`.
+  - `new Error('nope')` gives `board not started: nope`.
 - `board entry`:
   - Setup: a fresh home, with port `0`. Repo A holds `plans/0001-a.goal.txt` with `Make a thing: more words`, and `plans/0002-b.goal.txt` with `plans/0002-b.questions.json`, written by `writeQuestions` with one open question. Repo B holds `plans/0001-c.goal.txt` and a branch `selfwind/0001-c` made from its HEAD. Both repos are listed with the branch `other`.
   - The test waits for a stdout line `board: http://127.0.0.1:<n>/`.
@@ -329,8 +395,8 @@ Early. The loop works, and Selfwind uses it to build itself: the newest plans in
 2. The driver does the rest in its fixed order: it builds each task in a scratch worktree, promotes the files the task owns, proves the criteria, has a fresh reviewer read the diff, runs the `use` command, and commits.
 3. The `use` command is the test `board entry`. It starts the real `bin/selfwind.ts daemon` with a throwaway home and two throwaway repos, reads the printed address, fetches the board and compares it with what `selfwind status --all` prints for the same home. That is the main "works when" of the goal, run through the real entry point. The repos are listed with the branch `other`, so the daemon skips them and starts no session.
 4. No browser runs. The page's script is five fixed lines that the test `board page` compiles without running. The owner sees the look and the live refresh the first time they open the address.
-5. A clean stop with Ctrl+C closes the board, and the test `server close` proves what the close does. No test sends Ctrl+C to a daemon, because on Windows a test can only kill one outright.
-6. The existing test `knock` starts a daemon without `--once` and without `SELFWIND_BOARD_PORT`. That daemon tries port 4747, and when the owner's own daemon holds the port it prints `board not started: …` and runs on. The test only waits for a line it already waits for, so it stays as it is.
+5. Only a signal ends a daemon that runs without `--once`, and on Windows a test can only kill a process outright. So no test reaches a clean stop. The board's close on the way out of `main` is one line in its `finally`, `await board?.close()` before `await held?.close()`, and the reviewer checks it by reading. The test `server close` proves what that close does: streams end, connections close, and the port is free.
+6. The existing test `knock` starts a daemon without `--once` and without `SELFWIND_BOARD_PORT`. That daemon tries port 4747. When the owner's own daemon holds the port, it prints `board not started: …` and runs on. The test only waits for a line it already waits for, so it stays as it is.
 7. This plan names no manual action: nothing in it needs a human.
 
 ## The proof
@@ -339,18 +405,21 @@ Early. The loop works, and Selfwind uses it to build itself: the newest plans in
 [
   {"id":"board-lanes","task":"t1","claim":"The board fragment shows the three lanes in the order Needs answer, Ready, Building, with each card in the lane of its state carrying its repo, id, title and note.","test":["node","--test","--test-name-pattern","board lanes","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Put Ready before Needs answer in the order of the lanes.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-questions","task":"t1","claim":"A Needs answer card shows each open question with its recommendation, escaped.","test":["node","--test","--test-name-pattern","board questions","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the recommendation out of the line of a question.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"board-filter","task":"t1","claim":"A filter that names a listed repo shows only the cards of that repo, and any other filter shows all.","test":["node","--test","--test-name-pattern","board filter","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Ignore the filter and show the cards of every repo.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"board-empty","task":"t1","claim":"An empty Needs answer lane says that nothing waits.","test":["node","--test","--test-name-pattern","board empty","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the empty Needs answer lane without its line.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-filter","task":"t1","claim":"A filter that names a listed repo shows only the cards and problems of that repo, and any other filter shows all.","test":["node","--test","--test-name-pattern","board filter","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Ignore the filter and show the cards of every repo.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-empty","task":"t1","claim":"An empty Needs answer lane says that nothing waits, and an empty Ready or Building lane holds only its heading.","test":["node","--test","--test-name-pattern","board empty","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the empty Needs answer lane without its line.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-title","task":"t1","claim":"The title of a card comes from the plan's title line, else from the start of its goal, else from its id.","test":["node","--test","--test-name-pattern","board title","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Give a plan without a plan file its id as title instead of the start of its goal.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-progress","task":"t1","claim":"A Building card shows the done checkpoints of the plan file on its branch and says when it is the plan on the line now.","test":["node","--test","--test-name-pattern","board progress","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Count the open checkpoints instead of the done ones.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-page","task":"t1","claim":"The page is one document in the Night shift theme with a visible keyboard focus, no blurred shadow, one inline script that listens to /events, an offline banner, and no address but the fonts.","test":["node","--test","--test-name-pattern","board page","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Drop the outline of the visible keyboard focus.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"board-quiet","task":"t1","claim":"Reading the board's data asks the worker's endpoint and never knocks the daemon's.","test":["node","--test","--test-name-pattern","board quiet","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Ask the daemon's endpoint for the builder line instead of the worker's.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"server-routes","task":"t2","claim":"The board server listens on 127.0.0.1 only and answers its routes, with 404 for an unknown path and 405 for another method.","test":["node","--test","--test-name-pattern","server routes","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Listen on every address instead of 127.0.0.1.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-quiet","task":"t1","claim":"Reading the board's data asks the worker's endpoint, never knocks the daemon's, and names each repo with its problem.","test":["node","--test","--test-name-pattern","board quiet","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Ask the daemon's endpoint for the builder line instead of the worker's.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"server-routes","task":"t2","claim":"The board server listens on 127.0.0.1 only and answers its routes, with 404 for an unknown path, 405 for another method and 500 for a fragment that throws.","test":["node","--test","--test-name-pattern","server routes","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Listen on every address instead of 127.0.0.1.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"server-push","task":"t2","claim":"The event stream sends the fragment at once and again after changed() only when it differs.","test":["node","--test","--test-name-pattern","server push","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Send nothing to the open streams on a refresh.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"server-watch","task":"t2","claim":"A change in a watched directory brings a new event without a call of changed().","test":["node","--test","--test-name-pattern","server watch","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Start no watcher for a named directory.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"server-tick","task":"t2","claim":"While a stream is open, the safety tick brings a changed fragment without a call of changed().","test":["node","--test","--test-name-pattern","server tick","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Call changed() on the tick only when no stream is open.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"server-watch","task":"t2","claim":"A change in a watched directory brings a new event without a call of changed(), and watchers follow the list of directories and their errors.","test":["node","--test","--test-name-pattern","server watch","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Start no watcher for a named directory.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"server-close","task":"t2","claim":"close() ends the open streams and frees the port.","test":["node","--test","--test-name-pattern","server close","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Leave the open streams and connections open on close.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"server-taken","task":"t2","claim":"Starting the board on a taken port rejects with the code EADDRINUSE.","test":["node","--test","--test-name-pattern","server taken","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Resolve with a server that does not listen when listen fails.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"board-port","task":"t3","claim":"SELFWIND_BOARD_PORT gives the board's port: 4747 when unset, a whole number from 0 to 65535 as given, and an error for anything else.","test":["node","--test","--test-name-pattern","board port","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Take a value above 65535 as a port.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-port","task":"t3","claim":"SELFWIND_BOARD_PORT gives the board's port: 4747 when unset or blank, a whole number from 0 to 65535 as given, and an error for anything else.","test":["node","--test","--test-name-pattern","board port","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Take a value above 65535 as a port.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-dirs","task":"t3","claim":"The board watches the .selfwind folder of the home and the plans folder of each listed repo, and the .selfwind folder alone when the list cannot be read.","test":["node","--test","--test-name-pattern","board dirs","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Leave the .selfwind folder of the home out of the watched folders.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-not-started","task":"t3","claim":"A board that cannot start gets one log line that names a bad port value, a taken port with what to set, or the error's message.","test":["node","--test","--test-name-pattern","board not started","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Give the line for any other error without the error's message.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-entry","task":"t3","claim":"Through the real entry point, the daemon prints the address of the board, and the board there shows the same plans in the same states as selfwind status --all for a home with two repos.","test":["node","--test","--test-name-pattern","board entry","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Read the board's data from the temp directory instead of the daemon's home.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-live","task":"t3","claim":"A goal file written into plans/ of a listed repo reaches an open page as a Ready card without a reload.","test":["node","--test","--test-name-pattern","board live","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Give the board no directory to watch.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-taken","task":"t3","claim":"A daemon whose board port is taken says so and still ships a ready plan.","test":["node","--test","--test-name-pattern","board taken","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Return exit code 1 when the board cannot start.","find":"","replace":""},"status":"failed","evidence":null},
@@ -369,10 +438,11 @@ The reviewer gets the checkpoint's records and the diff, and answers:
 - Does anything in the board, the server or the daemon knock the daemon's own endpoint, or call `gather`?
 - Does the server listen on anything but 127.0.0.1, and does any route write a file or run a command?
 - Is the page free of every outside address except the fonts stylesheet, and does every text from disk pass through `escapeHtml`?
+- Does the `finally` of `main` close the board before the endpoint, so that no test-free path leaves the listener open?
 - Does `--once` print exactly what it printed before?
 - Does every pinned text still stand exactly once in its file?
 - Did a test that exists change anywhere but in `DOC` and `REST`?
-- Does any test start a daemon without a fresh home and `SELFWIND_BOARD_PORT`, list a repo that the daemon would carry other than in `board taken`, or leave a process or directory behind?
+- Does any test start a daemon without a fresh home and `SELFWIND_BOARD_PORT`, list a repo that the daemon would carry other than in `board taken`, or leave a process, server or directory behind?
 - Did anything change outside the owned files, and is anything in the diff secret-shaped?
 
 Hand over: the plan file and git are the whole state. After the ship, `selfwind daemon` prints `board: http://127.0.0.1:4747/`, and the owner opens it. To use another port, set `SELFWIND_BOARD_PORT` in the terminal that starts the daemon.
@@ -384,6 +454,7 @@ Left out on purpose, with the reason:
 - **No fallback to another port when 4747 is taken.** An address that changes by itself breaks a bookmark. The daemon says what to set instead.
 - **No font files in the packages.** Shipping them would mean binary files, their license text and a change to `scripts/build.ts`. The page falls back to system fonts offline.
 - **Nothing from the ledger.** It only gets a line after a session has ended, so it cannot say what runs now. The worker's endpoint can, and the card says "on the line now".
+- **No call from `log` to the board.** `log` writes to `~/.selfwind/daemon.log`, which the board already watches, so a second path for the same push would add a rule that no test could tell apart.
 - **No line in the README table and no change to the daemon line of the commands doc.** `test/readme.test.ts` holds the daemon line exactly, and the board gets its own line in the doc.
 - **No change to `AGENTS.md`.** The owner changes the charter in a pull request of their own.
 
