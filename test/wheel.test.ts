@@ -107,9 +107,10 @@ test('wheel files: the wheel holds the starter, the package of scripts/build.ts 
   for (const f of code) assert.deepEqual(readFileSync(join(site, 'selfwind/js', f)), readFileSync(join(js, f)), f);
 });
 
-test('wheel information: METADATA names selfwind with the version and the license of package.json, WHEEL says any Python 3, and the entry point is the command selfwind', { skip }, () => {
-  const license = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { license: string }).license;
-  assert.equal(readFileSync(join(site, INFO, 'METADATA'), 'utf8'), `Metadata-Version: 2.1\nName: selfwind\nVersion: ${VERSION}\nLicense: ${license}\nRequires-Python: >=3.8\n`);
+test('wheel information: METADATA names selfwind with the version, the description, the license and the repository of package.json, WHEEL says any Python 3, and the entry point is the command selfwind', { skip }, () => {
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { description: string; license: string; repository: { url: string } };
+  assert.equal(readFileSync(join(site, INFO, 'METADATA'), 'utf8'), `Metadata-Version: 2.1\nName: selfwind\nVersion: ${VERSION}\nSummary: ${pkg.description}\nLicense: ${pkg.license}\nProject-URL: Repository, ${pkg.repository.url}\nRequires-Python: >=3.8\n`);
+  assert.ok(readFileSync(join(site, INFO, 'METADATA'), 'utf8').split('\n').includes('Project-URL: Repository, https://github.com/leonx03/selfwind'));
   assert.equal(readFileSync(join(site, INFO, 'WHEEL'), 'utf8'), 'Wheel-Version: 1.0\nGenerator: selfwind scripts/wheel.py\nRoot-Is-Purelib: true\nTag: py3-none-any\n');
   assert.equal(readFileSync(join(site, INFO, 'entry_points.txt'), 'utf8'), '[console_scripts]\nselfwind = selfwind:main\n');
 });
@@ -169,11 +170,11 @@ test('ctrl c: when Ctrl+C reaches the starter it goes on waiting for Selfwind an
   assert.equal(r.stderr, '');
 });
 
-test('wheel command: without one folder it prints its usage, and it refuses a version that pip does not take and a PC without node', { skip }, () => {
-  for (const args of [[], ['a', 'b'], ['--help']]) {
+test('wheel command: without a folder, or with more than a folder and a version, it prints its usage, and it refuses a version of package.json that pip does not take and a PC without node', { skip }, () => {
+  for (const args of [[], ['a', '1.2.3', 'c'], ['--help']]) {
     const r = py([SCRIPT, ...args], top);
     assert.equal(r.status, 2, JSON.stringify(args));
-    assert.equal(r.stderr.trim(), 'usage: python scripts/wheel.py <folder>');
+    assert.equal(r.stderr.trim(), 'usage: python scripts/wheel.py <folder> [version]');
     assert.equal(r.stdout, '');
   }
   // A second time into the folder that holds the wheel: the command exits 0, and the folder holds that one file.
@@ -193,4 +194,47 @@ test('wheel command: without one folder it prints its usage, and it refuses a ve
   assert.equal(nodeless.status, 1);
   assert.equal(nodeless.stderr.trim(), 'node is not on the PATH, and scripts/build.ts needs it');
   assert.equal(existsSync(join(top, 'nodeless')), false);
+});
+
+test('given version: with a version as its last argument the wheel, its METADATA and the JavaScript in it carry that version and the starter prints it, and without one they carry the version of the repo', { skip }, () => {
+  // With the version 1.2.3: the one wheel of that name, unpacked, carries it everywhere.
+  const tagged = join(top, 'tagged');
+  const r = py([SCRIPT, 'tagged', '1.2.3'], top);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(tagged), ['selfwind-1.2.3-py3-none-any.whl']);
+  const taggedSite = join(top, 'tagged-site');
+  const unpacked = py(['-m', 'zipfile', '-e', join(tagged, 'selfwind-1.2.3-py3-none-any.whl'), taggedSite], top);
+  assert.equal(unpacked.status, 0, unpacked.stderr);
+  assert.deepEqual(readdirSync(taggedSite).sort(), ['selfwind', 'selfwind-1.2.3.dist-info']);
+  assert.ok(readFileSync(join(taggedSite, 'selfwind-1.2.3.dist-info', 'METADATA'), 'utf8').split('\n').includes('Version: 1.2.3'));
+  assert.equal((JSON.parse(readFileSync(join(taggedSite, 'selfwind/js/package.json'), 'utf8')) as { version: string }).version, '1.2.3');
+  assert.ok(readFileSync(join(taggedSite, 'selfwind-1.2.3.dist-info', 'RECORD'), 'utf8').endsWith('\nselfwind-1.2.3.dist-info/RECORD,,\n'));
+  const version = py(['-c', START, taggedSite, 'version'], top);
+  assert.equal(version.status, 0, version.stderr);
+  assert.equal(version.stdout.trim(), '1.2.3');
+  // Without a version: the wheel of the repo, in dist and in site, and its package has the same bytes as the one of build.
+  assert.deepEqual(readdirSync(join(top, 'dist')), [WHEEL]);
+  assert.ok(readFileSync(join(site, INFO, 'METADATA'), 'utf8').split('\n').includes(`Version: ${VERSION}`));
+  assert.deepEqual(readFileSync(join(site, 'selfwind/js/package.json')), readFileSync(join(js, 'package.json')));
+  assert.equal((JSON.parse(readFileSync(join(site, 'selfwind/js/package.json'), 'utf8')) as { version: string }).version, VERSION);
+  const repoVersion = py(['-c', START, site, 'version'], top);
+  assert.equal(repoVersion.status, 0, repoVersion.stderr);
+  assert.equal(repoVersion.stdout.trim(), VERSION);
+});
+
+test('bad version: a version argument that is not three numbers with dots between them is refused before node is looked for, and no folder is made', { skip }, () => {
+  const refused = ['1.2', '1.2.3.4', 'v1.2.3', '1.2.3-beta.1', '01.2.3', '1.2.x', '1.2.3\n', ''];
+  for (const version of refused) {
+    const r = py([SCRIPT, 'refused', version], top);
+    assert.equal(r.status, 1, JSON.stringify(version));
+    assert.ok(r.stderr.startsWith('the version is not three numbers with dots between them: '), JSON.stringify(r.stderr));
+    assert.equal(r.stdout, '', JSON.stringify(version));
+    assert.equal(existsSync(join(top, 'refused')), false, JSON.stringify(version));
+  }
+  // With no node on the PATH the line of the version rule still comes first.
+  const r = py([SCRIPT, 'refused', '1.2'], top, empty);
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr.trim(), 'the version is not three numbers with dots between them: 1.2');
+  assert.equal(r.stdout, '');
+  assert.equal(existsSync(join(top, 'refused')), false);
 });
