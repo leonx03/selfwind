@@ -146,7 +146,7 @@ The brief, in `opening(root, idea)`:
 - Start command: node <BIN> start "<goal>"
 ```
 
-- The lines of the next plan number, the draft file, the short name, the plan form file, the check command and the add command are gone, and `numbersIn` and `nextNumber` go with them. (`opening: the brief holds`)
+- The lines of the next plan number, the draft file, the short name, the plan form file, the check command and the add command are gone, and `numbersIn` and `nextNumber` go with them: the text of `src/cmd/plan.ts` holds neither name any more. (`opening: the brief holds`)
 - Through the real entry point, `selfwind plan --print "<idea>"` prints exactly that opening: the skill body first, then the brief. (`intake entry`)
 
 The session, in `planSession`:
@@ -154,16 +154,18 @@ The session, in `planSession`:
 - It opens the session on `modelsOf(config, 'intake')[0]`: the first pair of `models.intake`. (`intake pair`)
 - Without `models.intake` that is the first pair of the planner list, or the pair of `plan`. The tests `planner pair`, `plan session: opens the harness` and `plan session: without a config` assert that as they stand and do not change.
 - It makes no directory: `.selfwind/drafts` is no longer made, and nothing is written before the harness opens. (`plan session: nothing is written`)
-- The order stays: trim, the empty idea, the opening, `print`, the length, the config, the session.
+- The steps before the session stay as they are. The idea is trimmed and an empty one is refused. With `print` the opening is printed before its length is checked and before the config is read. A config that does not read is an error, and no session opens. The tests `plan session: the idea is trimmed`, `print: prints the opening`, `too long` and `plan session: a config that does not read` assert that as they stand and do not change.
+- The length is checked before the config is read: an idea that is too long is refused with the line about its length also in a root whose config does not read, and no session opens. (`session order`)
 
 `test/plan-cmd.test.ts`:
 
 - `nextNumber` leaves the import line, and the two tests whose names start with `next number` are removed.
 - In `opening: the skill comes first, without its front matter`, the assertion about `## 6. Hand in` becomes one about `## 1. Intent`. The other two assertions stay.
-- `opening: the brief holds the idea, the root, the number and the commands` becomes `opening: the brief holds the idea, the root and the start command`. Its root keeps the file `plans/0003-a.md`. It asserts that the opening ends with two line breaks and then the brief above for the idea `Add a thing`, with `join(SELFWIND, 'bin', 'selfwind.ts')` as `<BIN>` and one line break at its end. It asserts that no line of the opening starts with `- Next plan number:`, `- Draft file:`, `- Short name:`, `- Plan form file:`, `- Check command:` or `- Add command:`, and that two calls give the same text.
+- `opening: the brief holds the idea, the root, the number and the commands` becomes `opening: the brief holds the idea, the root and the start command`. Its root keeps the file `plans/0003-a.md`. It asserts that the opening ends with two line breaks and then the brief above for the idea `Add a thing`, with `join(SELFWIND, 'bin', 'selfwind.ts')` as `<BIN>` and one line break at its end. It asserts that no line of the opening starts with `- Next plan number:`, `- Draft file:`, `- Short name:`, `- Plan form file:`, `- Check command:` or `- Add command:`, and that two calls give the same text. It reads the text of `src/cmd/plan.ts` of this repo, as `join(SELFWIND, 'src', 'cmd', 'plan.ts')`, and asserts that it holds neither `numbersIn` nor `nextNumber`.
 - `plan session: the drafts directory is there when the harness opens` becomes `plan session: nothing is written before the harness opens`. Its played `open` reads whether `.selfwind` exists in the root. The test asserts that it did not exist at that moment and does not exist after the call.
 - New, at the end of the file: `intake pair`. The config is `{"plan":["m1","high"],"models":{"planner":[["m2","max"],["m3","low"]],"intake":[["m4","xhigh"],["m5","low"]]}}`. One session opens, on the model `m4` and the effort `xhigh`.
 - New, at the end of the file: `intake entry`. In a fresh directory it starts `process.execPath` with `[BIN, 'plan', '--print', 'my idea']` and a timeout of 120000, as the test `the plan command prints the opening with --print before or after the idea` does. The exit code is 0. With `skill` as `bodyOf` of the text of `skills/plan/SKILL.md` of this repo, stdout starts with `skill`, two line breaks, and the brief above up to and including `- Root: `, with `my idea` as the idea. What follows is exactly two lines and a line break. The first is a path for which `realpathSync` gives what it gives for the fresh directory. The second is `- Start command: node <path> start "<goal>"`, with a path for which `realpathSync` gives what it gives for `BIN`. Afterwards `.selfwind` does not exist in the fresh directory.
+- New, at the end of the file: `session order`. The root holds a `selfwind.config.json` with the text `{`, as the test `print: prints the opening` writes it, and the idea is `'a'.repeat(31000)`. `planSession` with a played `open` and without `print` rejects with the message `the idea is too long for one command line: put it in a file and name the file in the idea`. No session opened, and `.selfwind` does not exist in the root.
 - Every other test of the file stays as it is.
 
 `test/build.test.ts`: the test `brief entry: the check and add commands of a plan session of the package start bin/selfwind.js` becomes `brief entry: the start command of a plan session of the package starts bin/selfwind.js`. Its two assertions become one: the opening holds a line break, `- Start command: node <entry> start "<goal>"` and a line break, with `entry` as the test has it. Nothing else in the file changes.
@@ -178,6 +180,7 @@ The new test names in `test/plan-cmd.test.ts`:
 
 - `intake pair: the plan session starts on the first pair of models.intake, also when the config names a planner list and a plan pair`
 - `intake entry: selfwind plan --print prints the plan skill and then a brief that ends with the start command`
+- `session order: the length of the idea is checked before the config is read`
 
 ### t3
 
