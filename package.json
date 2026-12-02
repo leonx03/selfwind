@@ -1,9 +1,14 @@
 {
   "name": "selfwind",
   "version": "0.0.0",
+  "description": "An open-source software factory you attach to an existing repo.",
   "private": true,
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/leonx03/selfwind"
+  },
   "bin": {
     "selfwind": "bin/selfwind.ts"
   },

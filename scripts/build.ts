@@ -8,10 +8,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const USAGE = 'usage: node scripts/build.ts <folder>';
+const USAGE = 'usage: node scripts/build.ts <folder> [version]';
 const CODE = ['bin', 'src'];
 const COPIED = ['skills', 'README.md', 'LICENSE'];
-const FIELDS = ['name', 'version', 'type', 'license', 'engines'];
+const FIELDS = ['name', 'version', 'description', 'type', 'license', 'repository', 'engines'];
+// Three whole numbers with a dot between them; no number has a zero in front of another digit.
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 // An import or export line that names a file of this repo: the line starts with the word, and the file follows `from`.
 const IMPORT = /^((?:import|export) .*from '\.\.?\/[^']+)\.ts(')/;
 
@@ -28,7 +30,9 @@ export function toJs(code: string): string {
 }
 
 // Writes the package of the repo at `root` into a folder that is not there yet or is empty. Gives the number of code files it wrote.
-export function build(root: string, out: string): { files: number } {
+// With a `version` the package carries that version; without one, the version of the repo.
+export function build(root: string, out: string, version?: string): { files: number } {
+  if (version !== undefined && !VERSION.test(version)) throw new Error(`the version is not three numbers with dots between them: ${version}`);
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`the folder is not empty: ${out}`);
   const code = CODE.flatMap((dir) => sources(root, dir));
   for (const rel of code) {
@@ -40,19 +44,20 @@ export function build(root: string, out: string): { files: number } {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Record<string, unknown>;
   const made: Record<string, unknown> = {};
   for (const field of FIELDS) made[field] = pkg[field];
+  if (version !== undefined) made.version = version;
   made.bin = { selfwind: 'bin/selfwind.js' };
   writeFileSync(join(out, 'package.json'), `${JSON.stringify(made, null, 2)}\n`);
   return { files: code.length };
 }
 
 function main(args: string[]): number {
-  if (args.length !== 1 || args[0].startsWith('--')) {
+  if (args.length < 1 || args.length > 2 || args[0].startsWith('--')) {
     process.stderr.write(`${USAGE}\n`);
     return 2;
   }
   try {
     const out = resolve(args[0]);
-    const { files } = build(ROOT, out);
+    const { files } = build(ROOT, out, args[1]);
     process.stdout.write(`built ${files} files of code in ${out}\n`);
     return 0;
   } catch (e) {

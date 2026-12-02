@@ -59,13 +59,14 @@ test('package files: the package holds each file of bin and src as .js, the skil
   for (const f of [...skills, 'LICENSE', 'README.md']) assert.equal(readFileSync(join(pkg, f), 'utf8'), readFileSync(join(ROOT, f), 'utf8'), f);
 });
 
-test('package json: the package has the name, the version, the type, the license and the engines of the repo, and its bin is bin/selfwind.js', () => {
+test('package json: the package has the name, the version, the description, the type, the license, the repository and the engines of the repo, and its bin is bin/selfwind.js', () => {
   const repo = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
   const text = readFileSync(join(pkg, 'package.json'), 'utf8');
   assert.deepEqual(JSON.parse(text), {
-    name: repo.name, version: repo.version, type: repo.type, license: repo.license, engines: repo.engines, bin: { selfwind: 'bin/selfwind.js' },
+    name: repo.name, version: repo.version, description: repo.description, type: repo.type, license: repo.license, repository: repo.repository, engines: repo.engines, bin: { selfwind: 'bin/selfwind.js' },
   });
   assert.equal(JSON.parse(text).name, 'selfwind');
+  assert.equal(JSON.parse(text).repository.url, 'https://github.com/leonx03/selfwind');
   assert.ok(text.endsWith('}\n'));
 });
 
@@ -179,7 +180,7 @@ test('other files: of a small repo of its own, build writes the .ts files of bin
   assert.equal(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8')).version, '1.2.3');
 });
 
-test('build command: node scripts/build.ts with one folder makes the package and says so, and with anything else it prints its usage', () => {
+test('build command: node scripts/build.ts with a folder, or with a folder and a version, makes the package and says so, and with anything else it prints its usage', () => {
   // This file imports scripts/build.ts at its top. That started no command: a command without a folder sets the exit code to 2.
   assert.equal(process.exitCode, undefined);
   const out = join(top, 'by-command');
@@ -192,14 +193,65 @@ test('build command: node scripts/build.ts with one folder makes the package and
   assert.equal(Number(said[1]), codeOfRepo().length);
   assert.ok(isAbsolute(said[2]) && said[2].endsWith('by-command'), said[2]);
   assert.deepEqual(filesIn(out), filesIn(pkg));
-  for (const args of [[], ['a', 'b'], ['--help']]) {
+  for (const args of [[], ['a', '1.2.3', 'c'], ['--help'], ['--help', '1.2.3']]) {
     const r = spawnSync(process.execPath, [SCRIPT, ...args], opts);
     assert.equal(r.status, 2, JSON.stringify(args));
-    assert.ok(r.stderr.includes('usage: node scripts/build.ts <folder>\n'), r.stderr);
+    assert.ok(r.stderr.includes('usage: node scripts/build.ts <folder> [version]\n'), r.stderr);
     assert.equal(r.stdout, '');
   }
   // The folder now holds the package, so a second time it is refused.
   const again = spawnSync(process.execPath, [SCRIPT, out], opts);
   assert.equal(again.status, 1);
   assert.ok(again.stderr.includes(`the folder is not empty: ${out}\n`), again.stderr);
+});
+
+test('given version: with a version as its last argument the package carries that version and prints it, and without one the version of the repo', () => {
+  const gpkg = join(top, 'given', 'node_modules', 'selfwind');
+  build(ROOT, gpkg, '1.2.3');
+  const repo = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'));
+  assert.deepEqual(JSON.parse(readFileSync(join(gpkg, 'package.json'), 'utf8')), { ...repo, version: '1.2.3' });
+  assert.deepEqual(filesIn(gpkg), filesIn(pkg));
+  for (const f of filesIn(pkg).filter((x) => x !== 'package.json')) {
+    assert.deepEqual(readFileSync(join(gpkg, f)), readFileSync(join(pkg, f)), f);
+  }
+  const shown = spawnSync(process.execPath, [join(gpkg, 'bin', 'selfwind.js'), 'version'], { cwd: top, encoding: 'utf8', timeout: 120000 });
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.equal(shown.stdout, '1.2.3\n');
+  const out = join(top, 'by-version', 'node_modules', 'selfwind');
+  const opts = { cwd: top, encoding: 'utf8' as const, timeout: 120000 };
+  const made = spawnSync(process.execPath, [SCRIPT, out, '4.5.6'], opts);
+  assert.equal(made.status, 0, made.stderr);
+  assert.match(made.stdout, /^built \d+ files of code in .+\n$/);
+  assert.equal(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8')).version, '4.5.6');
+});
+
+test('bad version: a version that is not three numbers with dots between them is refused, and no folder is made', () => {
+  const line = (v: string) => `the version is not three numbers with dots between them: ${v}`;
+  const texts = ['1.2', '1.2.3.4', 'v1.2.3', '1.2.3-beta.1', '01.2.3', '1.2.x', '1.2.3\n', ''];
+  texts.forEach((text, i) => {
+    const out = join(top, 'bad', `case-${i}`);
+    assert.throws(() => build(ROOT, out, text), { message: line(text) });
+    assert.equal(existsSync(out), false, JSON.stringify(text));
+  });
+  const opts = { cwd: top, encoding: 'utf8' as const, timeout: 120000 };
+  for (const text of ['1.2', 'v1.2.3']) {
+    const out = join(top, 'bad', `command-${text}`);
+    const r = spawnSync(process.execPath, [SCRIPT, out, text], opts);
+    assert.equal(r.status, 1, text);
+    assert.equal(r.stderr, `${line(text)}\n`);
+    assert.equal(r.stdout, '');
+    assert.equal(existsSync(out), false);
+  }
+});
+
+test('root fields: the package.json of the repo names its description and its repository, stays private and stays at version 0.0.0', () => {
+  const text = readFileSync(join(ROOT, 'package.json'), 'utf8');
+  const repo = JSON.parse(text);
+  assert.equal(typeof repo.description, 'string');
+  assert.ok(repo.description.length > 0 && !repo.description.includes('\n'), repo.description);
+  assert.deepEqual(repo.repository, { type: 'git', url: 'https://github.com/leonx03/selfwind' });
+  assert.equal(repo.private, true);
+  assert.equal(repo.version, '0.0.0');
+  const lines = text.replace(/\r\n/g, '\n').split('\n').map((l) => l.trim());
+  assert.equal(lines.filter((l) => l === '"url": "https://github.com/leonx03/selfwind"').length, 1);
 });
