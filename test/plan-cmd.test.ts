@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openSession } from '../src/adapters/claude-code-open.ts';
-import { bodyOf, main, nextNumber, opening, planSession } from '../src/cmd/plan.ts';
+import { bodyOf, main, opening, planSession } from '../src/cmd/plan.ts';
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(SELFWIND, 'bin', 'selfwind.ts');
@@ -61,38 +61,19 @@ test('skill body: the front matter is left out, and a text without one is an err
     assert.throws(() => bodyOf('# Body\nno front matter\n'), { message: 'no front matter in the plan skill' });
   });
 
-  test('next number: one more than the highest of plans and drafts', () => {
-    const a = tempDir();
-    writeTree(a, { 'plans/0003-a.md': '', '.selfwind/drafts/0005-b.md': '' });
-    assert.equal(nextNumber(a), '0006');
-    const b = tempDir();
-    writeTree(b, {
-      'plans/0007-a.md': '',
-      '.selfwind/drafts/0002-b.md': '',
-      'plans/notes.md': '',
-      'plans/12345-z.md': '',
-    });
-    assert.equal(nextNumber(b), '0008');
-  });
-
-  test('next number: 0001 when neither directory exists', () => {
-    assert.equal(nextNumber(tempDir()), '0001');
-  });
-
   test('opening: the skill comes first, without its front matter', () => {
     const root = tempDir();
     const text = opening(root, 'an idea');
     assert.ok(text.startsWith('# Plan session'));
-    assert.ok(text.includes('## 6. Hand in'));
+    assert.ok(text.includes('## 1. Intent'));
     assert.ok(!text.includes('name: plan'));
   });
 
-  test('opening: the brief holds the idea, the root, the number and the commands', () => {
+  test('opening: the brief holds the idea, the root and the start command', () => {
     const root = tempDir();
     writeTree(root, { 'plans/0003-a.md': '' });
     const idea = 'Add a thing';
     const text = opening(root, idea);
-    const form = join(SELFWIND, 'skills', 'lead', 'SKILL.md');
     const bin = join(SELFWIND, 'bin', 'selfwind.ts');
     const brief = [
       '# Session brief',
@@ -104,16 +85,17 @@ test('skill body: the front matter is left out, and a text without one is an err
       '## This repo',
       '',
       `- Root: ${root}`,
-      '- Next plan number: 0004',
-      '- Draft file: .selfwind/drafts/0004-<short name>.md',
-      '- Short name: lower-case letters, digits and hyphens, starting with a letter or a digit',
-      `- Plan form file: ${form}`,
-      `- Check command: node ${bin} check <draft file>`,
-      `- Add command: node ${bin} add <draft file>`,
+      `- Start command: node ${bin} start "<goal>"`,
       '',
     ].join('\n');
     assert.ok(text.endsWith(`\n\n${brief}`));
     assert.equal(text, opening(root, idea));
+    for (const prefix of ['- Next plan number:', '- Draft file:', '- Short name:', '- Plan form file:', '- Check command:', '- Add command:']) {
+      assert.ok(!text.split('\n').some((l) => l.startsWith(prefix)), prefix);
+    }
+    const source = readFileSync(join(SELFWIND, 'src', 'cmd', 'plan.ts'), 'utf8');
+    assert.ok(!source.includes('numbersIn'));
+    assert.ok(!source.includes('nextNumber'));
   });
 
   test('plan session: opens the harness in the root with the model and effort of the config', async () => {
@@ -146,18 +128,19 @@ test('skill body: the front matter is left out, and a text without one is an err
     assert.equal(fake.calls.length, 1);
   });
 
-  test('plan session: the drafts directory is there when the harness opens', async () => {
+  test('plan session: nothing is written before the harness opens', async () => {
     const root = tempDir();
-    let seen = false;
+    let seen: boolean | undefined;
     await planSession({
       root,
       idea: 'x',
       open: async () => {
-        seen = existsSync(join(root, '.selfwind', 'drafts'));
+        seen = existsSync(join(root, '.selfwind'));
         return 0;
       },
     });
-    assert.equal(seen, true);
+    assert.equal(seen, false);
+    assert.equal(existsSync(join(root, '.selfwind')), false);
   });
 
   test('print: prints the opening, starts nothing and makes no directory', async () => {
@@ -370,4 +353,43 @@ test('planner pair: the plan session starts on the first pair of the planner lis
   assert.equal(fake.calls.length, 1);
   assert.equal(fake.calls[0].model, 'm2');
   assert.equal(fake.calls[0].effort, 'max');
+});
+
+test('intake pair: the plan session starts on the first pair of models.intake, also when the config names a planner list and a plan pair', async () => {
+  const root = tempDir();
+  writeTree(root, { 'selfwind.config.json': '{"plan":["m1","high"],"models":{"planner":[["m2","max"],["m3","low"]],"intake":[["m4","xhigh"],["m5","low"]]}}' });
+  const fake = fakeOpen();
+  await planSession({ root, idea: 'x', open: fake.open });
+  assert.equal(fake.calls.length, 1);
+  assert.equal(fake.calls[0].model, 'm4');
+  assert.equal(fake.calls[0].effort, 'xhigh');
+});
+
+test('intake entry: selfwind plan --print prints the plan skill and then a brief that ends with the start command', () => {
+  const root = tempDir();
+  const r = spawnSync(process.execPath, [BIN, 'plan', '--print', 'my idea'], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 0, r.stderr);
+  const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'));
+  const head = ['# Session brief', '', '## Idea', '', 'my idea', '', '## This repo', '', '- Root: '].join('\n');
+  const marker = `${skill}\n\n${head}`;
+  assert.ok(r.stdout.startsWith(marker), r.stdout);
+  const tail = r.stdout.slice(marker.length).split('\n');
+  assert.equal(tail.length, 3, r.stdout);
+  assert.equal(realpathSync(tail[0]), realpathSync(root));
+  const m = /^- Start command: node (.+) start "<goal>"$/.exec(tail[1]);
+  assert.ok(m !== null, tail[1]);
+  assert.equal(realpathSync(m[1]), realpathSync(BIN));
+  assert.equal(tail[2], '');
+  assert.equal(existsSync(join(root, '.selfwind')), false);
+});
+
+test('session order: the length of the idea is checked before the config is read', async () => {
+  const root = tempDir();
+  writeTree(root, { 'selfwind.config.json': '{' });
+  const fake = fakeOpen();
+  await assert.rejects(planSession({ root, idea: 'a'.repeat(31000), open: fake.open }), {
+    message: 'the idea is too long for one command line: put it in a file and name the file in the idea',
+  });
+  assert.equal(fake.calls.length, 0);
+  assert.equal(existsSync(join(root, '.selfwind')), false);
 });

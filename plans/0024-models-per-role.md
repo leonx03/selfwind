@@ -857,3 +857,7 @@ Next plans, in order. Each is planned when its turn comes:
 
 1. A section about the models of each role in `docs/commands.md`. It waits for the owner's answer about a test for each sentence of a documentation file.
 2. Selfwind installs with npm and with pip.
+
+## Replaced
+
+- plan-planner-pair, replaced by 0032-intake-before-the-planner-issue-68-an: A plan session starts on the first pair of the intake list, which is the planner list when the config names no models.intake, as intake-pair holds.

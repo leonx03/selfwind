@@ -138,11 +138,10 @@ test('pins entry: the pins command a builder of the package gets starts bin/self
   assert.ok(section.split('\n').includes(`node "${entry}" pins plans/p1.md t1 .selfwind/pins.json`), section);
 });
 
-test('brief entry: the check and add commands of a plan session of the package start bin/selfwind.js', async () => {
+test('brief entry: the start command of a plan session of the package starts bin/selfwind.js', async () => {
   const entry = join(pkg, 'bin', 'selfwind.js');
   const opening: string = (await fromPackage('src/cmd/plan.js')).opening(top, 'an idea');
-  assert.ok(opening.includes(`\n- Check command: node ${entry} check <draft file>\n`), opening.slice(-400));
-  assert.ok(opening.includes(`\n- Add command: node ${entry} add <draft file>\n`), opening.slice(-400));
+  assert.ok(opening.includes(`\n- Start command: node ${entry} start "<goal>"\n`), opening.slice(-400));
 });
 
 test('not empty: a folder that holds something is refused and stays as it is, and an empty folder is taken', () => {
