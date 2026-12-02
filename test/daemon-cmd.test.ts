@@ -13,7 +13,7 @@ import { claim, endpointName, knock } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
 import { writeRepos } from '../src/repos.ts';
 import { statusOf } from '../src/status.ts';
-import { writeQuestions } from '../src/align.ts';
+import { readQuestions, writeQuestions } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
 import { BOARD_PORT, boardDirs, boardPort, notStarted } from '../src/cmd/daemon.ts';
 import { createServer } from 'node:net';
@@ -476,8 +476,8 @@ test('selfwind with no arguments lists the summary of daemon', async () => {
 });
 
 // Starts `selfwind daemon` without --once, with the given board port. Its stdout is read through out(); the caller stops it.
-function startDaemonCli(home: string, port: string): { child: ChildProcess; out: () => string } {
-  const child = spawn(process.execPath, [CLI, 'daemon'], { cwd: home, windowsHide: true, timeout: 60000, env: { ...cliEnv(home), SELFWIND_BOARD_PORT: port } });
+function startDaemonCli(home: string, port: string, timeoutMs = 60000): { child: ChildProcess; out: () => string } {
+  const child = spawn(process.execPath, [CLI, 'daemon'], { cwd: home, windowsHide: true, timeout: timeoutMs, env: { ...cliEnv(home), SELFWIND_BOARD_PORT: port } });
   let stdout = '';
   child.stdout?.setEncoding('utf8');
   child.stdout?.on('data', (d: string) => { stdout += d; });
@@ -693,5 +693,85 @@ test('board taken: a daemon whose port for the board is taken says so and still 
     await new Promise<void>((resolve) => { holder.close(() => resolve()); });
     removeDir(home);
     removeDir(root);
+  }
+});
+
+test('board answer entry: an answer posted as the board page posts it is written, the card leaves Needs answer and the daemon wakes to ship', { timeout: 230000 }, async () => {
+  const home = homeDir();
+  const r = makeRepo(settings().files);
+  const s = makeRepo({ 'README.md': 'x\n' });
+  let child: ChildProcess | null = null;
+  let events: ReturnType<typeof eventsOf> | null = null;
+  try {
+    shipOnBranch(r, 'a', 'a1');
+    const rBranch = git(r, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+    const sBranch = git(s, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+    writeQuestions(r, 'a', [{ id: 'q1', question: 'Ship it?', recommendation: 'yes', answer: null, asked_at: 0, answered_at: null }]);
+    const questions = join(r, 'plans', 'a.questions.json');
+    const ledger = join(r, '.selfwind', 'ledger.jsonl');
+    writeRepos([{ path: r, branch: rBranch }, { path: s, branch: 'other' }], home);
+
+    const started = startDaemonCli(home, '0', 200000);
+    child = started.child;
+    const url = await boardUrl(started.out);
+    const skipped = `skipped ${s}: on ${sBranch}, ships to other`;
+    await waitUntil(() => started.out().split('\n').includes(skipped), 60000);
+
+    const page = await (await fetch(url)).text();
+    const m = /<meta name="selfwind-token" content="([0-9a-f]{64})">/.exec(page);
+    assert.ok(m !== null, 'the page carries the token');
+    const token = m[1] ?? '';
+    const origin = url.slice(0, -1);
+    events = eventsOf((await fetch(new URL('events', url))).body as ReadableStream<Uint8Array>);
+    const first = await within(events.next(), 10000, 'the first event');
+    assert.ok(first.includes('data-id="a" data-state="Needs answer"'), first);
+
+    const body = JSON.stringify({ repo: r, plan: 'a', question: 'q1', accept: true });
+    const before = readFileSync(questions, 'utf8');
+    const denied = await fetch(new URL('answer', url), { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body });
+    assert.equal(denied.status, 403);
+    assert.equal(readFileSync(questions, 'utf8'), before);
+    assert.equal(existsSync(ledger), false);
+
+    const posted = await fetch(new URL('answer', url), { method: 'POST', headers: { Origin: origin, 'X-Selfwind-Token': token, 'Content-Type': 'application/json' }, body });
+    assert.equal(posted.status, 200);
+    const reply = await posted.json() as { ok: boolean; said: string };
+    assert.equal(reply.ok, true);
+    assert.ok(reply.said.startsWith('answered a q1; ready a'), reply.said);
+
+    const q1 = readQuestions(r, 'a').find((q) => q.id === 'q1');
+    assert.equal(q1?.answer, 'yes');
+    assert.equal(typeof q1?.answered_at, 'number');
+    const lines = readFileSync(ledger, 'utf8').split('\n').filter((l) => l !== '');
+    assert.equal(lines.length, 1, lines.join('\n'));
+    const entry = JSON.parse(lines[0] ?? '{}') as { kind: string; plan: string; what: string };
+    assert.equal(entry.kind, 'touch');
+    assert.equal(entry.plan, 'a');
+    assert.equal(entry.what, 'answer q1');
+
+    const gone = (async (): Promise<string> => {
+      for (;;) {
+        const data = await events!.next();
+        if (!data.includes('data-id="a" data-state="Needs answer"')) return data;
+      }
+    })();
+    await within(gone, 10000, 'an event without the card in Needs answer');
+
+    // `status --all` knocks the daemon, and a knock starts a round: it runs only after the ship is seen.
+    assert.equal(child.exitCode, null);
+    assert.equal(child.signalCode, null);
+    const shipped = `${r}: shipped a `;
+    await waitUntil(() => started.out().split('\n').some((l) => l.startsWith(shipped)), 60000);
+
+    const status = await runCli(['status', '--all'], home, home);
+    assert.equal(status.code, 0, status.stderr);
+    const rows = statusTuples(status.stdout).map((t) => JSON.parse(t) as string[]);
+    assert.equal(rows.some((row) => row[1] === 'a' && row[2] === 'Needs answer'), false, status.stdout);
+  } finally {
+    if (events !== null) await events.close().catch(() => {});
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(r);
+    removeDir(s);
   }
 });
