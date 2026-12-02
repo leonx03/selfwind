@@ -365,3 +365,7 @@ Left out on purpose, with the reason:
 Next plans, in order. Each is planned when its turn comes:
 
 1. Criteria of shipped plans that fail for another reason than their line, once a run names one.
+
+## Replaced
+
+- skill-plan-replaced, replaced by 0032-intake-before-the-planner-issue-68-an: A plan session is the intake and writes no plan, so the rule about a changed pinned line stands in the lead skill alone, as skill-lead-replaced holds.

@@ -732,3 +732,4 @@ Next plans, in order. Each is planned when its turn comes:
 ## Replaced
 
 - reply-bare-list, replaced by 0027-manual-actions-a-plan-can-name-steps: A reply that is a bare list of pins still reads as pins, with no skipped lines and no actions.
+- skill-plan-smallest, replaced by 0032-intake-before-the-planner-issue-68-an: A plan session is the intake and writes no plan, so the rule to plan the smallest change stands in the lead skill alone, as skill-lead-smallest holds.

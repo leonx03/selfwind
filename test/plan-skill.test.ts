@@ -13,70 +13,54 @@ function read(): string {
 
 const AGREED = `---
 name: plan
-description: Plans work together with the human who asked for it. Gets the intent right first, checks the size, splits what is too big, writes one small plan file and hands it to the queue. Use when a session plans with a human present. Never writes code.
+description: Takes an idea in together with the human who has it, before the planner plans it. Restates the intent, waits for one yes or one correction, writes one goal or splits an idea that is too big into several, and starts each goal for the queue. Use when a session takes an idea in with a human present. Never writes a plan or code.
 ---
 # Plan session
 
-You plan one idea together with the human. You write no code and you start no build. The queue builds what you hand in.
+You are the intake before the planner. Together with the human you turn one idea into a direction, and the direction into one goal or several. You write no plan and no code, and you start no build. The queue plans and builds every goal you start.
 
-Work through the six steps in order. Write to the human in their language. The plan file is in English.
+Work through the three steps in order. Write to the human in their language. A goal is in English.
 
-The session brief below this skill names the idea, the repo and the commands. Without one, run \`selfwind plan --print "<idea>"\` in the repo and read the brief at its end.
+The session brief below this skill names the idea, the repo and the start command. Without one, run \`selfwind plan --print "<idea>"\` in the repo and read the brief at its end.
 
 ## 1. Intent
 
-Read the repo's \`AGENTS.md\` or \`CLAUDE.md\` and its \`README.md\`, then only the files the idea needs.
+Read the repo's \`AGENTS.md\` or \`CLAUDE.md\` and its \`README.md\`. Read code only as far as the direction and its size need it: the planner reads the code.
 
-Reply with the intent and nothing else yet:
+Reply with the direction and nothing else yet:
 
 - **Goal**: the idea in your own words, in one paragraph.
 - **In**: what the change covers.
 - **Out**: what it leaves alone, with the reason.
 - **Works when**: what the human runs or sees when it is done.
-- **Questions**: only those whose answer changes the plan and that only the human can decide, each with the answer you would pick. One round.
+- **Parts**: only for an idea that is too big for one plan of at most 2 checkpoints and 5 tasks: the goals it becomes, one line each, in build order. Each part ships on its own and is worth having without the later ones.
+- **Open points**: what you do not know. They are not questions to the human: each goes into its goal, and the planner settles it.
 
 Then stop and wait. Go on only after the human says yes.
 
-A correction changes the intent: show the changed part and wait again.
+A correction is a yes to the corrected direction: change the direction by it and go on. A no ends the session with nothing started. Ask the human nothing else, in this step or a later one.
 
-## 2. Size
+## 2. Goals
 
-Count what the intent needs. A plan is small: at most 2 checkpoints and 5 tasks. When it fits, go to step 4.
+Write one goal for the direction, or one for each part. A goal is one paragraph of plain text without a line break, a quote mark or a backtick, so that it reaches the start command as one argument. It says:
 
-## 3. Split
+- what changes and why, in words a planner who saw nothing of this session can plan from;
+- what it leaves alone;
+- how to tell that it works;
+- each open point, as \`Open point for the planner: <the point>.\`;
+- for a later part, which earlier part it builds on.
 
-An idea that does not fit becomes parts in build order. Each part ships on its own and is worth having without the later ones. Show the list, one line per part, and wait for one yes on the whole list.
+## 3. Start
 
-Plan only the first part now. A later part is planned when its turn comes, because it reads the code the earlier part writes.
+Run the start command of the session brief once for each goal, in build order, with the goal as its one argument. Each run prints the id of a plan, and the queue takes the goals in that order.
 
-Name the later parts, in order, under "Next plans" in the section Review and hand over.
-
-## 4. Plan
-
-Write the plan in the form that the plan form file of the session brief describes under "Reply with the plan". Save it as the draft file of the session brief. On top of that form:
-
-- Goal is the intent the human agreed to.
-- Plan the smallest change that reaches the goal: reuse what the repo already has, and add no task for something nobody asked for.
-- Read first carries every rule of the repo that a builder needs. A builder reads nothing else: no \`AGENTS.md\`, no README.
-- A task section holds its signatures, its steps and the exact line a pin will change.
-- A plan that changes a line an older criterion pins names that criterion under Pinned lines. The task that changes the line owns the older plan file too and adds \`- <criterion id>, replaced by <plan id>: <the new rule in one sentence>\` to \`## Replaced\`, the last section of that file, so one commit holds both.
-- Every rule in a task section has a test line that names it: each refusal, each exit code, each "otherwise".
-- A fact about the code carries the date you read it.
-- What is left out on purpose is named, each with its reason.
-
-## 5. Check
-
-Run the check command of the session brief on the draft until it prints \`ok\`. Then read the plan once as a builder who knows nothing else, and fix what that reader would have to guess.
-
-## 6. Hand in
-
-Show the human the plan in a few lines: what it delivers, its tasks, what is left out. After their yes, run the add command of the session brief. When it refuses the plan, fix what it names and run it again. Do not start a build.
+Then tell the human the plan ids, and that the planner may ask one round of questions, which \`selfwind status --all\` shows. Stop there: write no plan and start no build.
 
 ## Rules
 
-- A question always carries a recommendation. Never answer one for the human.
-- No secret-shaped text and no customer data in a plan.
-- When the human is not there to answer, stop and leave the draft. Do not guess and hand in.
+- The yes on the direction is the only thing you ask of the human. What you do not know is an open point for the planner, never a question and never a guess.
+- No secret-shaped text and no customer data in a goal.
+- When the human is not there to answer, stop and start nothing.
 `;
 
 test('plan skill shape: a name, a description and at most 80 lines', () => {
@@ -96,36 +80,29 @@ test('plan skill shape: a name, a description and at most 80 lines', () => {
   assert.ok(counted.length <= 80, `the file has at most 80 lines, found ${counted.length}`);
 });
 
-test('plan skill steps: the six steps and the rules stand in order', () => {
+test('plan skill steps: the three steps and the rules stand in order', () => {
   const headings = read()
     .split('\n')
     .filter((line) => line.startsWith('## '));
-  assert.deepEqual(headings, [
-    '## 1. Intent',
-    '## 2. Size',
-    '## 3. Split',
-    '## 4. Plan',
-    '## 5. Check',
-    '## 6. Hand in',
-    '## Rules',
-  ]);
+  assert.deepEqual(headings, ['## 1. Intent', '## 2. Goals', '## 3. Start', '## Rules']);
 });
 
-test('plan skill intent: the reply has five parts and the session waits for a yes', () => {
+test('plan skill intent: the direction has six parts and no questions, and the session waits for a yes', () => {
   const text = read();
   const start = text.indexOf('## 1. Intent');
-  const stop = text.indexOf('## 2. Size');
+  const stop = text.indexOf('## 2. Goals');
   assert.ok(start >= 0 && stop > start, 'the intent section is found');
   const section = text.slice(start, stop);
-  const parts = ['**Goal**', '**In**', '**Out**', '**Works when**', '**Questions**'];
+  const parts = ['**Goal**', '**In**', '**Out**', '**Works when**', '**Parts**', '**Open points**'];
   let at = 0;
   for (const part of parts) {
     const found = section.indexOf(part, at);
     assert.ok(found >= 0, `${part} is in the intent section, in order`);
     at = found + part.length;
   }
+  assert.ok(!section.includes('**Questions**'), 'the intent section holds no part for questions');
   const wait = 'Then stop and wait. Go on only after the human says yes.';
-  assert.ok(section.indexOf(wait) > at, 'the wait line follows the five parts');
+  assert.ok(section.indexOf(wait) > at, 'the wait line follows the six parts');
   assert.ok(section.split('\n').includes(wait), 'the wait line stands on a line of its own');
 });
 
