@@ -203,10 +203,11 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const results = await Promise.all(launches.map(async (l) => {
       const at = now();
       const [model, effort] = builders[l.level];
+      const folder = attachmentsRead(root, planId);
       const r = await start({
         prompt: l.prompt, cwd: l.dir, model, effort, role: 'builder',
         seat: { name: l.seat.name, dir: l.seat.dir }, deadlineMs: move.deadlineMs,
-        read: attachmentsRead(root, planId),
+        read: folder,
       });
       return { l, at, r, model, effort };
     }));
