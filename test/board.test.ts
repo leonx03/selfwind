@@ -1891,3 +1891,29 @@ test('board image design: the Board artboard has the thumbnails in the Reply box
   assert.ok(thumb > 0, components);
   assert.ok(components.indexOf('class="thumb-remove"') > thumb, components);
 });
+
+test('board image paste: selecting another card or closing the panel clears the pasted images of the Reply box', async () => {
+  const rig = boardRig();
+  const a = cardA();
+  const b = cardB();
+  rig.cards.push(a, b);
+  rig.state.plan = { ok: true, body: '<h2>T</h2>' };
+  rig.handlers.click(fakeEvent(within({ 'article.card': a })));
+  await settle();
+  rig.replyText.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  assert.equal(rig.replyThumbs.hidden, false);
+
+  // Another card: the images of the first plan do not go on to the next one.
+  rig.handlers.click(fakeEvent(within({ 'article.card': b })));
+  await settle();
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+
+  // Close: the images of the open plan go too.
+  rig.replyText.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  rig.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+});

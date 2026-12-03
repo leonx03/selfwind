@@ -457,3 +457,31 @@ test('board image panel: the goal images stand before the plan text and each rep
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('board image panel: a goal with images and no plan or goal file shows them after the from line and before the replies', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    const folder = join(root, '.selfwind', 'attachments', '0003-c');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'goal-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const at = Date.UTC(2026, 11, 3, 12, 0);
+    // No plan file and no goal file: the questions file alone puts the plan on the board.
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, 'plans', '0003-c.questions.json'), '[]');
+    writeFileSync(join(root, 'plans', '0003-c.replies.json'), JSON.stringify([{ text: 'Keep it.', at }]));
+
+    const c = await planPanel(home, root, '0003-c');
+    assert.equal(c.status, 200);
+    const from = c.body.indexOf('<p class="from">no plan and no goal file</p>');
+    const images = c.body.indexOf('<section class="images" aria-label="Images of the goal">');
+    const replies = c.body.indexOf('<section class="replies"');
+    assert.ok(from >= 0 && from < images && images < replies, c.body);
+    assert.ok(c.body.includes('alt="goal-1.png" loading="lazy"></a>'), c.body);
+    assert.equal(c.body.includes('<div class="md">'), false, c.body);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
