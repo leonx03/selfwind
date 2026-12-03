@@ -81,10 +81,11 @@ test('board questions', () => {
     ],
   });
   const html = boardHtml(data(repos, [asked]), null);
-  assert.ok(html.includes('<dt>q1: &lt;b&gt;&amp;&quot;&#39;</dt>'));
-  assert.ok(html.includes('<span class="rec">Recommendation:</span> Yes'));
-  assert.ok(html.includes('<dt>q2: Second?</dt>'));
-  assert.ok(html.includes('<span class="rec">Recommendation:</span> No'));
+  assert.ok(html.includes('<dt>&lt;b&gt;&amp;&quot;&#39;</dt>'));
+  assert.ok(html.includes('<span class="rec">Advice:</span> Yes'));
+  assert.ok(html.includes('<dt>Second?</dt>'));
+  assert.ok(html.includes('<span class="rec">Advice:</span> No'));
+  assert.equal(html.includes('q1: '), false);
   const ready = boardHtml(data(repos, [card('/r/alpha', '0002-b', 'Ready')]), null);
   assert.equal(ready.includes('<dl'), false);
   const bare = boardHtml(data(repos, [card('/r/alpha', '0003-c', 'Needs answer')]), null);
@@ -117,7 +118,7 @@ test('board lanes', () => {
   assert.ok(sections[2].includes('<article class="card" data-repo="/r/beta" data-id="0003-c" data-state="Building" tabindex="0">'));
   assert.ok(sections[2].includes('<span class="chip chip-1">beta</span> <span class="id">0003-c</span>'));
   assert.ok(sections[2].includes('<p class="note">branch</p>'));
-  assert.ok(sections[2].includes('<span class="count">1</span>'));
+  assert.ok(sections[2].includes('<span class="count">1 at a time · 1</span>'));
 
   assert.ok(html.startsWith('<p data-pill hidden>daemon running · build 1/1</p>'));
   assert.ok(html.includes('<nav class="repos" aria-label="Repos"><a href="/" aria-current="page">All repos</a><a href="/?repo=%2Fr%2Falpha" title="/r/alpha">alpha</a><a href="/?repo=%2Fr%2Fbeta" title="/r/beta">beta</a></nav>'));
@@ -174,7 +175,7 @@ test('board empty', () => {
   const one = boardHtml(data(repos, [card('/r/alpha', '0001-a', 'Needs answer')]), null);
   assert.equal(one.includes('Nothing waits for you.'), false);
   assert.ok(one.match(/<section class="lane" data-lane="Ready"><h2 class="head head-ready"><span>Ready<\/span> <span class="count">0<\/span><\/h2><\/section>/) !== null);
-  assert.ok(one.match(/<section class="lane" data-lane="Building"><h2 class="head head-building"><span>Building<\/span> <span class="count">0<\/span><\/h2><\/section>/) !== null);
+  assert.ok(one.match(/<section class="lane" data-lane="Building"><h2 class="head head-building"><span>Building<\/span> <span class="count">1 at a time · 0<\/span><\/h2><\/section>/) !== null);
 });
 
 test('board title', () => {
@@ -311,8 +312,8 @@ test('board controls', () => {
     ],
   });
   const html = boardHtml(data(repos, [asked]), null);
-  assert.ok(html.includes('<dt>q1: Which?</dt><dd><span class="rec">Recommendation:</span> Left</dd><dd class="answer" data-question="q1"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to q1"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>'));
-  assert.ok(html.includes('<dt>a&lt;b: Or?</dt><dd><span class="rec">Recommendation:</span> Right</dd><dd class="answer" data-question="a&lt;b"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to a&lt;b"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>'));
+  assert.ok(html.includes('<dt>Which?</dt><dd><span class="rec">Advice:</span> Left</dd><dd class="answer" data-question="q1"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to q1"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>'));
+  assert.ok(html.includes('<dt>Or?</dt><dd><span class="rec">Advice:</span> Right</dd><dd class="answer" data-question="a&lt;b"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to a&lt;b"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>'));
 
   const ready = boardHtml(data(repos, [card('/r/alpha', '0002-b', 'Ready'), card('/r/alpha', '0003-c', 'Building')]), null);
   assert.equal(ready.includes('<button'), false);
@@ -325,7 +326,7 @@ test('board controls', () => {
   const said = page.indexOf('<div id="said" class="said" role="status" hidden></div>');
   assert.ok(off > 0 && said > page.indexOf('</p>', off) && said < page.indexOf('<main'));
 
-  for (const sel of ['.answer {', '.answer form {', '.follow {', '.reply, .send {', '.send {', 'textarea {', 'button:disabled {', '.refused {', '.said {']) {
+  for (const sel of ['.answer {', '.answer form {', '.follow, .send {', '.reply {', 'textarea {', 'button:disabled {', '.refused {', '.said {']) {
     assert.ok(page.includes(sel), sel);
   }
 });
@@ -606,7 +607,7 @@ test('board panel', () => {
   const lines = page.split('\n');
   const css = [
     `.card { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 5px 5px 0 #0E0C24; cursor: pointer; }`,
-    `.card[aria-current="true"] { outline: 4px solid var(--yellow); outline-offset: 3px; }`,
+    `.card[aria-current="true"] { border-color: var(--yellow); }`,
     `.view { display: flex; flex-wrap: wrap; gap: 24px 22px; align-items: stretch; }`,
     `#board { display: contents; }`,
     `#board > * { flex: 1 1 100%; min-width: 0; }`,
@@ -614,9 +615,9 @@ test('board panel', () => {
     `.plan { flex: 999 1 520px; order: 1; min-width: 0; background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 #0E0C24; display: flex; flex-direction: column; gap: 12px; max-height: 80vh; overflow-y: auto; overflow-wrap: anywhere; }`,
     `.plan-title { font-size: 20px; font-weight: 800; margin: 0; }`,
     `.plan-meta { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }`,
-    `.numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }`,
-    `.num dt { font-size: 12px; color: var(--muted); }`,
-    `.num dd { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 600; color: var(--text); margin: 0; }`,
+    `.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0; }`,
+    `.num dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }`,
+    `.num dd { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 18px; font-weight: 600; color: var(--text); margin: 0; }`,
     `.none, .from { color: var(--muted); font-size: 13px; margin: 0; }`,
     `.checkpoints { margin: 0; padding-left: 20px; }`,
     `.cp-state { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; }`,
@@ -850,7 +851,7 @@ test('board now building', () => {
     assert.equal(cardsOf(asked, `${root} 0001-a pid 5`)[0].state, 'Needs answer');
 
     const html = boardHtml(data([{ path: root, name: 'x', problem: null }], named, `${root} 0001-a pid 5`), null);
-    assert.ok(html.includes('<section class="lane" data-lane="Building"><h2 class="head head-building"><span>Building</span> <span class="count">1</span></h2>'), html);
+    assert.ok(html.includes('<section class="lane" data-lane="Building"><h2 class="head head-building"><span>Building</span> <span class="count">1 at a time · 1</span></h2>'), html);
     assert.ok(html.includes('<section class="lane" data-lane="Ready"><h2 class="head head-ready"><span>Ready</span> <span class="count">0</span></h2>'), html);
     assert.ok(html.includes('on the line now'));
   } finally {
@@ -929,19 +930,21 @@ test('board new goal', () => {
   assert.ok(form > section && form < view);
   for (const part of [
     '<select name="repo" aria-label="Repo"></select>',
-    '<textarea name="idea" aria-label="Your idea" rows="4"></textarea>',
+    '<textarea id="intake-idea" name="idea" rows="4"></textarea>',
     '<button type="submit" class="send">Show the direction</button>',
     '<button type="button" id="intake-cancel" class="reply">Cancel</button>',
     '<p class="refused" role="alert" hidden></p>',
     '<div id="intake-list"></div>',
   ]) assert.ok(page.includes(part), part);
+  assert.ok(page.includes('<form id="intake-form" hidden><h2 class="panel-title">New goal</h2><label class="hint" for="intake-idea">Your idea or the bug, in a few words.</label>'));
+  assert.ok(page.indexOf('<label class="hint" for="intake-idea">') < page.indexOf('<textarea id="intake-idea"'));
   assert.ok(page.indexOf('<p class="refused" role="alert" hidden></p>') < page.indexOf('</form>'));
   assert.ok(page.indexOf('<div id="intake-list"></div>') < page.indexOf('</section>'));
 
   assert.ok(page.includes('.new-goal { font-family'));
-  assert.match(page, /\.intake \{ background: var\(--card\);[^}]*box-shadow: 5px 5px 0 var\(--yellow\);/);
-  assert.match(page, /\.direction \{[^}]*white-space: pre-wrap;[^}]*\}/);
-  assert.match(page, /\.direction \{[^}]*'IBM Plex Mono'[^}]*monospace/);
+  assert.match(page, /\.intake \{ background: var\(--card\);[^}]*box-shadow: 6px 6px 0 var\(--yellow\);/);
+  assert.match(page, /\.direction \{[^}]*white-space: pre-line;[^}]*\}/);
+  assert.match(page, /\.direction \{[^}]*'Rubik'[^}]*sans-serif/);
   assert.equal((page.match(/https?:\/\//g) ?? []).length, 1);
 });
 
@@ -1124,7 +1127,7 @@ test('board intake text', async () => {
     ok: true,
     repos: [{ path: 'C:\\r', name: '<i>r</i>' }],
     intakes: [
-      intakeRec({ id: 'b2', state: 'waiting', direction: hostile, error: '<u>e</u>' }),
+      intakeRec({ id: 'b2', idea: 'hostile', state: 'waiting', direction: hostile, error: '<u>e</u>' }),
       intakeRec({ id: 'c3', state: 'failed', error: '<s>f</s>' }),
       intakeRec({ id: 'd4', state: 'started', plans: ['<em>p</em>'] }),
     ],
@@ -1145,6 +1148,14 @@ test('board intake text', async () => {
   assert.ok(all.some((n) => n.textContent === '<s>f</s>'));
   assert.ok(all.some((n) => n.textContent === 'Started <em>p</em>: the new cards are in Ready.'));
   assert.equal(r.intakeList.kids[0].kids[0].textContent, '<i>r</i>');
+  const head = r.intakeList.kids[0].kids;
+  assert.equal(head[0].tag, 'span');
+  assert.equal(head[0].className, 'chip chip-0');
+  assert.equal(head[0].textContent, '<i>r</i>');
+  assert.equal(head[1].tag, 'p');
+  assert.equal(head[1].className, 'intake-idea');
+  assert.equal(head[1].textContent, 'hostile');
+  assert.equal(head[1].innerHTML, '');
 });
 
 test('board seats rows', () => {
@@ -1297,25 +1308,78 @@ test('priority board: a card shows the bug mark and the priority', () => {
 
     const shelf = [{ path: root, name: 'x', problem: null }];
     const html = boardHtml(data(shelf, cards), null);
-    assert.ok(/<h3 class="title">[^<]*<\/h3><p class="mark">bug, high<\/p>/.test(html));
-    assert.equal(html.split('class="mark"').length - 1, 1);
+    assert.ok(html.includes('<span class="id">0001-a</span> <span class="chip chip-bug">bug · high</span></p>'));
+    assert.equal(html.split('chip-bug').length - 1, 1);
 
     const plainCard = { ...cards[1] };
     delete plainCard.mark;
     assert.equal(boardHtml(data(shelf, [cards[1]]), null), boardHtml(data(shelf, [plainCard]), null));
 
     const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
-    assert.ok(boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '<b>' })]), null).includes('<p class="mark">&lt;b&gt;</p>'));
+    assert.ok(boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '<b>' })]), null).includes('<span class="chip chip-bug">&lt;b&gt;</span></p>'));
 
     const plain = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready')]), null);
-    assert.ok(!plain.includes('class="mark"'));
+    assert.ok(!plain.includes('chip-bug'));
     assert.equal(boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '' })]), null), plain);
     const marked = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: 'bug' })]), null);
-    assert.equal(marked.split('<p class="mark">bug</p>').length, 2);
-    assert.equal(marked.replace('<p class="mark">bug</p>', ''), plain);
+    assert.equal(marked.split('<span class="chip chip-bug">bug</span>').length, 2);
+    assert.equal(marked.replace(' <span class="chip chip-bug">bug</span>', ''), plain);
 
-    assert.ok(pageHtml('tok').split('\n').includes(".mark { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 800; color: var(--coral); margin: 0; }"));
+    assert.equal(pageHtml('tok').split('\n').some((l) => l.startsWith('.mark {')), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('board card chips', () => {
+  const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const marked = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: 'bug, high' })]), null);
+  assert.ok(marked.includes('<span class="id">0001-a</span> <span class="chip chip-bug">bug · high</span></p>'));
+
+  const angle = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '<b>' })]), null);
+  assert.ok(angle.includes('<span class="chip chip-bug">&lt;b&gt;</span></p>'));
+  assert.equal(angle.includes('<b>'), false);
+
+  const plain = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready')]), null);
+  assert.equal(plain.includes('chip-bug'), false);
+  assert.equal(boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '' })]), null), plain);
+});
+
+test('board building head', () => {
+  const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const html = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Building'), card('/r/alpha', '0002-b', 'Building'), card('/r/alpha', '0003-c', 'Ready')]), null);
+  assert.ok(html.includes('<h2 class="head head-building"><span>Building</span> <span class="count">1 at a time · 2</span></h2>'));
+  assert.ok(html.includes('<h2 class="head head-ready"><span>Ready</span> <span class="count">1</span></h2>'));
+});
+
+test('board look two', () => {
+  const page = pageHtml('tok').split('\n');
+  const lines = [
+    '.chip-bug { background: var(--coral); }',
+    ".note { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }",
+    'dt { font-size: 14px; line-height: 1.4; }',
+    'dd { font-size: 13px; line-height: 1.4; color: var(--muted); margin: 0; }',
+    '.card[aria-current="true"] { border-color: var(--yellow); }',
+    '.repos a[aria-current="page"] { background: var(--text); color: var(--ground); }',
+    ".follow, .send { font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; }",
+    ".reply { font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: var(--text); border: 3px solid var(--text); border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; }",
+    '.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0; }',
+    '.num { border: 3px solid var(--text); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }',
+    '.num dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }',
+    ".num dd { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 18px; font-weight: 600; color: var(--text); margin: 0; }",
+    '.intake { background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; }',
+    '.panel-title { font-size: 18px; font-weight: 800; margin: 0; }',
+    '.hint { font-size: 13px; color: var(--muted); }',
+    '#intake textarea { font-size: 15px; padding: 10px; resize: vertical; }',
+    ".direction { font-family: 'Rubik', system-ui, sans-serif; font-size: 14px; line-height: 1.5; color: var(--muted); white-space: pre-line; max-width: 72ch; margin: 0; }",
+    '.intake-idea { font-size: 18px; font-weight: 800; line-height: 1.25; margin: 0; }',
+    '.intake .chip { align-self: flex-start; }',
+  ];
+  for (const line of lines) assert.equal(page.filter((l) => l === line).length, 1, line);
+  const head = page.find((l) => l.startsWith('.head {')) ?? '';
+  assert.ok(head.includes('align-items: center; gap: 8px;'), head);
+  const count = page.find((l) => l.startsWith('.count {')) ?? '';
+  assert.ok(count.includes('font-size: 12px'), count);
+  assert.equal(page.some((l) => l.startsWith('.mark {')), false);
+  assert.equal(page.some((l) => l.startsWith('.note, dd {')), false);
 });

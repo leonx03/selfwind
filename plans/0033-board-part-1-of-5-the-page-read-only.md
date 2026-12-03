@@ -462,4 +462,5 @@ Next plans, in order: parts 2 to 5 of the board (plans 0034 to 0037), each alrea
 
 ## Replaced
 
+- board-questions, replaced by 0042-bug-the-board-page-does-not-follow-the: A Needs answer card shows each open question without its id and its recommendation after a yellow Advice:, both escaped.
 - readme-board, replaced by 0034-board-part-2-of-5-answer-on-a-card-issue: The Status paragraph of the README says that you answer on the board or in the terminal, and that a manual action still runs in the terminal.

@@ -173,14 +173,19 @@ function answerControls(id: string): string {
   return `<dd class="answer" data-question="${q}"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to ${q}"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>`;
 }
 
+// The mark of a card as the chip after its id: `bug, high` shows as `bug · high`. Nothing shows for no mark.
+function markChip(mark: string | undefined): string {
+  if (mark === undefined || mark === '') return '';
+  return ` <span class="chip chip-bug">${escapeHtml(mark).replace(/, /g, ' · ')}</span>`;
+}
+
 function cardHtml(card: Card, chip: number): string {
   const parts: string[] = [];
-  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span></p>`);
+  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span>${markChip(card.mark)}</p>`);
   parts.push(`<h3 class="title">${escapeHtml(card.title)}</h3>`);
-  if (card.mark !== undefined && card.mark !== '') parts.push(`<p class="mark">${escapeHtml(card.mark)}</p>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
   if (card.state === 'Needs answer') {
-    const items = card.questions.map((q) => `<dt>${escapeHtml(q.id)}: ${escapeHtml(q.question)}</dt><dd><span class="rec">Recommendation:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
+    const items = card.questions.map((q) => `<dt>${escapeHtml(q.question)}</dt><dd><span class="rec">Advice:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
     parts.push(`<dl class="questions">${items.join('')}</dl>`);
   }
   if (card.progress !== null) {
@@ -216,7 +221,8 @@ export function boardHtml(data: BoardData, filter: string | null): string {
     const shown = cards.filter((c) => c.state === lane);
     const body = shown.map((c) => cardHtml(c, index(c.repo) % CHIPS)).join('');
     const empty = lane === 'Needs answer' && shown.length === 0 ? `<p class="empty">${NO_WAIT}</p>` : '';
-    return `<section class="lane" data-lane="${lane}"><h2 class="head ${LANE_HEAD[lane]}"><span>${lane}</span> <span class="count">${shown.length}</span></h2>${body}${empty}</section>`;
+    const label = lane === 'Building' ? '1 at a time · ' : '';
+    return `<section class="lane" data-lane="${lane}"><h2 class="head ${LANE_HEAD[lane]}"><span>${lane}</span> <span class="count">${label}${shown.length}</span></h2>${body}${empty}</section>`;
   });
   out.push(`<div class="lanes">${lanes.join('')}</div>`);
   if (data.seats !== undefined) out.push(seatsHtml(data.seats));
@@ -236,19 +242,19 @@ const CSS = [
   '.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); display: inline-block; }',
   '.repos { display: flex; flex-wrap: wrap; gap: 8px; }',
   '.repos a { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--text); background: transparent; border: 3px solid var(--text); border-radius: 999px; padding: 7px 14px; text-decoration: none; }',
-  '.repos a[aria-current="page"] { background: var(--yellow); color: var(--ground); }',
+  '.repos a[aria-current="page"] { background: var(--text); color: var(--ground); }',
   '.problem { color: var(--muted); font-size: 14px; margin: 0; }',
   '.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 22px; align-items: start; }',
   '.lane { display: flex; flex-direction: column; gap: 16px; min-width: 0; }',
-  '.head { display: flex; justify-content: space-between; border: 3px solid var(--text); border-radius: 10px; padding: 10px 14px; margin: 0; font-size: 15px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }',
+  '.head { display: flex; align-items: center; gap: 8px; justify-content: space-between; border: 3px solid var(--text); border-radius: 10px; padding: 10px 14px; margin: 0; font-size: 15px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }',
   '.head-needs { background: var(--coral); color: var(--ground); }',
   '.head-ready { background: var(--card); }',
   '.head-building { background: var(--sky); color: var(--ground); }',
-  '.count { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 14px; font-weight: 600; }',
+  '.count { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 600; }',
   '.card { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 5px 5px 0 #0E0C24; cursor: pointer; }',
   '.card[data-state="Needs answer"] { box-shadow: 5px 5px 0 var(--coral); }',
   '.card[data-state="Building"] { box-shadow: 5px 5px 0 var(--sky); }',
-  '.card[aria-current="true"] { outline: 4px solid var(--yellow); outline-offset: 3px; }',
+  '.card[aria-current="true"] { border-color: var(--yellow); }',
   '.view { display: flex; flex-wrap: wrap; gap: 24px 22px; align-items: stretch; }',
   '#board { display: contents; }',
   '#board > * { flex: 1 1 100%; min-width: 0; }',
@@ -258,9 +264,10 @@ const CSS = [
   '.plan-meta { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }',
   '.plan-label { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }',
   '#plan-close { align-self: flex-start; }',
-  '.numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }',
-  '.num dt { font-size: 12px; color: var(--muted); }',
-  '.num dd { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 600; color: var(--text); margin: 0; }',
+  '.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0; }',
+  '.num { border: 3px solid var(--text); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }',
+  '.num dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }',
+  '.num dd { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 18px; font-weight: 600; color: var(--text); margin: 0; }',
   '.none, .from { color: var(--muted); font-size: 13px; margin: 0; }',
   '.checkpoints { margin: 0; padding-left: 20px; }',
   '.cp-state { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; }',
@@ -274,12 +281,12 @@ const CSS = [
   '.chip-2 { background: #7BE495; }',
   '.chip-3 { background: #7FD8FF; }',
   '.chip-4 { background: #FF8A65; }',
+  '.chip-bug { background: var(--coral); }',
   '.id { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }',
   '.title { font-size: 16px; font-weight: 800; line-height: 1.2; margin: 0; }',
-  '.mark { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 800; color: var(--coral); margin: 0; }',
-  '.note, dd { color: var(--muted); }',
-  'dt { font-size: 14px; }',
-  'dd { font-size: 13px; margin: 0; }',
+  '.note { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }',
+  'dt { font-size: 14px; line-height: 1.4; }',
+  'dd { font-size: 13px; line-height: 1.4; color: var(--muted); margin: 0; }',
   '.rec { color: var(--yellow); font-weight: 600; }',
   '.bar { height: 12px; border: 3px solid var(--text); border-radius: 999px; background: var(--ground); overflow: hidden; }',
   '.bar-thin { height: 10px; border-width: 2px; }',
@@ -297,14 +304,18 @@ const CSS = [
   '.empty { border: 3px dashed var(--muted); border-radius: 10px; padding: 18px; color: var(--muted); font-size: 14px; margin: 0; }',
   '.answer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }',
   '.answer form { display: flex; flex-direction: column; gap: 8px; width: 100%; }',
-  '.follow { background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 999px; padding: 6px 14px; font: inherit; font-weight: 800; box-shadow: 3px 3px 0 #0E0C24; cursor: pointer; }',
-  '.reply, .send { background: transparent; color: var(--text); border: 3px solid var(--text); border-radius: 999px; padding: 6px 14px; font: inherit; font-weight: 600; cursor: pointer; }',
-  '.send { background: var(--sky); color: var(--ground); }',
+  '.follow, .send { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; }',
+  '.reply { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: var(--text); border: 3px solid var(--text); border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; }',
   'textarea { width: 100%; box-sizing: border-box; background: var(--ground); color: var(--text); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font: inherit; }',
   'button:disabled { opacity: 0.5; cursor: default; }',
   '.refused { color: var(--coral); font-weight: 600; margin: 0; }',
-  '.intake { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 16px; box-shadow: 5px 5px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; }',
-  '.direction { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; white-space: pre-wrap; margin: 0; }',
+  '.intake { background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; }',
+  '.panel-title { font-size: 18px; font-weight: 800; margin: 0; }',
+  '.hint { font-size: 13px; color: var(--muted); }',
+  '#intake textarea { font-size: 15px; padding: 10px; resize: vertical; }',
+  '.direction { font-family: \'Rubik\', system-ui, sans-serif; font-size: 14px; line-height: 1.5; color: var(--muted); white-space: pre-line; max-width: 72ch; margin: 0; }',
+  '.intake-idea { font-size: 18px; font-weight: 800; line-height: 1.25; margin: 0; }',
+  '.intake .chip { align-self: flex-start; }',
   '.said { background: var(--card); border: 3px solid var(--green); border-radius: 10px; padding: 12px 18px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; white-space: pre-line; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
   '.offline { background: var(--coral); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 12px 18px; font-weight: 800; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
   '[hidden] { display: none !important; }',
@@ -515,7 +526,8 @@ const SCRIPT = [
   "  var refused = el('p', 'refused');",
   "  refused.setAttribute('role', 'alert');",
   '  refused.hidden = true;',
-  "  box.appendChild(el('p', 'title', nameOf(rec.repo)));",
+  "  box.appendChild(el('span', 'chip chip-0', nameOf(rec.repo)));",
+  "  box.appendChild(el('p', 'intake-idea', plain(rec.idea)));",
   "  if (rec.state === 'running') {",
   "    box.appendChild(el('p', 'progress', 'The intake reads the repo. This takes minutes; you can close the page and come back.'));",
   '  }',
@@ -647,9 +659,9 @@ export function pageHtml(token: string): string {
     '<p id="offline" class="offline" role="alert" hidden>The board cannot reach the daemon. It shows what it last got and comes back by itself when the daemon runs again.</p>',
     '<div id="said" class="said" role="status" hidden></div>',
     '<section id="intake" class="intake" aria-label="New goal" hidden>',
-    '<form id="intake-form" hidden>',
+    '<form id="intake-form" hidden><h2 class="panel-title">New goal</h2><label class="hint" for="intake-idea">Your idea or the bug, in a few words.</label>',
     '<select name="repo" aria-label="Repo"></select>',
-    '<textarea name="idea" aria-label="Your idea" rows="4"></textarea>',
+    '<textarea id="intake-idea" name="idea" rows="4"></textarea>',
     '<button type="submit" class="send">Show the direction</button> <button type="button" id="intake-cancel" class="reply">Cancel</button>',
     '<p class="refused" role="alert" hidden></p>',
     '</form>',
