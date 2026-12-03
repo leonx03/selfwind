@@ -60,7 +60,12 @@ export function intakeFile(home: string): string {
 function readRaw(home: string): unknown[] {
   const file = intakeFile(home);
   if (!existsSync(file)) return [];
-  const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new Error(`cannot read ${file}: ${(e as Error).message}`);
+  }
   if (!Array.isArray(value)) throw new Error(`${file} is not a JSON list`);
   return value;
 }
@@ -302,7 +307,6 @@ async function goals(home: string, root: string, rec: Intake, d: IntakeResolved)
       plans.push((await startGoal({ root, goal })).plan);
     } catch (e) {
       settle(home, root, rec.id, { state: 'failed', error: (e as Error).message, plans }, d);
-      if (plans.length > 0) d.wake();
       return;
     }
   }

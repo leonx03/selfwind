@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { startSession } from '../src/adapters/claude-code.ts';
 import type { SessionResult } from '../src/adapters/claude-code.ts';
 import { append, ledgerFile, read } from '../src/ledger.ts';
@@ -124,6 +125,14 @@ test('intake brief: the board opening holds the skill, the idea and the root, an
   assert.ok(text.includes('no start command'));
   assert.equal(/^- Start command:/m.test(text), false);
   assert.equal(text.includes('Start command'), false);
+  const goals = goalsPrompt('/repo/x', 'Add a thing', 'Goal: a', null);
+  assert.ok(goals.includes('## Your direction'));
+  assert.ok(goals.includes('Goal: a'));
+  assert.ok(goals.includes('Yes.'));
+  assert.ok(goals.includes('step 2'));
+  assert.ok(goals.includes('one fenced block with the info word json'));
+  assert.ok(goals.includes('Run no command'));
+  assert.equal(goals.includes('Start command'), false);
 });
 
 test('intake goals reply: goals come from the last json block, only as a list of 1 to 9 single-line strings', () => {
@@ -200,12 +209,19 @@ test('intake direction: an idea is answered at once with a running record, and o
     const gate = deferred();
     const s = scripted([async () => { await gate.promise; return reply('Goal: a\nIn: b'); }]);
     const { d } = rig(s.start);
-    const res = await boardIntake(home, 'new', { repo: root, idea: '  Add a thing  ' }, d);
+    const posted = process.platform === 'win32' ? root.toUpperCase() : root;
+    const res = await boardIntake(home, 'new', { repo: posted, idea: '  Add a thing  ' }, d);
     assert.equal(res.ok, true);
+    const made = (res as { ok: true; intake: Intake }).intake;
+    assert.match(made.id, /^[0-9a-f]{12}$/);
+    assert.equal(made.repo, root);
+    assert.equal(made.at, 1000);
+    assert.deepEqual([made.state, made.direction, made.answer, made.plans, made.error], ['running', null, null, [], null]);
     assert.equal(readIntakes(home)[0].state, 'running');
     gate.open();
     await intakesIdle();
     const [rec] = readIntakes(home);
+    assert.equal(rec.id, made.id);
     assert.equal(rec.state, 'waiting');
     assert.equal(rec.direction, 'Goal: a\nIn: b');
     assert.equal(rec.idea, 'Add a thing');
@@ -297,7 +313,7 @@ test('intake failures: a failed or empty direction leaves a failed record, a goa
   });
   await withHome(async (home, root) => {
     const s = scripted([reply('Goal: a'), reply('```json\n["One"]\n```')]);
-    const { d } = rig(s.start);
+    const { d, wakes } = rig(s.start);
     const id = await newIdea(home, root, d);
     writeFileSync(join(root, 'plans'), 'a file, not a folder');
     await boardIntake(home, 'yes', { id }, d);
@@ -307,6 +323,33 @@ test('intake failures: a failed or empty direction leaves a failed record, a goa
     assert.deepEqual(rec.plans, []);
     assert.equal(typeof rec.error, 'string');
     assert.ok((rec.error as string).length > 0);
+    assert.equal(wakes.count, 0);
+  });
+  await withHome(async (home, root) => {
+    const s = scripted([reply('Goal: a'), reply('```json\n["One", "Two", "Three"]\n```')]);
+    const { d, wakes } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    // The second goal's file cannot be written: the first is written and the third is never tried.
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (...args: Parameters<typeof fs.writeFileSync>): void => {
+      if (String(args[0]).includes('0002-')) throw new Error('disk full');
+      return real(...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      await boardIntake(home, 'yes', { id }, d);
+      await intakesIdle();
+    } finally {
+      fs.writeFileSync = real;
+      syncBuiltinESMExports();
+    }
+    const rec = readIntakes(home)[0];
+    assert.equal(rec.state, 'failed');
+    assert.deepEqual(rec.plans, ['0001-one']);
+    assert.equal(rec.error, 'disk full');
+    assert.equal(readFileSync(join(root, 'plans', '0001-one.goal.txt'), 'utf8'), 'One\n');
+    assert.equal(existsSync(join(root, 'plans', '0003-three.goal.txt')), false);
+    assert.equal(wakes.count, 0);
   });
 });
 
@@ -428,6 +471,12 @@ test('intake refuses: a bad shape, an unlisted repo, an empty or too long idea, 
     const before = readFileSync(file, 'utf8');
     const s = scripted([]);
     const { d } = rig(s.start);
+    const listed = await boardIntake(home, 'list', {}, d);
+    assert.deepEqual(listed, {
+      ok: true,
+      repos: [{ path: root, name: basename(root) }],
+      intakes: [record('r1', { state: 'running' }), record('w1', { state: 'waiting', direction: 'd' })],
+    });
     const cases: Array<[IntakeAction, unknown, RegExp]> = [
       ['new', { repo: root }, /idea is missing/],
       ['new', { repo: root, idea: 'x', extra: 1 }, /unknown key: extra/],
@@ -451,10 +500,25 @@ test('intake refuses: a bad shape, an unlisted repo, an empty or too long idea, 
     }
     assert.equal(s.calls.length, 0);
 
+    writeFileSync(file, '{not json');
+    const broken = await boardIntake(home, 'new', { repo: root, idea: 'x' }, d);
+    assert.equal(broken.ok, false);
+    assert.match((broken as { reason: string }).reason, /cannot read .*intake\.json/);
+    assert.equal(readFileSync(file, 'utf8'), '{not json');
+    writeFileSync(file, before);
+
+    writeFileSync(join(root, 'selfwind.config.json'), '{');
+    const badConfig = await boardIntake(home, 'new', { repo: root, idea: 'x' }, d);
+    assert.deepEqual(badConfig, { ok: false, reason: 'config is not valid JSON' });
+    assert.equal(readFileSync(file, 'utf8'), before);
+    writeFileSync(join(root, 'selfwind.config.json'), JSON.stringify({ models: { intake: [['haiku', 'low']] } }));
+
     writeFileSync(reposFile(home), 'not a repo list');
     const bad = await boardIntake(home, 'new', { repo: root, idea: 'x' }, d);
     assert.equal(bad.ok, false);
+    assert.match((bad as { reason: string }).reason, /cannot read .*repos\.json/);
     assert.equal(readFileSync(file, 'utf8'), before);
+    assert.equal(s.calls.length, 0);
   });
 });
 
@@ -490,6 +554,8 @@ test('intake log: each time a record turns waiting, started or failed, or is dro
       reply('```json\n["One"]\n```'),
       reply('', { ok: false }),
       async () => { await gate.promise; return reply('Goal: c'); },
+      reply('Goal: d'),
+      reply('no json here'),
     ]);
     const { d, logs } = rig(s.start);
     const id1 = await newIdea(home, root, d);
@@ -503,11 +569,18 @@ test('intake log: each time a record turns waiting, started or failed, or is dro
     await boardIntake(home, 'cancel', { id: id3 }, d);
     gate.open();
     await intakesIdle();
+    await boardIntake(home, 'new', { repo: root, idea: 'fourth' }, d);
+    await intakesIdle();
+    const id4 = readIntakes(home).find((r) => r.idea === 'fourth')?.id as string;
+    await boardIntake(home, 'yes', { id: id4 }, d);
+    await intakesIdle();
     assert.deepEqual(logs, [
       `intake ${id1} ${root}: waiting for the yes`,
       `intake ${id1} ${root}: started 0001-one`,
       `intake ${id2} ${root}: failed: the intake session ended with error`,
       `intake ${id3} ${root}: dropped, the record is gone`,
+      `intake ${id4} ${root}: waiting for the yes`,
+      `intake ${id4} ${root}: waiting for the yes: no json block`,
     ]);
   });
 });
