@@ -92,10 +92,8 @@ test('board image lead skill: the section Images stands just before Plan rules w
   const lines = skill.replace(/\r\n/g, '\n').split('\n');
   const images = lines.indexOf('## Images');
   const rules = lines.indexOf('## Plan rules');
-  assert.ok(images >= 0 && rules === images + 6, 'the section Images stands just before Plan rules');
+  assert.ok(images >= 0 && rules === images + 4, 'the section Images stands just before Plan rules');
   assert.equal(lines[images + 1], '', 'an empty line follows the heading');
-  assert.equal(lines[images + 2], 'A line `Image: <full path>` in the goal, a reply or an answer names a screenshot the owner pasted. Read that file with Read before you plan.');
-  assert.equal(lines[images + 3], '', 'an empty line separates the two lines');
-  assert.equal(lines[images + 4], 'A builder reads only its brief: copy the `Image: ` line of each image a task needs into that task\'s `### <task id>` section. Never copy an image into the repo.');
-  assert.equal(lines[images + 5], '', 'an empty line comes before Plan rules');
+  assert.equal(lines[images + 2], 'A line `Image: <full path>` in the goal, a reply or an answer names a screenshot the owner pasted. Read that file with Read before you plan. A builder reads only its brief: copy the `Image: ` line of each image a task needs into that task\'s `### <task id>` section. Never copy an image into the repo.');
+  assert.equal(lines[images + 3], '', 'an empty line comes before Plan rules');
 });
