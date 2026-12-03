@@ -82,8 +82,8 @@ export function bugsFirst<T extends { id: string }>(root: string, plans: T[]): T
 - `priorityFile(id)` is `plans/<id>.priority`. It throws, as `goalFile` does, for an id that does not match `^[a-z0-9][a-z0-9.-]*$`. (`priority marks`)
 - `isHighGoal(goal)` is true when `isBugGoal(goal)` is true and the goal holds `Priority: high.` with the start of the text or white space before it and the end of the text or white space after it. (`priority marks`)
 - `markOf(root, id)` never throws for a valid id, and a file it cannot read counts as missing. (`priority mark of`)
-  - `bug`: when `plans/<id>.md` exists, it is `isBugPlan` of that file. Otherwise, when the goal file exists, it is `isBugGoal` of the goal. Otherwise it is false.
-  - `high`: true when `plans/<id>.priority` exists and its text, trimmed, is exactly `high`. It does not depend on `bug`.
+  - `bug`: when `plans/<id>.md` exists and can be read, it is `isBugPlan` of that file. Otherwise, when the goal file exists and can be read, it is `isBugGoal` of the goal. Otherwise it is false.
+  - `high`: true when `plans/<id>.priority` exists, can be read, and its text, trimmed, is exactly `high`. A text that only starts with `high` or only contains it is not high. It does not depend on `bug`.
 - `markText` gives `'bug, high'`, `'bug'`, `'high'` or `''` for `{bug, high}` of true/true, true/false, false/true and false/false. (`priority mark of`)
 - `bugsFirst(root, plans)` gives a new array: first the plans whose `markOf(root, p.id).high` is true, then the others, each group in the order given. It does not change the input array, and it keeps the same objects. (`priority order`)
 
@@ -101,6 +101,11 @@ The tests, in `test/priority.test.ts`:
   - goal `e` is `Bug: x.` with the priority file `low\n`, which gives `{true, false}`.
   - `f` has no files, which gives `{false, false}`.
   - plan `g` is `# Plan g\n` with the priority file `high\n`, which gives `{false, true}`.
+  - goal `h` is `Bug: x.`, and `plans/h.md` and `plans/h.priority` are directories, not files, so they exist but cannot be read as files. `markOf(root, 'h')` does not throw and gives `{true, false}`: the plan path counts as missing, so the goal decides `bug`, and the priority path counts as missing.
+  - goal `i` is `Bug: x.` with the priority file `highest\n`, which gives `{true, false}`.
+  - goal `j` is `Bug: x.` with the priority file `not high\n`, which gives `{true, false}`.
+  - goal `k` is `Bug: x.` with the priority file `high priority\n`, which gives `{true, false}`.
+  - goal `l` is `Bug: x.` with the priority file `  high  \n`, which gives `{true, true}`.
   - The four `markText` values above.
 - `priority order`: in that directory, high files for `c` and `e` only. `bugsFirst` of the records `a` to `e` with an extra field `n` gives the ids `c, e, a, b, d`. The input still has the order `a` to `e`, and the first output item is the same object as the input `c`. `bugsFirst(root, [])` is `[]`.
 
@@ -176,7 +181,7 @@ The test names:
 `src/board.ts` gets one import line, ``import { markOf, markText } from './priority.ts';``, and these changes:
 
 - `Card` gets the optional field `mark?: string`. `cardsOf` sets `mark: markText(markOf(repo, p.id))`. (`priority board`)
-- In `cardHtml`, the line directly after the push of `<h3 class="title">` pushes `` `<p class="mark">${escapeHtml(card.mark)}</p>` `` when `card.mark` is a non-empty string. A card without a mark renders exactly as today. (`priority board`)
+- In `cardHtml`, the line directly after the push of `<h3 class="title">` pushes `` `<p class="mark">${escapeHtml(card.mark)}</p>` `` when `card.mark` is a non-empty string. A card without a mark renders exactly as today: the mark adds that one paragraph and changes nothing else. (`priority board`)
 - `CSS` gets one rule directly after the `.title` rule: `.mark { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 800; color: var(--coral); margin: 0; }`. (`priority board`)
 
 `test/board.test.ts` gets one test at its end, `priority board`, in a repo from `makeRepo()`:
@@ -184,6 +189,11 @@ The test names:
 - `cardsOf` of a view with both as `Ready` gives the marks `'bug, high'` and `''`.
 - In `boardHtml` of those cards, the card `0001-a` holds `<h3 class="title">` directly followed by `<p class="mark">bug, high</p>`, and the card `0002-b` holds no `class="mark"`.
 - `card()` with `{ mark: '<b>' }` renders `<p class="mark">&lt;b&gt;</p>`.
+- A card without a mark renders as today:
+  - `boardHtml([card()])`, whose card has no `mark` field, holds no `class="mark"`.
+  - `boardHtml([card({ mark: '' })])` is exactly `boardHtml([card()])`.
+  - `boardHtml([card({ mark: 'bug' })])` with its one `<p class="mark">bug</p>` removed is exactly `boardHtml([card()])`, so the mark adds that paragraph and nothing else.
+  - The card `0002-b` of `cardsOf`, rendered by `boardHtml`, is exactly the same card with its `mark` field deleted, rendered by `boardHtml`.
 - `pageHtml('tok').split('\n')` holds the `.mark` rule above.
 
 The test name: `priority board: a card shows the bug mark and the priority`
