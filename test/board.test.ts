@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import vm from 'node:vm';
@@ -369,8 +369,9 @@ function domNode(): any {
 
 // A fake event whose target finds the given ancestors by selector; it counts its preventDefault calls.
 function fakeEvent(target: unknown): any {
-  const e: any = { target, calls: 0 };
+  const e: any = { target, calls: 0, stops: 0 };
   e.preventDefault = () => { e.calls += 1; };
+  e.stopPropagation = () => { e.stops += 1; };
   return e;
 }
 
@@ -425,8 +426,16 @@ function boardRig(): any {
   const pillText = fakeNode();
   const planClose = fakeNode();
   planClose.hidden = true;
+  const replyForm = fakeNode();
+  replyForm.hidden = true;
+  const replyText = fakeNode();
+  const replySend = fakeNode();
+  const replyRefused = fakeNode();
+  replyRefused.hidden = true;
+  replyForm.querySelector = (sel: string) => ({ '.send': replySend, '.refused': replyRefused } as Record<string, unknown>)[sel] ?? null;
   const elements: Record<string, unknown> = {
     board, offline, said, plan: panel, 'plan-body': planBody, pill: pillBox, 'pill-text': pillText, 'plan-close': planClose,
+    'reply-form': replyForm, 'reply-text': replyText,
     'new-goal': newGoal, intake: intakeSection, 'intake-form': intakeForm, 'intake-cancel': intakeCancel, 'intake-list': intakeList,
   };
 
@@ -478,6 +487,7 @@ function boardRig(): any {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
     newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
+    replyForm, replyText, replySend, replyRefused,
     run: context as any,
     clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
     submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
@@ -604,7 +614,7 @@ test('board panel', () => {
   assert.ok(page.includes([
     '<div class="view">',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
-    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>',
+    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>',
     '</div>',
   ].join('\n')));
 
@@ -885,7 +895,7 @@ test('board pill script', () => {
 
 test('board below', () => {
   const page = pageHtml('tok');
-  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>'));
+  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>'));
 
   const r = boardRig();
   const a = cardA();
@@ -1651,4 +1661,101 @@ test('board progress of a branch that cannot be read is null', async () => {
   } finally {
     rmSync(r, { recursive: true, force: true });
   }
+});
+
+test('ticket reply box: selecting a card shows the box, Send posts repo, plan and text to /reply with the token and stops the event, an ok reply empties the box and reloads the panel, a refusal shows its reason, a network failure says the daemon cannot be reached, a submit with no card posts nothing, and closing hides the box', async () => {
+  // Select and send: the box shows, Send posts to /reply with the token, the event stops at the form, and an ok reply empties the box and reloads the panel.
+  const ok = boardRig();
+  const a = cardA();
+  ok.cards.push(a);
+  ok.state.plan = { ok: true, body: '<h2>T</h2>' };
+  ok.state.reply = { ok: true, said: 'replied on 0001-a; the lead plans it again with your reply', steps: [] };
+  ok.handlers.click(fakeEvent(within({ 'article.card': a })));
+  assert.equal(ok.replyForm.hidden, false);
+  assert.equal(ok.replyRefused.hidden, true);
+  await settle();
+  ok.replyText.value = 'Keep the old name.';
+  const sent = fakeEvent(null);
+  ok.replyForm.listeners.submit(sent);
+  assert.equal(sent.calls, 1);
+  assert.equal(sent.stops, 1);
+  assert.equal(ok.replySend.disabled, true);
+  assert.equal(ok.posts.length, 1);
+  assert.equal(ok.posts[0].url, '/reply');
+  assert.equal(ok.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(ok.posts[0].init.body), { repo: 'C:\\r', plan: '0001-a', text: 'Keep the old name.' });
+  await settle();
+  assert.equal(ok.said.textContent, 'replied on 0001-a; the lead plans it again with your reply');
+  assert.equal(ok.said.hidden, false);
+  assert.equal(ok.replyText.value, '');
+  assert.equal(ok.replySend.disabled, false);
+  assert.equal(ok.plans.length, 2);
+
+  // Refusal: a reply that is not ok shows its reason, and keeps the text and the box.
+  const refused = boardRig();
+  const r1 = cardA();
+  refused.cards.push(r1);
+  refused.state.reply = { ok: false, reason: 'not on the board: 0001-a' };
+  refused.handlers.click(fakeEvent(within({ 'article.card': r1 })));
+  refused.replyText.value = 'x';
+  refused.replyForm.listeners.submit(fakeEvent(null));
+  await settle();
+  assert.equal(refused.replyRefused.textContent, 'not on the board: 0001-a');
+  assert.equal(refused.replyRefused.hidden, false);
+  assert.equal(refused.replySend.disabled, false);
+  assert.equal(refused.replyText.value, 'x');
+
+  // Network failure: the daemon cannot be reached, and Send is enabled again.
+  const down = boardRig();
+  const d1 = cardA();
+  down.cards.push(d1);
+  down.handlers.click(fakeEvent(within({ 'article.card': d1 })));
+  await settle();
+  down.state.reject = true;
+  down.replyText.value = 'x';
+  down.replyForm.listeners.submit(fakeEvent(null));
+  await settle();
+  assert.equal(down.replyRefused.textContent, 'The board cannot reach the daemon.');
+  assert.equal(down.replyRefused.hidden, false);
+  assert.equal(down.replySend.disabled, false);
+
+  // No card: a submit stops at the form and posts nothing.
+  const none = boardRig();
+  const n = fakeEvent(null);
+  none.replyForm.listeners.submit(n);
+  assert.equal(n.calls, 1);
+  assert.equal(n.stops, 1);
+  assert.equal(none.posts.length, 0);
+
+  // Close: the box hides and empties, and a submit then posts nothing.
+  const close = boardRig();
+  const c1 = cardA();
+  close.cards.push(c1);
+  close.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  close.replyText.value = 'half written';
+  close.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
+  assert.equal(close.replyForm.hidden, true);
+  assert.equal(close.replyText.value, '');
+  const plansBefore = close.plans.length;
+  close.replyForm.listeners.submit(fakeEvent(null));
+  await settle();
+  assert.equal(close.posts.length, 0);
+  assert.equal(close.plans.length, plansBefore);
+});
+
+test('ticket reply design: the Selected plan panel of the artboard has the replies list and the Reply box, and the Components artboard has the reply item read and waiting', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const list = board.indexOf('data-part="replies"');
+  const boxAt = board.indexOf('data-part="reply-box"');
+  assert.ok(list >= 0, 'the artboard has the replies list');
+  assert.ok(boxAt > list, 'the Reply box comes after the replies list');
+  const listPart = board.slice(list, boxAt);
+  assert.ok(listPart.includes('class="reply-item"') && listPart.includes('data-read="yes"') && listPart.includes('data-read="no"'));
+  const box = board.slice(boxAt, board.indexOf('Send', boxAt) + 'Send'.length);
+  assert.ok(box.includes('<textarea'), 'the Reply box has a textarea');
+  assert.ok(box.endsWith('Send'), 'the Reply box has the Send button');
+
+  const components = readFileSync(new URL('../design/project/Components.dc.html', import.meta.url), 'utf8');
+  assert.ok(/class="reply-item" data-read="yes"/.test(components), 'Components has the read reply item');
+  assert.ok(/class="reply-item" data-read="no"/.test(components), 'Components has the waiting reply item');
 });

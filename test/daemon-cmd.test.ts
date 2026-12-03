@@ -1094,3 +1094,42 @@ test('daemon intake stop: stopping the intake server aborts the running intake s
     removeDir(repo);
   }
 });
+
+test('ticket reply entry: through the real daemon, a reply posted as the board page posts it is kept in the replies file and listed in the panel, and a post without the token is refused', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const a = makeRepo({ 'plans/0001-a.goal.txt': 'Goal A\n' });
+  let child: ChildProcess | null = null;
+  try {
+    writeRepos([{ path: a, branch: 'other' }], home);
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+    const origin = url.slice(0, -1);
+    const page = await (await fetch(url)).text();
+    const m = /<meta name="selfwind-token" content="([0-9a-f]{64})">/.exec(page);
+    assert.ok(m !== null, 'the page carries the token');
+    const token = m[1] ?? '';
+    const body = JSON.stringify({ repo: a, plan: '0001-a', text: 'Keep <i>it</i> small.' });
+    const repliesFile = join(a, 'plans', '0001-a.replies.json');
+
+    const denied = await fetch(new URL('reply', url), { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body });
+    assert.equal(denied.status, 403);
+    assert.equal(existsSync(repliesFile), false);
+
+    const posted = await fetch(new URL('reply', url), { method: 'POST', headers: { Origin: origin, 'X-Selfwind-Token': token, 'Content-Type': 'application/json' }, body });
+    assert.equal(posted.status, 200);
+    const reply = await posted.json() as { ok: boolean };
+    assert.equal(reply.ok, true);
+    const kept = JSON.parse(readFileSync(repliesFile, 'utf8')) as Array<{ text: string }>;
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0]?.text, 'Keep <i>it</i> small.');
+
+    const panel = await (await fetch(`${url}plan?repo=${encodeURIComponent(a)}&id=0001-a`)).text();
+    assert.ok(panel.includes('class="replies"'), panel);
+    assert.ok(panel.includes('Keep &lt;i&gt;it&lt;/i&gt; small.'), panel);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(a);
+  }
+});

@@ -367,3 +367,51 @@ test('plan panel quick', async () => {
 function shippedPlanFile(root: string, id: string, commit: string): void {
   planFile(root, id, planOf([true, true, true]).replace(/abc1234/g, commit));
 }
+
+test('ticket reply panel: the replies stand last, oldest first, with their time, state and read mark, escaped, also after the from line of a plan with no plan and no goal file, and none means no section', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0001-a', planOf([false]));
+    writeFileSync(join(root, 'plans', '0001-a.replies.json'), JSON.stringify([
+      { text: 'Keep the old name.', at: Date.UTC(2026, 11, 3, 10, 0), used_at: Date.UTC(2026, 11, 3, 10, 5) },
+      { text: '<b>x</b> & y', at: Date.UTC(2026, 11, 3, 11, 0) },
+    ]));
+    const a = await planPanel(home, root, '0001-a');
+    assert.equal(a.status, 200);
+    assert.ok(a.body.includes('2026-12-03 10:00 UTC · read by the lead'), a.body);
+    assert.ok(a.body.includes('2026-12-03 11:00 UTC · waiting for the lead'), a.body);
+    assert.ok(a.body.indexOf('read by the lead') < a.body.indexOf('waiting for the lead'), a.body);
+    assert.ok(a.body.includes('&lt;b&gt;x&lt;/b&gt; &amp; y'), a.body);
+    assert.equal(a.body.includes('<b>x</b>'), false, a.body);
+    assert.deepEqual([...a.body.matchAll(/class="reply-item" data-read="(yes|no)"/g)].map((m) => m[1]), ['yes', 'no']);
+    const md = a.body.indexOf('<div class="md">');
+    const section = a.body.indexOf('<section class="replies"');
+    assert.ok(md >= 0 && section > md, a.body);
+    assert.ok(a.body.endsWith('</section>'), a.body);
+
+    // A plan known only by its questions file and its replies file: the replies stand after the from line.
+    writeFileSync(join(root, 'plans', '0002-b.questions.json'), JSON.stringify([
+      { id: 'q1', question: 'Which?', recommendation: 'Left', answer: null, asked_at: 0, answered_at: null },
+    ]));
+    writeFileSync(join(root, 'plans', '0002-b.replies.json'), JSON.stringify([{ text: 'Add a test.', at: Date.UTC(2026, 11, 3, 12, 0) }]));
+    const b = await planPanel(home, root, '0002-b');
+    assert.ok(b.body.includes('<p class="from">no plan and no goal file</p>'), b.body);
+    assert.ok(b.body.indexOf('<section class="replies"') > b.body.indexOf('no plan and no goal file'), b.body);
+
+    // A plan with no replies file has no section.
+    planFile(root, '0003-c', planOf([false]));
+    const c = await planPanel(home, root, '0003-c');
+    assert.equal(c.body.includes('class="replies"'), false, c.body);
+
+    // A replies file that does not read says why.
+    planFile(root, '0004-d', planOf([false]));
+    writeFileSync(join(root, 'plans', '0004-d.replies.json'), 'not json');
+    const d = await planPanel(home, root, '0004-d');
+    assert.ok(d.body.includes('The replies do not read:'), d.body);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});

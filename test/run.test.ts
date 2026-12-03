@@ -1166,3 +1166,124 @@ test('proof exit: a checkpoint whose proof names a pinned line of another plan i
     assert.equal(calls.filter((c) => c.role === 'reviewer').length, 1);
   });
 });
+
+const LATE = { text: 'Use the long path.', at: Date.UTC(2026, 11, 3, 9) };
+
+function seedReplies(root: string, list: { text: string; at: number; used_at?: number }[] = [LATE]): void {
+  mkdirSync(join(root, 'plans'), { recursive: true });
+  writeFileSync(join(root, 'plans', 'p1.replies.json'), JSON.stringify(list, null, 2));
+}
+
+function repliesOf(root: string): { text: string; at: number; used_at?: number }[] {
+  return JSON.parse(readFileSync(join(root, 'plans', 'p1.replies.json'), 'utf8'));
+}
+
+test('ticket reply checkpoint: an unread reply sends the checkpoint to the lead before any build, with the reply in its prompt, and marks the reply read', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedReplies(root);
+    const calls: Call[] = [];
+    const logs: string[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : normal(c)));
+    const r = await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), log: (l) => logs.push(l) });
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls[0].role, 'lead');
+    assert.ok(calls[0].prompt.includes("## The owner's replies"));
+    assert.ok(calls[0].prompt.includes('Use the long path.'));
+    assert.ok(calls.some((c) => c.role === 'builder'));
+    assert.ok(logs.includes('c1 re-plan replies'));
+    assert.notEqual(repliesOf(root)[0].used_at, undefined);
+  });
+});
+
+test('ticket reply once: a reply that was read gives the next checkpoint no re-plan', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    seedReplies(root);
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(TWO_CPS))) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+  });
+});
+
+test('ticket reply note: with no accepted re-plan the builders get the reply as a note', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedReplies(root);
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply('no plan here') : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const build = calls.find((c) => c.role === 'builder');
+    assert.ok(build?.prompt.includes('## Last attempt'));
+    assert.ok(build?.prompt.includes('the owner replied: Use the long path.'));
+    assert.notEqual(repliesOf(root)[0].used_at, undefined);
+  });
+});
+
+test('ticket reply restart: with an accepted re-plan the checkpoint starts again from the new plan, the replies are read once, and no builder gets them as a note', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedReplies(root);
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    assert.ok(git(root, ['log', '--format=%s', 'selfwind/p1']).includes('selfwind: p1 c1 re-plan'));
+    assert.ok(calls.some((c) => c.role === 'builder'));
+    assert.ok(calls.filter((c) => c.role === 'builder').every((c) => !c.prompt.includes('the owner replied:')));
+    assert.notEqual(repliesOf(root)[0].used_at, undefined);
+  });
+});
+
+test('ticket reply with answer: an answer and an unread reply at the same checkpoint give one re-plan that holds both, and mark the reply read', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedReplies(root);
+    const calls: Call[] = [];
+    const logs: string[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : normal(c)));
+    const r = await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER, log: (l) => logs.push(l) });
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    assert.equal(calls[0].role, 'lead');
+    assert.ok(calls[0].prompt.includes('Take the short path.'));
+    assert.ok(calls[0].prompt.includes('Use the long path.'));
+    assert.ok(logs.includes('c1 re-plan answer'));
+    assert.ok(!logs.includes('c1 re-plan replies'));
+    assert.notEqual(repliesOf(root)[0].used_at, undefined);
+  });
+});
+
+test('ticket reply running: a reply written while a checkpoint builds does not stop it, and reaches the lead at the start of the next checkpoint', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    const calls: Call[] = [];
+    const logAtLead: string[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.task === 't1' && c.attempt === 0) seedReplies(root);
+      if (c.role === 'lead') logAtLead.push(git(root, ['log', '--format=%s', 'selfwind/p1']));
+      return c.role === 'lead' ? reply(firstLead(calls, planFor(TWO_CPS))) : normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    const lead = calls.findIndex((c) => c.role === 'lead');
+    const t2 = calls.findIndex((c) => c.role === 'builder' && c.task === 't2');
+    assert.ok(lead > 0 && lead < t2);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    assert.equal(calls.slice(0, lead).filter((c) => c.role === 'builder' && c.task === 't1').length, 1);
+    assert.ok(calls.slice(0, lead).some((c) => c.role === 'reviewer'), 'the review of c1 ran before the lead');
+    assert.ok(logAtLead[0].includes('selfwind: p1 c1 done'), 'c1 was committed before the lead started');
+    assert.ok(calls[lead].prompt.includes('Use the long path.'));
+    assert.ok(git(root, ['log', '--format=%s', 'selfwind/p1']).includes('selfwind: p1 c1 done'));
+  });
+
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.task === 't1' && c.attempt === 0) seedReplies(root);
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 0);
+    assert.equal(repliesOf(root)[0].used_at, undefined);
+  });
+});
