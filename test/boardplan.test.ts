@@ -442,6 +442,13 @@ test('glance panel: steps follow the checkpoints and the state', async () => {
     const goal = await planPanel(home, root, '0047-d');
     assert.equal(goal.status, 200);
     assert.equal(goal.body.includes('<p class="steps">'), false);
+
+    // A Shipped plan has left the board, so its panel never says merge pending.
+    const head = git(root, ['rev-parse', 'HEAD']).trim();
+    planFile(root, '0046-c', planOf([true]).replace('abc1234', head));
+    const shipped = await planPanel(home, root, '0046-c');
+    assert.deepEqual(shipped, { status: 404, body: 'not on the board: 0046-c' });
+    assert.equal(shipped.body.includes('merge pending'), false);
   } finally {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   }
