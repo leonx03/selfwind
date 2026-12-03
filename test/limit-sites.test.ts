@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,7 @@ const SEAT: Seat = { name: 'a', harness: 'claude-code', dir: null };
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
 const FAKE = join(ROOT, 'test', 'fixtures', 'fake-harness.ts');
+const DIRECTION = readFileSync(join(ROOT, 'test', 'fixtures', 'direction.json'), 'utf8').trim();
 
 const USAGE = { in: 3, out: 4, cache_read: 0, cache_write: 0 };
 
@@ -62,7 +63,7 @@ test('limit intake model: an intake session limited for its model runs at once o
     writeFileSync(join(root, 'selfwind.config.json'), JSON.stringify({ models: { intake: [['a-model', 'low'], ['b-model', 'low']] } }));
     writeRepos([{ path: root, branch: 'other' }], home);
     const calls: Parameters<IntakeStart>[0][] = [];
-    const replies: SessionResult[] = [modelLimit(), reply('Goal: a')];
+    const replies: SessionResult[] = [modelLimit(), reply(`${FENCE}json\n${DIRECTION}\n${FENCE}`)];
     const start: IntakeStart = async (opts) => {
       calls.push(opts);
       const next = replies.shift();
