@@ -822,6 +822,14 @@ test('board look one', () => {
     '.seats-note { font-size: 12px; color: var(--muted); line-height: 1.4; margin: 0; }',
   ];
   for (const line of lines) assert.equal(page.filter((l) => l === line).length, 1, line);
+  // The header row: the brand, then the daemon pill and the New goal button, each line once.
+  const header = [
+    '<header class="top">',
+    '<h1 class="brand">selfwind</h1>',
+    '<div class="top-side"><span id="pill" class="pill"><span class="dot"></span><span id="pill-text">daemon running</span></span><button type="button" id="new-goal" class="new-goal">+ New goal</button></div>',
+    '</header>',
+  ];
+  for (const line of header) assert.equal(page.filter((l) => l === line).length, 1, line);
   const barAt = page.findIndex((l) => l.startsWith('.bar {'));
   assert.ok(barAt >= 0 && page.indexOf('.bar-thin { height: 10px; border-width: 2px; }') > barAt);
   assert.ok(page.find((l) => l.startsWith('.plan-meta {'))?.includes('font-size: 11px'));
