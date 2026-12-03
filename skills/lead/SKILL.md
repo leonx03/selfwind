@@ -59,6 +59,8 @@ A step that only a human can do (create an account, log in, a first publish by h
 
 A step is `run` (a command as a list), `open` (a web address and the values to fill in) or `ask` (a value the human gives, used later as `{name}`). Mark a run step that logs in with `"login": true` and end such an action with a run step marked `"logout": true`. Mark a run step that cannot be undone with `"destructive": true`. No plan holds a secret: an `ask` step asks for it when the action runs.
 
+A step runs in the human's own shell, where an agent's credentials can be set too. A step that reads a secret from a password manager uses the human's own login: it clears the agent's variable for that one command (for 1Password `OP_SERVICE_ACCOUNT_TOKEN`) and names the human's account. A `run` step is no shell, so a pipe or a variable needs a shell named in the command (`powershell -NoProfile -Command` on Windows, `bash -c` elsewhere). A secret already in a password manager goes from there straight into the command that needs it through that pipe, never through `ask`, an argument or a file, and the step stops before it writes anything when it read nothing; `ask` is for what no manager holds, such as a one-time code.
+
 ## Plan rules
 
 Never write code. Use the fewest tasks that do the job. A new plan has at most 2 checkpoints and at most 5 tasks, and `selfwind add` refuses one with more. Tasks run side by side unless `waits` says why. A plan the check rejects is your failed proof.
