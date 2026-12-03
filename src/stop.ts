@@ -164,7 +164,8 @@ function whereOf(block: string[], before: string | undefined, bases: string[]): 
     for (const l of block) {
       const m = /^location:\s*(.+)$/.exec(l.trim());
       if (m) {
-        const m2 = /^(.+):(\d+):\d+$/.exec(unquote(m[1]));
+        // node writes a Windows path with doubled backslashes inside its quotes.
+        const m2 = /^(.+):(\d+):\d+$/.exec(unquote(m[1]).replace(/\\\\/g, '\\'));
         if (m2) found = { path: m2[1], line: m2[2] };
         break;
       }

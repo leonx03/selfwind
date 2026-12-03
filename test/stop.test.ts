@@ -11,7 +11,9 @@ import {
   describeStop,
   failedTests,
   glossOf,
+  KIND_LABEL,
   kindOf,
+  stopLogFile,
   SUMMARY_MAX,
   whatLine,
   type Stop,
@@ -281,4 +283,49 @@ test('stop what: a stop gives its own kind and summary', () => {
   const long = 'word '.repeat(80);
   assert.equal(whatLine({ question: long }), cutAtWord(long, SUMMARY_MAX));
   assert.equal(whatLine({ question: 'short' }), 'short');
+});
+
+test('stop error: a failing test\'s error is cut at a word within the summary limit', () => {
+  const long = `Error: ${'word '.repeat(80)}`;
+  const [t] = failedTests(`✖ long (1ms)\n  ${long}`, []);
+  assert.ok(t.error.length <= SUMMARY_MAX);
+  assert.ok(t.error.endsWith('word…'));
+  assert.equal(t.error, cutAtWord(long, SUMMARY_MAX));
+});
+
+test('stop refuse: a test error or where that is not a string is refused', () => {
+  const ok = { kind: 'suite-red', summary: 's', tests: [{ name: 'n', error: 'e', where: 'w' }] };
+  assert.equal(checkStop(ok), null);
+  const badError = { ...ok, tests: [{ name: 'n', error: 3, where: 'w' }] };
+  const badWhere = { ...ok, tests: [{ name: 'n', error: 'e', where: null }] };
+  assert.match(checkStop(badError) ?? '', /error/);
+  assert.match(checkStop(badWhere) ?? '', /where/);
+});
+
+test('stop labels: each kind has its label and the log file is named by its plan', () => {
+  assert.deepEqual(KIND_LABEL, {
+    'suite-red': 'suite red',
+    'review-failed': 'review failed',
+    limit: 'limit',
+    revert: 'revert',
+    merge: 'merge',
+    'manual-action': 'manual action',
+    stopped: 'stopped',
+  });
+  assert.equal(stopLogFile('0047-x'), '.selfwind/stops/0047-x.log');
+});
+
+test('stop where: the location value of TAP with doubled backslashes gives a path under the base', () => {
+  const base = 'C:\\Users\\Me\\repo';
+  const tap = [
+    'not ok 1 - helper fails',
+    '  ---',
+    "  location: 'C:\\\\Users\\\\Me\\\\repo\\\\test\\\\w.test.ts:5:1'",
+    '  error: "boom"',
+    '  ...',
+    '',
+  ].join('\n');
+  assert.deepEqual(failedTests(tap, [base]), [
+    { name: 'helper fails', error: 'boom', where: 'test/w.test.ts:5' },
+  ]);
 });
