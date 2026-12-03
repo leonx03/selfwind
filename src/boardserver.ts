@@ -8,6 +8,7 @@ export interface Watcher { on(event: 'error', listener: (e: Error) => void): unk
 export interface AnswerReply { ok: boolean }
 export interface PlanReply { status: number; body: string }
 export type IntakeRoute = 'list' | 'new' | 'yes' | 'cancel';
+export type AttachRoute = 'check' | 'add';
 export interface BoardOptions {
   port: number;
   page: (token: string) => string;
@@ -18,6 +19,7 @@ export interface BoardOptions {
   tickMs?: number;
   answer?: (body: unknown) => Promise<AnswerReply>;
   intake?: (action: IntakeRoute, body: unknown) => Promise<AnswerReply>;
+  attach?: (action: AttachRoute, body: unknown) => Promise<AnswerReply>;
   plan?: (repo: string | null, id: string | null) => Promise<PlanReply>;
 }
 export interface BoardServer { url: string; token: string; changed(): void; close(): Promise<void> }
@@ -160,6 +162,14 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       const actions: IntakeRoute[] = ['list', 'new', 'yes', 'cancel'];
       for (const action of actions) {
         routes.set(`POST /intake/${action}`, guarded((body) => intake(action, body), action !== 'list'));
+      }
+    }
+
+    const attach = opts.attach;
+    if (attach) {
+      const actions: AttachRoute[] = ['check', 'add'];
+      for (const action of actions) {
+        routes.set(`POST /attach/${action}`, guarded((body) => attach(action, body), action === 'add'));
       }
     }
 
