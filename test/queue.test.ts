@@ -809,3 +809,15 @@ test('stop log: the whole run still writes the question when the log cannot be w
     assert.equal(q.stop?.kind, 'stopped');
   });
 });
+
+test('stop log: the whole run keeps every logged entry, not only the last one', async () => {
+  const s = settings({ suite: redSuite() });
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    await queueAll({ root, ...depsOf(h, s.config, lines) });
+    const text = readFileSync(join(root, stopLogFile('a')), 'utf8');
+    assert.ok(text.includes('red a: the suite fails on selfwind/a'), text);
+    assert.ok(text.includes('passing one'), text);
+  });
+});
