@@ -140,29 +140,30 @@ function accept(root: string, planId: string, text: string, log: (line: string) 
   log(`planned ${planId}: ${plan.checkpoints.length} checkpoints, ${plan.tasks.length} tasks, ${plan.criteria.length} criteria`);
 }
 
-async function align(root: string, planId: string, d: Resolved, ledger: string): Promise<'planned' | 'parked'> {
+// Where a wait leaves the align loop: the try to run next, the note of the last attempt and whether every try so far timed out.
+interface From { level: number; note: string | null; everyTimeout: boolean }
+type AlignState = 'planned' | 'parked' | { wait: number; from: From };
+
+async function align(root: string, planId: string, d: Resolved, ledger: string, from: From): Promise<AlignState> {
   const goalPath = join(root, goalFile(planId));
   if (!existsSync(goalPath)) throw new Error(`no goal for ${planId}`);
   const goal = readFileSync(goalPath, 'utf8').trim();
   const answers = readQuestions(root, planId).flatMap((q) => (q.answer === null ? [] : [{ question: q.question, answer: q.answer }]));
   const answered = answers.length > 0;
   const base = `${skillBody('lead')}\n\n${leadBrief(goal, answers)}`;
-  let note: string | null = null;
+  let note: string | null = from.note;
 
   const planners = modelsOf(d.config, 'planner');
   const tries = Math.max(2, planners.length);
-  let everyTimeout = true;
-  for (let level = 0; level < tries; level++) {
+  let everyTimeout = from.everyTimeout;
+  for (let level = from.level; level < tries; level++) {
     const [model, effort] = planners[Math.min(level, planners.length - 1)];
     const own = Math.min(level, planners.length - 1);
     const prompt = note === null ? base : `${base}\n## Last attempt\n\n${fence(note)}`;
     let r: SessionResult;
     for (;;) {
-      let picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, planners, own);
-      while (!('seat' in picked)) {
-        await d.sleep(Math.max(0, picked.waitUntil - d.now()));
-        picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, planners, own);
-      }
+      const picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, planners, own);
+      if (!('seat' in picked)) return { wait: picked.waitUntil, from: { level, note, everyTimeout } };
       const seat = picked.seat;
       const [runModel, runEffort] = planners[picked.level];
       if (picked.level !== own) d.log(`align limit ${model}: next model ${runModel}`);
@@ -258,7 +259,13 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
 
   if (parkedPlans(root).includes(planId)) return parkedState(root, planId, d.log);
   if (!existsSync(join(root, planFile))) {
-    if ((await align(root, planId, d, ledger)) === 'parked') return parkedState(root, planId, d.log);
+    let got = await align(root, planId, d, ledger, { level: 0, note: null, everyTimeout: true });
+    while (typeof got === 'object') {
+      await d.sleep(Math.max(0, got.wait - d.now()));
+      if (opts.config === undefined) d.config = readCfg(root);
+      got = await align(root, planId, d, ledger, got.from);
+    }
+    if (got === 'parked') return parkedState(root, planId, d.log);
   }
   askPlanActions(root, planId, d.now());
   if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
