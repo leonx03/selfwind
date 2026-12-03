@@ -39,7 +39,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 **Work rules for every task**
 
 - Cap every test run at 300 s. Run your own test files in full before you reply; the driver runs the whole suite.
-- Never start a real session. Never run `claude`, `npm`, `selfwind queue`, `selfwind start`, `selfwind run`, `selfwind plan`, `selfwind act` or `selfwind daemon` yourself. Tests that start the CLI or the daemon in a temp home and a temp repo, as the existing tests do, are fine.
+- Never start a real session. Never run `claude`, `npm`, `selfwind queue`, `selfwind start`, `selfwind run`, `selfwind plan`, `selfwind act` or `selfwind daemon` yourself. Tests that start the CLI or the daemon in a temp home and a temp repo, as the existing tests do, are fine. A test that starts `selfwind queue` sets PATH so that no `claude` can be found, as `ticket reply carry entry` does.
 - Never run `selfwind prove` on a plan file under `plans/` of your working directory. Try your pins with the pins command.
 - A test that exists does not change, except where a task says so. New tests go at the end of their file.
 
@@ -113,6 +113,9 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
     3. `askPlanActions`.
     4. `reviewPlan` unless `buildBegun`.
     5. `runPlan` with the last unused park answer.
+  - Without `d.seats`, the seats come from `~/.selfwind/seats.json`, or one `default` seat when that file is missing. Without `d.start`, a session runs `claude` from PATH.
+- **`src/cmd/queue.ts`.** `selfwind queue --one` carries the first Ready or Building plan of the repo in the working directory through `carry`, prints each logged line, and writes a `stopped` question when the plan stops. `test/queue.test.ts` already starts this command in a temp home and a temp repo (`the queue command exits 1 and counts a plan that stopped`).
+- **`src/status.ts`.** A plan is `Building` when the branch `selfwind/<id>` exists, and not shipped or parked.
 - **`src/requeue.ts`.** The private `originalGoal(root, planId, planText)` returns the kept goal, else the `## Goal` section of the plan, else a fixed line.
 - **`src/run.ts`.**
   - At the start of each open checkpoint, when `opts.answered` is set and not used, it logs `<cp> re-plan answer` and calls `replan(st, cp, opts.answered)`.
@@ -123,6 +126,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `select(card)` sets `pick` and calls `load()`. `closePanel()` clears it.
   - `postJson(path, body)` posts with the token header. `said` is the status line.
   - `boardRig()` in `test/board.test.ts` runs `SCRIPT` in a VM with fake elements from `getElementById`; an unknown id gives `null`.
+- **The plan panel (`src/boardplan.ts`).** A plan with neither `plans/<id>.md` nor a goal file, such as one known only by its questions file, gets `<p class="from">no plan and no goal file</p>` and the body ends there.
 - **`selfwind status` (`src/cmd/status.ts`)** prints `${p.state.padEnd(12)} ${p.id}${mark}${note}` for each plan.
 
 ## Tasks
@@ -131,7 +135,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 [
   {"id":"t1","checkpoint":"c1","title":"Replies on disk, the guarded POST /reply route, and the replies in selfwind status","owns":["src/replies.ts","test/replies.test.ts","src/boardreply.ts","test/boardreply.test.ts","src/boardserver.ts","test/boardserver.test.ts","src/cmd/status.ts","test/status.test.ts"],"waits":[],"why":""},
   {"id":"t2","checkpoint":"c1","title":"The Reply box and the list of replies in the selected plan panel, wired into the daemon","owns":["src/board.ts","test/board.test.ts","src/boardplan.ts","test/boardplan.test.ts","src/cmd/daemon.ts","test/daemon-cmd.test.ts","design/project/Board.dc.html","design/project/Components.dc.html"],"waits":["t1"],"why":"It imports readReplies and boardReply from the files of t1, and its entry test posts to the POST /reply route that t1 adds."},
-  {"id":"t3","checkpoint":"c2","title":"A goal is planned with its replies, and a Ready plan whose build has not begun is planned again when it has unread replies","owns":["src/cmd/start.ts","src/brief.ts","src/requeue.ts","test/start.test.ts","test/brief.test.ts"],"waits":[],"why":""},
+  {"id":"t3","checkpoint":"c2","title":"A goal is planned with its replies, and a Ready plan whose build has not begun is planned again when it has unread replies","owns":["src/cmd/start.ts","src/brief.ts","src/requeue.ts","test/start.test.ts","test/brief.test.ts","test/queue.test.ts"],"waits":[],"why":""},
   {"id":"t4","checkpoint":"c2","title":"A plan being built gets its unread replies at the start of the next checkpoint, through the lead","owns":["src/run.ts","src/replan.ts","test/run.test.ts","test/replan.test.ts"],"waits":[],"why":""}
 ]
 ```
@@ -187,18 +191,38 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 **Tests:**
 
 - `test/replies.test.ts`:
-  - `ticket reply kept: a reply is kept trimmed with its time, newest last, as one human touch, and a blank one is refused`. Two `addReply` calls in a temp root give the file in that order with the trimmed texts and times. The ledger holds two `touch` lines with `what: 'reply'`. `'   '` throws and changes nothing.
-  - `ticket reply used: only the first count of replies is marked, the input stays, and the note counts what is not read`. Among other cases, `repliesNote` gives `2 replies, 1 not read yet` and `1 reply`.
+  - `ticket reply kept: a reply is kept trimmed with its time, newest last, as one human touch, and a blank one is refused`. Two `addReply` calls in a temp root give the file in that order with the trimmed texts and times. The ledger holds two `touch` lines with `what: 'reply'`. `'   '` throws `a reply needs a text` and changes neither the file nor the ledger.
+  - `ticket reply used: only the first count of replies is marked, the input stays, and the note counts what is not read`. Among other cases, `repliesNote` gives `2 replies, 1 not read yet`, `1 reply` and `''`.
+  - `ticket reply file: the file name, the rules of a replies file, reading and writing`:
+    - `repliesFile('0001-a')` is `plans/0001-a.replies.json`. `repliesFile('Bad')` and `repliesFile('../x')` throw `invalid plan id: Bad` and `invalid plan id: ../x`.
+    - `loadReplies(null)` gives no replies and no errors. A valid list with and without `used_at` loads as it stands.
+    - Each of these gives `replies: []` and at least one error: text that is not JSON; a JSON object instead of a list; a blank `text`; a missing `at`; a negative `at`; a string `at`; a negative `used_at`; a string `used_at`; an extra key.
+    - `readReplies` in a root without the file gives `[]`. On a file with an extra key it throws a message that starts with `cannot read plans/0001-a.replies.json: `.
+    - `writeReplies` in a root without `plans/` makes it. The file text equals `JSON.stringify(list, null, 2) + '\n'`, and after the write `plans/` holds no file but the replies file.
 - `test/boardreply.test.ts`, with a temp home, the repo on the list, and plan files written by the test:
-  - `ticket reply board: a reply on a Ready goal is kept and wakes the daemon once, and a reply on a Needs answer plan leaves its question open`. The second case checks that the questions file is the same bytes before and after, and that `said` holds `the open question still waits for its answer`.
-  - `ticket reply refused: a wrong shape, a bad id, an unlisted repo, an unknown plan, a blank text and a Shipped plan are refused, nothing is written and nothing wakes`. The Shipped plan is a git repo whose plan has every checkpoint done with a commit of HEAD.
+  - `ticket reply board: a reply on a Ready goal is kept and wakes the daemon once, the status line says what happens next in each lane, and a reply on a Needs answer plan leaves its question open`. The repo is a git repo.
+    - A goal file only: `said` is `replied on <id>; the lead reads it when it plans the goal`. The reply is in the file and `wake` ran once.
+    - A committed `plans/<id>.md` with no branch: `said` is `replied on <id>; the lead plans it again with your reply`.
+    - The same plan with the branch `selfwind/<id>`: `said` is `replied on <id>; the lead gets it at the next checkpoint`.
+    - A plan with an open question: `said` is `replied on <id>; the open question still waits for its answer`, and the questions file is the same bytes before and after.
+  - `ticket reply refused: a wrong shape, a bad id, an unreadable repo list, an unlisted repo, an unknown plan, a blank text and a Shipped plan are refused, nothing is written and nothing wakes`. Each case checks `ok: false` and its reason:
+    - an extra key, or a `text` that is a number: `the request names repo, plan and text`;
+    - the plan `Bad`: `invalid plan id: Bad`;
+    - a repo list file that is not JSON: a reason that starts with `cannot read the repo list: `;
+    - a repo not on the list: `not on the repo list: <repo>`;
+    - an id the board does not hold: `not on the board: <id>`;
+    - the text `'  '`: `a reply needs a text`;
+    - a git repo whose plan has every checkpoint done with a commit of HEAD: `<id> has shipped: a reply reaches no lead`.
+
+    No case writes a replies file or a ledger line, or calls `wake`.
 - `test/boardserver.test.ts`: `ticket reply route: POST /reply runs the reply handler behind the guard of the board page`, built like the existing answer route tests.
   - With the page token, the origin and JSON, the handler gets the body and the reply is 200.
   - Without the token it is 403 and the handler is not called.
   - `GET /reply` is 405.
-- `test/status.test.ts`: `ticket reply status: a plan with replies ends its line with the count and the replies not read yet`.
+- `test/status.test.ts`: `ticket reply status: a plan with replies ends its line with the count and the replies not read yet, and a broken replies file says so`.
   - A goal with two replies, one with `used_at`, prints `… · 2 replies, 1 not read yet`.
   - A plan without replies prints its line as before.
+  - A plan whose replies file is not JSON prints its line ending with ` · replies do not read: cannot read plans/<id>.replies.json: …`, and the command still lists the other plans.
 
 ### t2
 
@@ -230,7 +254,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
     2. Return when `pick` is `null`. Otherwise keep `asked = pick`, disable Send, and call `postJson('/reply', { repo: asked.repo, plan: asked.id, text: <textarea value> })`.
     3. **Ok:** `said` shows `reply.said`, the textarea empties, and Send is enabled again. When `pick === asked`, call `load(true)`.
     4. **Refused:** the refused line shows `reply.reason` as text, and Send is enabled again.
-    5. **Network error:** the refused line shows `The board cannot reach the daemon.`.
+    5. **Network error:** the refused line shows `The board cannot reach the daemon.`, and Send is enabled again.
 - **CSS**, from the tokens of `DESIGN.md`:
   - `.reply-box` is a column with gap 8px, a 3px paper top border and padding-top 12px.
   - `.replies-title` is Rubik 800, 15px, upper case, 0.06em, margin 0.
@@ -242,21 +266,29 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
   - `Board.dc.html`'s Selected plan panel ends with a Replies list and a Reply box:
     - the list has one read reply and one waiting reply (dashed), wrapped in an element with `data-part="replies"`;
     - the box has a textarea and the yellow `Send` button, in an element with `data-part="reply-box"`.
-  - `Components.dc.html` gets the reply item, read and waiting, next to the cards.
+  - `Components.dc.html` gets the reply item, read and waiting, next to the cards: two elements with `class="reply-item"`, one with `data-read="yes"` and one with `data-read="no"`.
 
 **`src/cmd/daemon.ts`:** in the `startBoard({...})` call, between `intake: intakes.handle,` and ` plan:`, add `reply: async (body) => boardReply(home, body, () => { daemon?.wake(); }),`.
 
 **Tests:**
 
-- `boardRig()` in `test/board.test.ts` grows the elements the new script needs: `reply-form` with its `querySelector` for `.refused`, `reply-text`, and the form's `submit` handler. The existing tests still pass unchanged.
-- `test/boardplan.test.ts`: `ticket reply panel: the replies stand last, oldest first, with their time and state, escaped, and none means no section`.
+- `boardRig()` in `test/board.test.ts` grows the elements the new script needs: `reply-form` with its `querySelector` for `.refused`, `reply-text`, and the form's `submit` handler. A fake submit event records whether `preventDefault` and `stopPropagation` were called. The existing tests still pass unchanged.
+- `test/boardplan.test.ts`: `ticket reply panel: the replies stand last, oldest first, with their time, state and read mark, escaped, also after the from line of a plan with no plan and no goal file, and none means no section`.
   - Two replies: `at = Date.UTC(2026, 11, 3, 10, 0)` with `used_at`, then `<b>x</b> & y` without it.
   - The body has `2026-12-03 10:00 UTC · read by the lead` before `waiting for the lead`, and `&lt;b&gt;x&lt;/b&gt; &amp; y`, but no `<b>x</b>`.
+  - The first `class="reply-item"` has `data-read="yes"`, the second `data-read="no"`.
+  - The `class="replies"` section stands after the `<div class="md">`, and the body ends with it.
+  - A plan known only by its questions file and its replies file has `no plan and no goal file`, and the `class="replies"` section stands after it.
   - A plan without a replies file has no `class="replies"`.
   - A broken file shows `The replies do not read:`.
 - `test/board.test.ts`:
-  - `ticket reply box: selecting a card shows the box, Send posts repo, plan and text to /reply with the token, an ok reply empties the box and reloads the panel, a refusal shows its reason, and closing hides the box`.
-  - `ticket reply design: the Selected plan panel of the artboard has the replies list and the Reply box`. `Board.dc.html` holds `data-part="replies"`, and a `data-part="reply-box"` element that holds a `<textarea` and `Send`.
+  - `ticket reply box: selecting a card shows the box, Send posts repo, plan and text to /reply with the token and stops the event, an ok reply empties the box and reloads the panel, a refusal shows its reason, a network failure says the daemon cannot be reached, a submit with no card posts nothing, and closing hides the box`.
+    - After a submit with a card selected, the fake event saw both `preventDefault` and `stopPropagation`.
+    - A fetch that rejects puts `The board cannot reach the daemon.` in the refused line, and Send is enabled again.
+    - After `closePanel()`, a submit calls no fetch.
+  - `ticket reply design: the Selected plan panel of the artboard has the replies list and the Reply box, and the Components artboard has the reply item read and waiting`.
+    - `Board.dc.html` holds `data-part="replies"`, and a `data-part="reply-box"` element that holds a `<textarea` and `Send`.
+    - `Components.dc.html` holds a `class="reply-item"` element with `data-read="yes"` and one with `data-read="no"`.
 - `test/daemon-cmd.test.ts`: `ticket reply entry: through the real daemon, a reply posted as the board page posts it is kept in the replies file and listed in the panel, and a post without the token is refused`, with `{ timeout: 120000 }`, built like `board plan entry`. The token is taken from the page like `board answer entry` does.
   - **Setup.** The repo holds `plans/0001-a.goal.txt` and is listed with branch `other`.
   - **Refused.** A post without the token is 403 and writes no file.
@@ -282,25 +314,43 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
   1. Write `markRepliesUsed(readReplies(root, planId), replies.length, d.now())`, reading the file again.
   2. Add `repliesFile(planId)` to the paths that `accept` commits when the file exists.
 - **`carry`, after the parked check, before the align.**
-  - When all of these hold, write the goal file again with `` `${originalGoal(root, planId, <plan text>)}\n` `` and log `replan <id>: replies`:
+  - One `if` line tests all four of these, and writes its build check as `!buildBegun(root, planId) &&`:
     - `plans/<id>.md` exists;
     - the goal file does not;
     - `!buildBegun(root, planId)`;
     - `unusedReplies(readReplies(root, planId)).length > 0`.
+  - When it holds, write the goal file again with `` `${originalGoal(root, planId, <plan text>)}\n` `` and log `replan <id>: replies`.
   - The align runs when `plans/<id>.md` is missing, or when the goal file exists and the build has not begun. `accept` then overwrites the plan, keeps the goal, removes the goal file and commits.
   - When that align parks on questions, the plan and the goal file stay. The carry after the answer plans again.
 - **What stays.** A Needs answer plan is still returned parked before any of this, so a reply never unparks a plan. A plan whose build has begun is never planned again here.
 
 **Tests**, built like the existing carry tests in `test/start.test.ts` with a fake `start`:
 
-- `test/brief.test.ts`: `ticket reply brief: the replies stand after the goal inside a fence, oldest first, and without replies the brief is unchanged`. A reply holding a fence line stays inside its fence.
+- `test/brief.test.ts`: `ticket reply brief: the replies stand after the goal inside a fence with their sentence, oldest first, and without replies the brief is unchanged`.
+  - The brief holds the exact sentence of the `## Replies` section, after `## Goal` and before `## Answers`.
+  - A reply holding a fence line stays inside its fence.
+  - Without replies, the brief equals `leadBrief(goal, answers)` as it was.
 - `test/start.test.ts`:
-  - `ticket reply goal: a goal is planned with its replies, and the accepted plan commits the replies marked read`. The first lead prompt holds the reply text. The commit `selfwind: plan <id>` holds `plans/<id>.replies.json` with `used_at` set.
+  - `ticket reply goal: a goal is planned with all its replies, read ones too, and the accepted plan commits the replies marked read`.
+    - The goal has two replies: the first with `used_at`, the second without it.
+    - The first lead prompt holds both reply texts.
+    - The commit `selfwind: plan <id>` holds `plans/<id>.replies.json` with `used_at` set on both, and the first keeps its old `used_at`.
   - `ticket reply ready: a Ready plan whose build has not begun is planned again from its kept goal and its unread replies`.
     - The fixture plan is committed, `.selfwind/goals/<id>.txt` holds the goal, and one reply is unread.
     - The planner prompt holds the kept goal and the reply. The new plan is committed, the goal file is gone, and the reply has `used_at`.
     - Without a kept goal, the planner prompt holds the `## Goal` section of the plan.
   - `ticket reply built: a plan whose build has begun is not planned again, and its goal file is not written`. The branch `selfwind/<id>` exists. No session line has the role `planner`.
+  - `ticket reply parks: when the planning again parks on questions, the plan and the goal file stay, the reply stays unread, and the carry after the answer plans again`.
+    - The lead replies with questions. `carry` returns parked, `plans/<id>.md` is the same bytes, `plans/<id>.goal.txt` holds the kept goal, and the reply has no `used_at`.
+    - After the questions are answered, the next `carry` plans again: the planner prompt holds the reply and the answer, and the reply gets `used_at`.
+  - `ticket reply needs answer: a reply never unparks a plan with an open question`. The plan has an open question and an unread reply. `carry` returns parked, starts no session, writes no goal file, and the reply has no `used_at`.
+  - `ticket reply none: a Ready plan without unread replies is not planned again, and a goal file that stands is not written over`.
+    - A committed plan whose only reply has `used_at`: no goal file is written, no session line has the role `planner`, and no line `replan <id>: replies` is logged.
+    - A committed plan with an unread reply whose goal file already holds another text: the goal file is not written over, no line `replan <id>: replies` is logged, and the planner prompt holds that other text.
+- `test/queue.test.ts`: `ticket reply carry entry: through the real queue command, a Ready plan with an unread reply gets its goal file back for the lead, and with no lead to reach the reply stays unread`, with `{ timeout: 120000 }`, built like `the queue command exits 1 and counts a plan that stopped`.
+  - **Setup.** A temp home, and a temp git repo with the settings files. `plans/a.md` is committed, `.selfwind/goals/a.txt` holds `Kept goal of a.`, and `plans/a.replies.json` holds one unread reply.
+  - **No real session.** The test finds the directory of `git` among the entries of PATH. It skips when a `claude`, `claude.exe`, `claude.cmd` or `claude.bat` stands in that directory. It starts `selfwind queue --one` with PATH set to that directory only, and with no `CLAUDE_CONFIG_DIR`, so the lead session cannot start.
+  - **Checks.** The stdout has the line `replan a: replies`. `plans/a.goal.txt` holds `Kept goal of a.`. The reply has no `used_at`. `plans/a.md` is the same bytes as before.
 
 ### t4
 
@@ -323,29 +373,37 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
   4. Otherwise give each task of the checkpoint one note `the owner replied: <text>` per reply, with a loop whose variable is `task`.
 - **Answer and replies together.** When the answer block took the replies, it marks them the same way, so one checkpoint never gets two re-plans for the same replies.
 - **`replan`** takes `replies` as an optional fourth parameter and passes it to `replanBrief`.
-- **Not restarted.** The running checkpoint is never stopped for a reply.
+- **Not restarted.** The running checkpoint is never stopped for a reply. Replies are read only at the start of a checkpoint.
 
 **Tests:**
 
-- `test/replan.test.ts`: `ticket reply replan brief: the replies stand inside a fence with their last line, and without replies the brief is unchanged`.
+- `test/replan.test.ts`:
+  - `ticket reply replan brief: the replies stand inside a fence with their last line, and without replies the brief is unchanged`.
+  - `ticket reply replan answer: with an answer and replies, the replies stand after the answer section and the last line is that of the answer`. `## What failed` comes before the answer section, and that comes before `## The owner's replies`. The last line equals the last line of the brief with the same answer and no replies.
 - `test/run.test.ts`, built like `answer first` and `answer once`, with the replies file written into the root:
   - `ticket reply checkpoint: an unread reply sends the checkpoint to the lead before any build, with the reply in its prompt, and marks the reply read`.
   - `ticket reply once: a reply that was read gives the next checkpoint no re-plan`.
   - `ticket reply note: with no accepted re-plan the builders get the reply as a note`.
+  - `ticket reply restart: with an accepted re-plan the checkpoint starts again from the new plan, the replies are read once, and no builder gets them as a note`. The lead returns a corrected plan that passes. Exactly one lead session runs. The checkpoint builds from the new plan, no builder prompt holds `the owner replied:`, and the reply has `used_at`.
+  - `ticket reply with answer: an answer and an unread reply at the same checkpoint give one re-plan that holds both, and mark the reply read`. Exactly one lead session runs before the first build. Its prompt holds the answer and the reply, the log has `<cp> re-plan answer` and no `<cp> re-plan replies`, and the reply has `used_at`.
+  - `ticket reply running: a reply written while a checkpoint builds does not stop it, and reaches the lead at the start of the next checkpoint`.
+    - The plan has two open checkpoints. The fake start writes one unread reply into the root during the first builder session of c1.
+    - c1 builds and commits with no lead session before its commit. The first lead session starts after that commit, before any builder of c2, and its prompt holds the reply.
+    - With a one-checkpoint plan, the same reply written during its build gives no lead session, and the reply stays without `used_at`.
 
 ## Checkpoints
 
 ```json
 [
   {"id":"c1","title":"A reply is kept and shown","delivers":"The selected plan panel of every card has a Reply box. Send posts through the guarded POST /reply route, keeps the reply in plans/<id>.replies.json as one human touch, wakes the daemon, and the panel lists the replies oldest first with their time and whether a lead read them. A reply on a Needs answer card leaves the question open. selfwind status ends a plan's line with its replies and how many are not read yet.","use":["node","--test","--test-name-pattern","ticket reply entry","test/daemon-cmd.test.ts"],"status":"open","commit":null,"evidence":null},
-  {"id":"c2","title":"A reply reaches the lead","delivers":"A goal is planned with its replies as part of the goal. A Ready plan whose build has not begun is planned again from its goal and replies. A plan being built gets its unread replies through the lead at the start of its next checkpoint, without a restart of the running one.","use":["node","--test","--test-name-pattern","ticket reply ready","test/start.test.ts"],"status":"open","commit":null,"evidence":null}
+  {"id":"c2","title":"A reply reaches the lead","delivers":"A goal is planned with its replies as part of the goal. A Ready plan whose build has not begun is planned again from its goal and replies. A plan being built gets its unread replies through the lead at the start of its next checkpoint, without a restart of the running one.","use":["node","--test","--test-name-pattern","ticket reply carry entry","test/queue.test.ts"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
 ## How it runs
 
 1. **c1.** t1 starts first. t2 waits for it, because it imports `readReplies` and `boardReply` and its entry test posts to `POST /reply`. The `use` of c1 starts the real daemon in a temp home and posts a reply as the board page does.
-2. **c2.** t3 and t4 run side by side and share no file. Both read the replies through `src/replies.ts` from c1. The `use` of c2 carries a Ready plan with an unread reply, with a fake session starter.
+2. **c2.** t3 and t4 run side by side and share no file. Both read the replies through `src/replies.ts` from c1. The `use` of c2 starts the real `selfwind queue --one` in a temp home and a temp repo, on a Ready plan with an unread reply. Its PATH holds only the directory of `git`, so no `claude` can start. The output shows the plan going back to the lead with its kept goal.
 3. The driver runs the proof and the whole suite after each checkpoint, including `plans record` for the pins.
 4. This plan names no manual action: nothing in it needs a human.
 
@@ -356,6 +414,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
   {"id":"ticket-reply-kept","task":"t1","claim":"A reply is kept trimmed with its time at the end of plans/<id>.replies.json and logged as one human touch.","test":["node","--test","--test-name-pattern","ticket reply kept","test/replies.test.ts"],"mutation":{"file":"src/replies.ts","intent":"Put the new reply first in the list instead of last.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-blank","task":"t1","claim":"A reply of only white space is refused and writes nothing.","test":["node","--test","--test-name-pattern","ticket reply kept","test/replies.test.ts"],"mutation":{"file":"src/replies.ts","intent":"Let a reply of only white space through.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-used","task":"t1","claim":"Only the first count of replies is marked read, and the note counts the replies not read yet.","test":["node","--test","--test-name-pattern","ticket reply used","test/replies.test.ts"],"mutation":{"file":"src/replies.ts","intent":"Mark every unused reply used instead of only those among the first count.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ticket-reply-file","task":"t1","claim":"A replies file with a key other than text, at and used_at does not load.","test":["node","--test","--test-name-pattern","ticket reply file","test/replies.test.ts"],"mutation":{"file":"src/replies.ts","intent":"Accept a reply object that has a key other than text, at and used_at.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-board","task":"t1","claim":"A reply from the board is kept and wakes the daemon once, and a reply on a Needs answer plan leaves its question open.","test":["node","--test","--test-name-pattern","ticket reply board","test/boardreply.test.ts"],"mutation":{"file":"src/boardreply.ts","intent":"Leave out the wake call after the reply is kept.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-refused","task":"t1","claim":"A reply on a Shipped plan, an unknown plan, an unlisted repo, a wrong shape or a blank text is refused and writes nothing.","test":["node","--test","--test-name-pattern","ticket reply refused","test/boardreply.test.ts"],"mutation":{"file":"src/boardreply.ts","intent":"Accept a reply on a plan whose state is Shipped.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-route","task":"t1","claim":"POST /reply runs the reply handler behind the guard of the board page.","test":["node","--test","--test-name-pattern","ticket reply route","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Register the reply route as GET /reply instead of POST /reply.","find":"","replace":""},"status":"failed","evidence":null},
@@ -363,12 +422,14 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
   {"id":"ticket-reply-panel","task":"t2","claim":"The panel lists the replies last, oldest first, each with its time and whether a lead read it.","test":["node","--test","--test-name-pattern","ticket reply panel","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"List the replies newest first.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-panel-escape","task":"t2","claim":"The text of a reply is escaped in the panel.","test":["node","--test","--test-name-pattern","ticket reply panel","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Write the text of a reply into the panel without escaping it.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-box","task":"t2","claim":"The Reply box of the selected plan posts repo, plan and text to /reply with the page token and reloads the panel after an ok reply.","test":["node","--test","--test-name-pattern","ticket reply box","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Post the reply to /answer instead of /reply.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ticket-reply-box-stop","task":"t2","claim":"The submit of the Reply box stops at the form, so the answer listener of the panel never sees it.","test":["node","--test","--test-name-pattern","ticket reply box","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Remove the e.stopPropagation() call from the submit listener of the reply form.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-design","task":"t2","claim":"The Selected plan panel of the Board artboard has the replies list and the Reply box with its textarea.","test":["node","--test","--test-name-pattern","ticket reply design","test/board.test.ts"],"mutation":{"file":"design/project/Board.dc.html","intent":"Drop the textarea from the Reply box of the Selected plan panel.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-entry","task":"t2","claim":"Through the real daemon a reply posted as the board page posts it is kept and listed in the panel.","test":["node","--test","--test-name-pattern","ticket reply entry","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Start the board without the reply option, so POST /reply is not found.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-brief","task":"t3","claim":"The lead brief holds the replies after the goal inside a data fence.","test":["node","--test","--test-name-pattern","ticket reply brief","test/brief.test.ts"],"mutation":{"file":"src/brief.ts","intent":"Put the replies into the lead brief without a fence.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-goal","task":"t3","claim":"A goal is planned with its replies, and the accepted plan commits the replies marked read.","test":["node","--test","--test-name-pattern","ticket reply goal","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Hand the lead brief of a goal no replies.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-ready","task":"t3","claim":"A Ready plan whose build has not begun is planned again from its goal and its unread replies.","test":["node","--test","--test-name-pattern","ticket reply ready","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Leave out writing the goal file back for a Ready plan with unread replies.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"ticket-reply-built","task":"t3","claim":"A plan whose build has begun is not planned again for a reply.","test":["node","--test","--test-name-pattern","ticket reply built","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Leave the buildBegun check out of the test for planning a Ready plan again.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ticket-reply-built","task":"t3","claim":"A plan whose build has begun is not planned again for a reply.","test":["node","--test","--test-name-pattern","ticket reply built","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Delete '!buildBegun(root, planId) && ' from the if line in carry that writes the goal file back.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"ticket-reply-carry-entry","task":"t3","claim":"Through the real queue command a Ready plan with one unread reply gets its kept goal written back as its goal file for the lead.","test":["node","--test","--test-name-pattern","ticket reply carry entry","test/queue.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Change '.length > 0' to '.length > 1' in the if line in carry that writes the goal file back.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-checkpoint","task":"t4","claim":"An unread reply sends the next checkpoint to the lead before any build, with the reply in its prompt.","test":["node","--test","--test-name-pattern","ticket reply checkpoint","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Read no replies at the start of a checkpoint.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-once","task":"t4","claim":"A reply that reached the lead is marked read and gives no later checkpoint a re-plan.","test":["node","--test","--test-name-pattern","ticket reply once","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave the replies unmarked after their re-plan.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"ticket-reply-note","task":"t4","claim":"With no accepted re-plan the builders of the checkpoint get each reply as a note.","test":["node","--test","--test-name-pattern","ticket reply note","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Give the builders no note of the owner's replies.","find":"","replace":""},"status":"failed","evidence":null},
@@ -388,6 +449,7 @@ The reviewer checks these things:
 - `leadBrief` and `replanBrief` without replies give exactly the text of before. Replies are fenced as data in both.
 - Every pinned text under Read first still stands exactly once. In particular `for (const t of tasks) addNote(t.id,`, `log: d.log });`, `          changed();` and `'X-Selfwind-Token': token`.
 - The Board and Components artboards show the Replies list and the Reply box as the code does.
+- `ticket reply carry entry` starts no real session: its PATH holds only the directory of `git`.
 
 Hand over:
 
