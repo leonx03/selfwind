@@ -1956,3 +1956,55 @@ test('glance direction artboard: the Board artboard shows the direction view wit
   assert.equal(count('The evidence shows a fault, so no yes is needed.'), 1);
   assert.equal(count('Skip ahead'), 1);
 });
+
+test('glance direction view: the In and Out rows carry their marks, the recommended option is marked, and Cancel is the dir-x link', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'v4', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  const box = r.intakeList.kids[0];
+  assert.deepEqual(rowsOf(classed(box, 'dir-in')[0]).map((row: any) => row.kids[0].textContent), ['✓', '✓', '✓']);
+  assert.deepEqual(rowsOf(classed(box, 'dir-out')[0]).map((row: any) => row.kids[0].textContent), ['–', '–', '–']);
+  assert.equal(buttonNamed(box, '★ Board only').className, 'opt opt-rec');
+  assert.equal(buttonNamed(box, 'Both').className, 'opt');
+  assert.equal(buttonNamed(classed(box, 'dir-btns')[0], 'Cancel').className, 'dir-x');
+});
+
+test('glance direction edges: an idea over 120 characters with no space is cut at 120 and gets the ellipsis', async () => {
+  const r = boardRig();
+  const idea = 'x'.repeat(130);
+  await drawList(r, [intakeRec({ id: 'e8', idea, state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }) })]);
+  assert.equal(classed(r.intakeList.kids[0], 'dir-idea')[0].textContent, 'Your idea: “' + 'x'.repeat(120) + '…”');
+});
+
+test('glance direction edges: a block of a wrong type is left out without a throw, for out, doneWhen, evidence, parts and labels', async () => {
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'e9', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's', out: 'x', doneWhen: 'x', evidence: 'x', parts: 'x', labels: 'x' }) }),
+    intakeRec({ id: 'e10', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's', labels: { bug: 'yes', plans: '2' } }) }),
+  ]);
+  const wrong = r.intakeList.kids[0];
+  assert.equal(classed(wrong, 'dir-title')[0].textContent, 't');
+  assert.equal(classed(wrong, 'dir-out').length, 0);
+  assert.equal(classed(wrong, 'dir-check').length, 0);
+  assert.equal(classed(wrong, 'dir-refs').length, 0);
+  assert.equal(classed(wrong, 'dir-parts').length, 0);
+  assert.deepEqual(classed(wrong, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'waiting for your yes']);
+
+  const typed = r.intakeList.kids[1];
+  assert.deepEqual(classed(typed, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'waiting for your yes']);
+  assert.equal(classed(typed, 'chip-bug').length, 0);
+});
+
+test('glance direction pills: a correction that the board accepts clears the picks of its record', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'p2', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeList.kids[0], 'Correct it').listeners.click({});
+  const correct = r.intakeList.kids[0].kids.find((k: any) => k.className === 'correct');
+  correct.kids.find((k: any) => k.tag === 'textarea').value = 'use x';
+  buttonNamed(correct, 'Send').listeners.click({});
+  await settle();
+  const posts = r.intakePosts.filter((p: any) => p.url === '/intake/yes');
+  assert.deepEqual(JSON.parse(posts[0].init.body), { id: 'p2', correction: 'use x', choices: [{ point: 0, option: 1 }] });
+  const pressed = classed(r.intakeList.kids[0], 'opt').map((n: any) => n.getAttribute('aria-pressed'));
+  assert.deepEqual(pressed, ['false', 'false', 'false', 'false']);
+});
