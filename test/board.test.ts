@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import vm from 'node:vm';
-import { boardData, boardHtml, cardsOf, escapeHtml, pageHtml, progressOf, progressOfAsync, seatsHtml, titleOf } from '../src/board.ts';
+import { boardData, boardHtml, cardsOf, escapeHtml, numberOf, pageHtml, progressOf, progressOfAsync, seatsHtml, titleOf } from '../src/board.ts';
 import type { BoardData, BoardRepo, Card } from '../src/board.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
@@ -112,15 +112,15 @@ test('board lanes', () => {
   const sections = html.split('<section class="lane" ').slice(1);
   assert.equal(sections.length, 3);
   assert.ok(sections[0].includes('<article class="card" data-repo="/r/alpha" data-id="0001-a" data-state="Needs answer" tabindex="0">'));
-  assert.ok(sections[0].includes('<span class="chip chip-0">alpha</span> <span class="id">0001-a</span>'));
-  assert.ok(sections[0].includes('<h3 class="title">Alpha question</h3>'));
+  assert.ok(sections[0].includes('<p class="meta"><span class="chip chip-0">alpha</span></p>'));
+  assert.ok(sections[0].includes('<h3 class="title"><span class="plan-no">#1</span> Alpha question</h3>'));
   assert.ok(sections[0].includes('<p class="note">waits</p>'));
   assert.ok(sections[0].includes('<span class="count">1</span>'));
   assert.ok(sections[1].includes('<article class="card" data-repo="/r/alpha" data-id="0002-b" data-state="Ready" tabindex="0">'));
-  assert.ok(sections[1].includes('<h3 class="title">Beta ready</h3>'));
+  assert.ok(sections[1].includes('<h3 class="title"><span class="plan-no">#2</span> Beta ready</h3>'));
   assert.ok(sections[1].includes('<span class="count">1</span>'));
   assert.ok(sections[2].includes('<article class="card" data-repo="/r/beta" data-id="0003-c" data-state="Building" tabindex="0">'));
-  assert.ok(sections[2].includes('<span class="chip chip-1">beta</span> <span class="id">0003-c</span>'));
+  assert.ok(sections[2].includes('<p class="meta"><span class="chip chip-1">beta</span></p>'));
   assert.ok(sections[2].includes('<p class="note">branch</p>'));
   assert.ok(sections[2].includes('<span class="count">1 at a time · 1</span>'));
 
@@ -1049,7 +1049,7 @@ test('board intake script', async () => {
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'started', plans: ['0040-a', '0041-b'] })] };
   r.run.listIntakes();
   await settle();
-  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Started 0040-a, 0041-b: the new cards are in Ready.'));
+  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Started #40, #41: the new cards are in Ready.'));
   const dismissBefore = posted('/intake/cancel').length;
   btn(r.intakeList.kids[0], 'Dismiss').listeners.click({});
   await settle();
@@ -1312,7 +1312,7 @@ test('priority board: a card shows the bug mark and the priority', () => {
 
     const shelf = [{ path: root, name: 'x', problem: null }];
     const html = boardHtml(data(shelf, cards), null);
-    assert.ok(html.includes('<span class="id">0001-a</span> <span class="chip chip-bug">bug · high</span></p>'));
+    assert.ok(html.includes(`<span class="chip chip-0">${escapeHtml(basename(root))}</span> <span class="chip chip-bug">bug · high</span></p>`));
     assert.equal(html.split('chip-bug').length - 1, 1);
 
     const plainCard = { ...cards[1] };
@@ -1338,7 +1338,7 @@ test('priority board: a card shows the bug mark and the priority', () => {
 test('board card chips', () => {
   const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
   const marked = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: 'bug, high' })]), null);
-  assert.ok(marked.includes('<span class="id">0001-a</span> <span class="chip chip-bug">bug · high</span></p>'));
+  assert.ok(marked.includes('<span class="chip chip-0">alpha</span> <span class="chip chip-bug">bug · high</span></p>'));
 
   const angle = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '<b>' })]), null);
   assert.ok(angle.includes('<span class="chip chip-bug">&lt;b&gt;</span></p>'));
@@ -1651,4 +1651,81 @@ test('board progress of a branch that cannot be read is null', async () => {
   } finally {
     rmSync(r, { recursive: true, force: true });
   }
+});
+
+test('short names card: a card shows no plan id and its label row holds no number', () => {
+  const html = boardHtml(data([{ path: '/r/alpha', name: 'alpha', problem: null }], [card('/r/alpha', '0044-attach-a-repo-from-the-board-today-a', 'Ready', { title: 'Attach a repo from the board', mark: 'bug, high' })]), null);
+  const start = html.indexOf('<article class="card"');
+  const openEnd = html.indexOf('>', start) + 1;
+  const openTag = html.slice(start, openEnd);
+  const body = html.slice(openEnd, html.indexOf('</article>', openEnd));
+  assert.equal(body.includes('0044-attach'), false);
+  assert.equal(body.includes('class="id"'), false);
+  const metaStart = body.indexOf('<p class="meta">');
+  const meta = body.slice(metaStart, body.indexOf('</p>', metaStart) + 4);
+  assert.equal(meta.includes('#44'), false);
+  assert.equal(meta.includes('plan-no'), false);
+  assert.ok(openTag.includes('data-id="0044-attach-a-repo-from-the-board-today-a"'));
+  assert.equal(openTag.includes('title='), false);
+});
+
+test('short names number: numberOf drops leading zeros and needs a leading number', () => {
+  assert.equal(numberOf('0044-x'), '#44');
+  assert.equal(numberOf('0-x'), '#0');
+  assert.equal(numberOf('x-1'), null);
+  assert.equal(numberOf('44'), null);
+});
+
+test('short names title: the title line starts with the number', () => {
+  const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const numbered = boardHtml(data(alpha, [card('/r/alpha', '0044-attach-a-repo-from-the-board-today-a', 'Ready', { title: 'Attach a repo from the board' })]), null);
+  assert.ok(numbered.includes('<h3 class="title"><span class="plan-no">#44</span> Attach a repo from the board</h3>'));
+  const plain = boardHtml(data(alpha, [card('/r/alpha', 'plain', 'Ready', { title: 'T' })]), null);
+  assert.ok(plain.includes('<h3 class="title">T</h3>'));
+  const angle = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { title: '<b>x</b>' })]), null);
+  assert.ok(angle.includes('<h3 class="title"><span class="plan-no">#1</span> &lt;b&gt;x&lt;/b&gt;</h3>'));
+  assert.equal(angle.includes('<b>'), false);
+});
+
+test('short names labels: a chip never breaks and the row wraps whole labels', () => {
+  const lines = pageHtml('tok').split('\n');
+  const chip = lines.filter((l) => l.startsWith('.chip {'));
+  assert.equal(chip.length, 1);
+  assert.ok(chip[0].includes('white-space: nowrap;'));
+  assert.equal(lines.filter((l) => l === '.meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; }').length, 1);
+  assert.equal(lines.filter((l) => l.startsWith('.plan-no {')).length, 1);
+});
+
+test('short names intake: a started intake names its plans by number', async () => {
+  const r = boardRig();
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\r', name: 'r' }], intakes: [intakeRec({ id: 'b3', state: 'started', plans: ['0048-a', 'x'] })] };
+  r.run.listIntakes();
+  await settle();
+  const kids = r.intakeList.kids[0].kids;
+  assert.ok(kids.some((k: any) => k.textContent === 'Started #48, x: the new cards are in Ready.'));
+  assert.ok(kids.every((k: any) => k.innerHTML === ''));
+});
+
+test('short names design: the artboards show no id on a card and #number before the card and panel titles', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  assert.equal(board.includes('>{{ item.id }}</span>'), false);
+  assert.equal(board.split('>{{ item.num }}</span> {{ item.title }}</span>').length - 1, 3);
+  assert.equal(board.split('>{{ sel.num }}</span> {{ sel.title }}</span>').length - 1, 1);
+  assert.ok(board.split('display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap').length - 1 >= 3);
+  const chips = [...board.matchAll(/<span style="([^"]*)">\{\{ item\.(repo|bugLabel) \}\}<\/span>/g)];
+  assert.ok(chips.length >= 6);
+  for (const m of chips) assert.ok(m[1].includes('white-space: nowrap'), m[0]);
+
+  const comp = readFileSync(new URL('../design/project/Components.dc.html', import.meta.url), 'utf8');
+  const sec = comp.slice(comp.indexOf('>Cards</span>'), comp.indexOf('The shadow tells the lane'));
+  assert.equal(sec.includes('>0043-attach-from-board<'), false);
+  assert.equal(sec.includes('>0041<'), false);
+  assert.equal(sec.includes('>0040<'), false);
+  assert.ok(sec.includes('>#43</span> Attach a repo from the board</span>'));
+  assert.ok(sec.includes('>#41</span> One red suite run reverts or stops a plan</span>'));
+  assert.ok(sec.includes('>#40</span> A model limit blocks the whole seat</span>'));
+  assert.equal(sec.split('display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap').length - 1, 3);
+  const styled = [...sec.matchAll(/style="([^"]*)"/g)].map((m) => m[1]).filter((st) => st.includes('border-radius: 6px; padding: 2px 7px'));
+  assert.ok(styled.length >= 1);
+  for (const st of styled) assert.ok(st.includes('white-space: nowrap'), st);
 });

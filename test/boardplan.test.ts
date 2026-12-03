@@ -125,7 +125,7 @@ test('plan panel numbers', async () => {
     assert.ok(panel.body.includes('data-num="sessions">2<'));
     assert.ok(panel.body.includes('wall clock in sessions'));
     assert.ok(panel.body.includes('title="The wall time of its sessions added up. Sessions that ran side by side each count."'));
-    assert.ok(panel.body.includes('<h2 class="plan-title">Plan planof</h2>'));
+    assert.ok(panel.body.includes('<h2 class="plan-title"><span class="plan-no">#1</span> Plan planof</h2>'));
     assert.ok(panel.body.includes(`<p class="plan-meta"><span class="repo">${escapeHtml(root)}</span> <span class="id">0001-a</span> <span class="lane">Ready</span></p>`));
     assert.ok(panel.body.includes('a&amp;b'));
     assert.equal(panel.body.includes('a&b'), false);
@@ -216,7 +216,7 @@ test('plan panel text', async () => {
     planFile(root, '0001-a', planText);
     const p1 = await planPanel(home, root, '0001-a');
     assert.equal(p1.status, 200);
-    assert.ok(p1.body.includes('<h2 class="plan-title">&lt;b&gt;a&lt;/b&gt; &amp; co</h2>'));
+    assert.ok(p1.body.includes('<h2 class="plan-title"><span class="plan-no">#1</span> &lt;b&gt;a&lt;/b&gt; &amp; co</h2>'));
     assert.ok(p1.body.includes('<li data-status="open"><span class="id">c1</span> Check &lt;i&gt;c1&lt;/i&gt; &amp; co <span class="cp-state">open</span></li>'));
     assert.ok(p1.body.includes('Ship &lt;b&gt;it&lt;/b&gt; &amp; <code>&lt;u&gt;</code> &lt;script&gt;alert(1)&lt;/script&gt;'));
     assert.ok(p1.body.includes('<li>&lt;img src=x onerror=alert(1)&gt;</li>'));
@@ -367,3 +367,22 @@ test('plan panel quick', async () => {
 function shippedPlanFile(root: string, id: string, commit: string): void {
   planFile(root, id, planOf([true, true, true]).replace(/abc1234/g, commit));
 }
+
+test('short names panel: the panel title shows the number, a plan without one shows the title alone, and the meta line keeps the id', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0044-a', planOf([false]));
+    planFile(root, 'plain', planOf([false]));
+    const numbered = await planPanel(home, root, '0044-a');
+    assert.ok(numbered.body.includes('<h2 class="plan-title"><span class="plan-no">#44</span> Plan planof</h2>'));
+    assert.ok(numbered.body.includes('<span class="id">0044-a</span>'));
+    const plain = await planPanel(home, root, 'plain');
+    assert.ok(plain.body.includes('<h2 class="plan-title">Plan planof</h2>'));
+    assert.equal(plain.body.includes('plan-no'), false);
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
