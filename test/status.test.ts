@@ -622,3 +622,24 @@ async function withRepoAsync(fn: (dir: string) => Promise<void>): Promise<void> 
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test('ticket reply status: a plan with replies ends its line with the count and the replies not read yet, and a broken replies file says so', () => {
+  withRepo((dir) => {
+    writePlans(dir, {
+      'r-two.goal.txt': 'Do it.\n',
+      'r-two.replies.json': JSON.stringify([{ text: 'a', at: 1, used_at: 2 }, { text: 'b', at: 3 }]),
+      'r-none.goal.txt': 'Do it.\n',
+      'r-bad.goal.txt': 'Do it.\n',
+      'r-bad.replies.json': '{',
+    });
+    const r = spawnSync(process.execPath, [CLI, 'status'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const lines = r.stdout.split('\n');
+    assert.ok(lines.includes('Ready        r-two (no plan yet) · 2 replies, 1 not read yet'), r.stdout);
+    assert.ok(lines.includes('Ready        r-none (no plan yet)'), r.stdout);
+    assert.ok(
+      lines.includes('Ready        r-bad (no plan yet) · replies do not read: cannot read plans/r-bad.replies.json: replies file is not JSON'),
+      r.stdout,
+    );
+  });
+});

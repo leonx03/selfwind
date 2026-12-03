@@ -130,7 +130,7 @@ test('plan panel numbers', async () => {
     assert.ok(panel.body.includes('data-num="sessions">2<'));
     assert.ok(panel.body.includes('wall clock in sessions'));
     assert.ok(panel.body.includes('title="The wall time of its sessions added up. Sessions that ran side by side each count."'));
-    assert.ok(panel.body.includes('<h2 class="plan-title">#1 Plan planof</h2>'));
+    assert.ok(panel.body.includes('<h2 class="plan-title"><span class="plan-no">#1</span> Plan planof</h2>'));
     assert.ok(panel.body.includes(`<p class="plan-meta"><span class="repo">${escapeHtml(root)}</span> <span class="id">0001-a</span> <span class="lane">Ready</span></p>`));
     assert.ok(panel.body.includes('a&amp;b'));
     assert.equal(panel.body.includes('a&b'), false);
@@ -221,7 +221,7 @@ test('plan panel text', async () => {
     planFile(root, '0001-a', planText);
     const p1 = await planPanel(home, root, '0001-a');
     assert.equal(p1.status, 200);
-    assert.ok(p1.body.includes('<h2 class="plan-title">#1 &lt;b&gt;a&lt;/b&gt; &amp; co</h2>'));
+    assert.ok(p1.body.includes('<h2 class="plan-title"><span class="plan-no">#1</span> &lt;b&gt;a&lt;/b&gt; &amp; co</h2>'));
     assert.ok(p1.body.includes('<li data-status="open"><span class="id">c1</span> Check &lt;i&gt;c1&lt;/i&gt; &amp; co <span class="cp-state">open</span></li>'));
     assert.ok(p1.body.includes('Ship &lt;b&gt;it&lt;/b&gt; &amp; <code>&lt;u&gt;</code> &lt;script&gt;alert(1)&lt;/script&gt;'));
     assert.ok(p1.body.includes('<li>&lt;img src=x onerror=alert(1)&gt;</li>'));
@@ -374,6 +374,143 @@ function shippedPlanFile(root: string, id: string, commit: string): void {
   planFile(root, id, planOf([true, true, true]).replace(/abc1234/g, commit));
 }
 
+test('short names panel: the panel title shows the number, a plan without one shows the title alone, and the meta line keeps the id', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0044-a', planOf([false]));
+    planFile(root, 'plain', planOf([false]));
+    const numbered = await planPanel(home, root, '0044-a');
+    assert.ok(numbered.body.includes('<h2 class="plan-title"><span class="plan-no">#44</span> Plan planof</h2>'));
+    assert.ok(numbered.body.includes('<span class="id">0044-a</span>'));
+    const plain = await planPanel(home, root, 'plain');
+    assert.ok(plain.body.includes('<h2 class="plan-title">Plan planof</h2>'));
+    assert.equal(plain.body.includes('plan-no'), false);
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('ticket reply panel: the replies stand last, oldest first, with their time, state and read mark, escaped, also after the from line of a plan with no plan and no goal file, and none means no section', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0001-a', planOf([false]));
+    writeFileSync(join(root, 'plans', '0001-a.replies.json'), JSON.stringify([
+      { text: 'Keep the old name.', at: Date.UTC(2026, 11, 3, 10, 0), used_at: Date.UTC(2026, 11, 3, 10, 5) },
+      { text: '<b>x</b> & y', at: Date.UTC(2026, 11, 3, 11, 0) },
+    ]));
+    const a = await planPanel(home, root, '0001-a');
+    assert.equal(a.status, 200);
+    assert.ok(a.body.includes('2026-12-03 10:00 UTC · read by the lead'), a.body);
+    assert.ok(a.body.includes('2026-12-03 11:00 UTC · waiting for the lead'), a.body);
+    assert.ok(a.body.indexOf('read by the lead') < a.body.indexOf('waiting for the lead'), a.body);
+    assert.ok(a.body.includes('&lt;b&gt;x&lt;/b&gt; &amp; y'), a.body);
+    assert.equal(a.body.includes('<b>x</b>'), false, a.body);
+    assert.deepEqual([...a.body.matchAll(/class="reply-item" data-read="(yes|no)"/g)].map((m) => m[1]), ['yes', 'no']);
+    const md = a.body.indexOf('<div class="md">');
+    const section = a.body.indexOf('<section class="replies"');
+    assert.ok(md >= 0 && section > md, a.body);
+    assert.ok(a.body.endsWith('</section>'), a.body);
+
+    // A plan known only by its questions file and its replies file: the replies stand after the from line.
+    writeFileSync(join(root, 'plans', '0002-b.questions.json'), JSON.stringify([
+      { id: 'q1', question: 'Which?', recommendation: 'Left', answer: null, asked_at: 0, answered_at: null },
+    ]));
+    writeFileSync(join(root, 'plans', '0002-b.replies.json'), JSON.stringify([{ text: 'Add a test.', at: Date.UTC(2026, 11, 3, 12, 0) }]));
+    const b = await planPanel(home, root, '0002-b');
+    assert.ok(b.body.includes('<p class="from">no plan and no goal file</p>'), b.body);
+    assert.ok(b.body.indexOf('<section class="replies"') > b.body.indexOf('no plan and no goal file'), b.body);
+
+    // A plan with no replies file has no section.
+    planFile(root, '0003-c', planOf([false]));
+    const c = await planPanel(home, root, '0003-c');
+    assert.equal(c.body.includes('class="replies"'), false, c.body);
+
+    // A replies file that does not read says why.
+    planFile(root, '0004-d', planOf([false]));
+    writeFileSync(join(root, 'plans', '0004-d.replies.json'), 'not json');
+    const d = await planPanel(home, root, '0004-d');
+    assert.ok(d.body.includes('The replies do not read:'), d.body);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('board image panel: the goal images stand before the plan text and each reply\'s images in its item, as links to the full image through /attachment, escaped, and a plan without images has neither', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0001-a', planOf([false]));
+    const folder = join(root, '.selfwind', 'attachments', '0001-a');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'goal-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const at = Date.UTC(2026, 11, 3, 10, 0);
+    writeFileSync(join(folder, `reply-${at}-1.png`), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(join(root, 'plans', '0001-a.replies.json'), JSON.stringify([{ text: '<b>x</b> & y', at }]));
+
+    const a = await planPanel(home, root, '0001-a');
+    assert.equal(a.status, 200);
+    const enc = encodeURIComponent(root);
+    const goalSrc = `/attachment?repo=${enc}&amp;id=0001-a&amp;name=goal-1.png`;
+    assert.ok(a.body.includes(`<a class="thumb" href="${goalSrc}" target="_blank" rel="noopener"><img src="${goalSrc}" alt="goal-1.png" loading="lazy"></a>`), a.body);
+    const goal = a.body.indexOf('<section class="images" aria-label="Images of the goal">');
+    assert.ok(goal >= 0 && goal < a.body.indexOf('<div class="md">'), a.body);
+
+    const replySrc = `/attachment?repo=${enc}&amp;id=0001-a&amp;name=reply-${at}-1.png`;
+    assert.ok(a.body.includes(`<img src="${replySrc}" alt="reply-${at}-1.png" loading="lazy">`), a.body);
+    const meta = a.body.indexOf('class="reply-meta"');
+    const shots = a.body.indexOf('<p class="reply-images">');
+    const text = a.body.indexOf('<p class="reply-text">');
+    assert.ok(meta >= 0 && meta < shots && shots < text, a.body);
+    assert.ok(a.body.includes('&lt;b&gt;x&lt;/b&gt; &amp; y'), a.body);
+    assert.equal(a.body.includes('<b>x</b>'), false, a.body);
+
+    // A plan without images has neither the goal section nor reply images.
+    planFile(root, '0002-b', planOf([false]));
+    const b = await planPanel(home, root, '0002-b');
+    assert.equal(b.status, 200);
+    assert.equal(b.body.includes('class="images"'), false, b.body);
+    assert.equal(b.body.includes('reply-images'), false, b.body);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('board image panel: a goal with images and no plan or goal file shows them after the from line and before the replies', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    const folder = join(root, '.selfwind', 'attachments', '0003-c');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'goal-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const at = Date.UTC(2026, 11, 3, 12, 0);
+    // No plan file and no goal file: the questions file alone puts the plan on the board.
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, 'plans', '0003-c.questions.json'), '[]');
+    writeFileSync(join(root, 'plans', '0003-c.replies.json'), JSON.stringify([{ text: 'Keep it.', at }]));
+
+    const c = await planPanel(home, root, '0003-c');
+    assert.equal(c.status, 200);
+    const from = c.body.indexOf('<p class="from">no plan and no goal file</p>');
+    const images = c.body.indexOf('<section class="images" aria-label="Images of the goal">');
+    const replies = c.body.indexOf('<section class="replies"');
+    assert.ok(from >= 0 && from < images && images < replies, c.body);
+    assert.ok(c.body.includes('alt="goal-1.png" loading="lazy"></a>'), c.body);
+    assert.equal(c.body.includes('<div class="md">'), false, c.body);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // A plan on main with every checkpoint open, and the plan with the given checkpoints done on its branch, as a work run leaves it.
 function onBranch(root: string, id: string, done: boolean[]): void {
   const base = git(root, ['symbolic-ref', '--short', 'HEAD']).trim();
@@ -413,7 +550,7 @@ test('glance panel: a red suite shows the steps, the failing tests, the numbers,
 
     const panel = await planPanel(home, root, '0044-a');
     assert.equal(panel.status, 200);
-    assert.ok(panel.body.includes('<h2 class="plan-title">#44 Plan planof</h2>'));
+    assert.ok(panel.body.includes('<h2 class="plan-title"><span class="plan-no">#44</span> Plan planof</h2>'));
     assert.ok(panel.body.includes('<span class="step" data-step="done">c1 done</span>'));
     assert.ok(panel.body.includes('<span class="step" data-step="done">c2 done</span>'));
     assert.ok(panel.body.includes('data-step="red">suite red<'));

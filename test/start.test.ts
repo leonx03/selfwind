@@ -12,6 +12,7 @@ import type { Config } from '../src/config.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
 import { writeRepos } from '../src/repos.ts';
+import { readReplies, writeReplies } from '../src/replies.ts';
 import { loadPlan } from '../src/plan.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
@@ -354,7 +355,7 @@ test('gate answer: an answer in words approves nothing, an accepted gate questio
 
 test('planIdFor starts at 0001 when there is no plans directory', async () => {
   await withDir(async (dir) => {
-    assert.equal(planIdFor(dir, 'Add a version command that prints the version from package.json'), '0001-add-a-version-command-that-prints-the');
+    assert.equal(planIdFor(dir, 'Add a version command that prints the version from package.json'), '0001-add-version-command-prints');
     assert.equal(planIdFor(dir, '!!!'), '0001-plan');
   });
 });
@@ -370,7 +371,67 @@ test('planIdFor is one more than the highest number in plans, whatever the name 
 test('planIdFor cuts the slug at 40 characters and takes the first word of a long goal', async () => {
   await withDir(async (dir) => {
     assert.equal(planIdFor(dir, 'a'.repeat(50)), `0001-${'a'.repeat(40)}`);
-    assert.equal(planIdFor(dir, '  Fix: the BUG!  '), '0001-fix-the-bug');
+    assert.equal(planIdFor(dir, '  Fix: the BUG!  '), '0001-fix');
+  });
+});
+
+test('short id words: a slug holds at most 4 meaningful words', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Publish selfwind to npm and pypi when a tag is pushed'), '0001-publish-selfwind-npm-pypi');
+    assert.equal(planIdFor(dir, 'Give the planner a deadline of its own'), '0001-give-planner-deadline-own');
+  });
+});
+
+test('short id filler: filler words never stand in a slug', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Attach a repo from the board. Today a plan id is long'), '0001-attach-repo-board');
+    assert.equal(planIdFor(dir, 'The a of'), '0001-plan');
+  });
+});
+
+test('short id sentence: the slug comes from the first sentence only', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Short plan names. Today a plan id is the number'), '0001-short-plan-names');
+    assert.equal(planIdFor(dir, 'Board part 3 of 5: new goal from the page'), '0001-board-part-3-5');
+  });
+});
+
+test('short id first cut: the cut is at whichever of a colon or a full stop comes first', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Rename the flag. Reason: old'), '0001-rename-flag');
+    assert.equal(planIdFor(dir, 'Board part 3: new goal. More'), '0001-board-part-3');
+  });
+});
+
+test('short id squeeze: a line break counts as a space before the cut', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Add a cache.\nKeep it warm'), '0001-add-cache');
+  });
+});
+
+test('short id length: a slug stays within 40 characters', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Internationalization accessibility documentation configuration'), '0001-internationalization-accessibility');
+  });
+});
+
+test('short id bug: a bug goal\'s slug starts with bug', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Bug: the selected plan panel has no gap'), '0001-bug-selected-plan-panel');
+    assert.equal(planIdFor(dir, 'Bug: the'), '0001-bug');
+  });
+});
+
+test('short id entry: the start command gives a new plan a short id', async () => {
+  await withDir(async (dir) => {
+    await withHome(async (home) => {
+      mkdirSync(join(home, '.selfwind'), { recursive: true });
+      writeFileSync(join(home, '.selfwind', 'seats.json'), '{');
+      const r = cliAt(dir, home, ['start', 'Publish selfwind to npm and pypi when a tag is pushed']);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, 'plan 0001-publish-selfwind-npm-pypi\nready 0001-publish-selfwind-npm-pypi: selfwind queue carries it on\n');
+      assert.equal(existsSync(join(dir, 'plans/0001-publish-selfwind-npm-pypi.goal.txt')), true);
+    });
   });
 });
 
@@ -843,10 +904,10 @@ test('start records: the goal is written down, the plan id is logged and nothing
     writeFileSync(join(dir, 'selfwind.config.json'), '{');
     const lines: string[] = [];
     const r = await startGoal({ root: dir, goal: '  Add a thing  ', log: (line) => { lines.push(line); } });
-    assert.deepEqual(r, { plan: '0001-add-a-thing' });
-    assert.equal(readFileSync(join(dir, 'plans/0001-add-a-thing.goal.txt'), 'utf8'), 'Add a thing\n');
-    assert.deepEqual(lines, ['plan 0001-add-a-thing']);
-    assert.deepEqual(readdirSync(join(dir, 'plans')), ['0001-add-a-thing.goal.txt']);
+    assert.deepEqual(r, { plan: '0001-add-thing' });
+    assert.equal(readFileSync(join(dir, 'plans/0001-add-thing.goal.txt'), 'utf8'), 'Add a thing\n');
+    assert.deepEqual(lines, ['plan 0001-add-thing']);
+    assert.deepEqual(readdirSync(join(dir, 'plans')), ['0001-add-thing.goal.txt']);
     assert.equal(existsSync(join(dir, '.selfwind')), false);
   });
 });
@@ -858,8 +919,8 @@ test('the start command writes the goal down, prints two lines and exits 0', asy
       writeFileSync(join(home, '.selfwind', 'seats.json'), '{');
       const r = cliAt(dir, home, ['start', 'Add a thing']);
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, 'plan 0001-add-a-thing\nready 0001-add-a-thing: selfwind queue carries it on\n');
-      assert.equal(existsSync(join(dir, 'plans/0001-add-a-thing.goal.txt')), true);
+      assert.equal(r.stdout, 'plan 0001-add-thing\nready 0001-add-thing: selfwind queue carries it on\n');
+      assert.equal(existsSync(join(dir, 'plans/0001-add-thing.goal.txt')), true);
       assert.equal(existsSync(join(dir, '.selfwind')), false);
     });
   });
@@ -886,8 +947,8 @@ test('start tells the daemon: the goal is written down and the daemon is knocked
       try {
         const r = await spawnStart(['start', 'Add a thing'], dir, home);
         assert.equal(r.code, 0, r.stderr);
-        assert.equal(r.stdout, 'plan 0001-add-a-thing\nready 0001-add-a-thing: the daemon carries it on\n');
-        assert.equal(existsSync(join(dir, 'plans/0001-add-a-thing.goal.txt')), true);
+        assert.equal(r.stdout, 'plan 0001-add-thing\nready 0001-add-thing: the daemon carries it on\n');
+        assert.equal(existsSync(join(dir, 'plans/0001-add-thing.goal.txt')), true);
         assert.equal(knocks, 1);
       } finally {
         await holder.close();
@@ -905,7 +966,7 @@ test('start unlisted: a daemon that does not know this directory is said', async
       try {
         const r = await spawnStart(['start', 'Add a thing'], dir, home);
         assert.equal(r.code, 0, r.stderr);
-        assert.equal(r.stdout.split('\n')[1], 'ready 0001-add-a-thing: a daemon runs, but this repo is not on its list: selfwind repos add');
+        assert.equal(r.stdout.split('\n')[1], 'ready 0001-add-thing: a daemon runs, but this repo is not on its list: selfwind repos add');
         assert.equal(knocks, 1);
       } finally {
         await holder.close();
@@ -1414,5 +1475,150 @@ test('priority kept: the priority file is committed with the plan and outlives a
     assert.equal('error' in reverted, false);
     assert.equal(readFileSync(join(root, `plans/${id}.priority`), 'utf8'), 'high\n');
     assert.deepEqual(markOf(root, id), { bug: true, high: true });
+  });
+});
+
+// A kept goal of a plan, written where the accept of a plan keeps it.
+function keepGoalText(root: string, planId: string, text: string): void {
+  mkdirSync(join(root, '.selfwind', 'goals'), { recursive: true });
+  writeFileSync(join(root, '.selfwind', 'goals', `${planId}.txt`), `${text}\n`);
+}
+
+const planCommit = (root: string, id: string): string => git(root, ['log', '-1', '--format=%H', `--grep=selfwind: plan ${id}`]).trim();
+
+test('ticket reply goal: a goal is planned with all its replies, read ones too, and the accepted plan commits the replies marked read', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()]);
+    const { plan: id } = await startGoal({ root, goal: 'Add a thing' });
+    writeReplies(root, id, [{ text: 'Old reply.', at: 1, used_at: 2 }, { text: 'New reply.', at: 3 }]);
+    const result = await carry({ root, planId: id, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const prompt = leadCalls(h)[0].prompt;
+    assert.ok(prompt.includes('Old reply.') && prompt.includes('New reply.'));
+    const commit = planCommit(root, id);
+    const kept = JSON.parse(git(root, ['show', `${commit}:plans/${id}.replies.json`]));
+    assert.equal(kept[0].used_at, 2);
+    assert.equal(typeof kept[1].used_at, 'number');
+  });
+});
+
+test('ticket reply ready: a Ready plan whose build has not begun is planned again from its kept goal and its unread replies', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    keepGoalText(root, 'p1', 'Kept goal of p1.');
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const h = harness([planOne()]);
+    const result = await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const prompt = leadCalls(h)[0].prompt;
+    assert.ok(prompt.includes('Kept goal of p1.') && prompt.includes('Also do X.'));
+    assert.ok(planCommit(root, 'p1') !== '');
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(typeof readReplies(root, 'p1')[0].used_at, 'number');
+  });
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const h = harness([planOne()]);
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.ok(leadCalls(h)[0].prompt.includes('Test goal.'));
+  });
+});
+
+test('ticket reply built: a plan whose build has begun is not planned again, and its goal file is not written', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    git(root, ['branch', 'selfwind/p1']);
+    keepGoalText(root, 'p1', 'Kept goal of p1.');
+    writeReplies(root, 'p1', [{ text: 'Late reply.', at: 5 }]);
+    const h = harness([]);
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(read(ledgerFile(root)).some((e) => e.kind === 'session' && e.role === 'planner'), false);
+    assert.equal(h.calls.some((c) => c.role === 'lead' && c.prompt.includes('# Lead brief')), false);
+  });
+});
+
+test('ticket reply parks: when the planning again parks on questions, the plan and the goal file stay, the reply stays unread, and the carry after the answer plans again', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    keepGoalText(root, 'p1', 'Kept goal of p1.');
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const before = readFileSync(join(root, 'plans/p1.md'), 'utf8');
+    const h = harness([questionJson('q1'), planOne()]);
+    const parked = await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.equal(parked.state, 'parked');
+    assert.equal(readFileSync(join(root, 'plans/p1.md'), 'utf8'), before);
+    assert.equal(readFileSync(join(root, goalFile('p1')), 'utf8').trim(), 'Kept goal of p1.');
+    assert.equal(readReplies(root, 'p1')[0].used_at, undefined);
+
+    const answered = await answerAndCarry({ root, planId: 'p1', questionId: 'q1', text: 'split it in two', ...depsOf(h, s.config, []) });
+    assert.deepEqual(answered, { state: 'shipped' });
+    const prompt = leadCalls(h)[1].prompt;
+    assert.ok(prompt.includes('Also do X.') && prompt.includes('split it in two'));
+    assert.equal(typeof readReplies(root, 'p1')[0].used_at, 'number');
+  });
+});
+
+test('ticket reply needs answer: a reply never unparks a plan with an open question', async () => {
+  const s = settings();
+  const open = { id: 'q1', question: 'Which?', recommendation: 'A', answer: null, asked_at: 1, answered_at: null };
+  await withRepo({ ...s.files, 'plans/p1.md': planOne(), 'plans/p1.questions.json': JSON.stringify([open]) }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const h = harness([]);
+    const result = await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.equal(result.state, 'parked');
+    assert.equal(h.calls.length, 0);
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(readReplies(root, 'p1')[0].used_at, undefined);
+  });
+});
+
+test('ticket reply none: a Ready plan without unread replies is not planned again, and a goal file that stands is not written over', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'Old one.', at: 1, used_at: 2 }]);
+    const h = harness([]);
+    const lines: string[] = [];
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, lines) });
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(h.calls.some((c) => c.role === 'lead'), false);
+    assert.equal(read(ledgerFile(root)).some((e) => e.kind === 'session' && e.role === 'planner'), false);
+    assert.equal(lines.includes('replan p1: replies'), false);
+  });
+  await withRepo({ ...s.files, 'plans/p1.md': planOne(), 'plans/p1.goal.txt': 'Other text.\n' }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'New one.', at: 5 }]);
+    const h = harness([planOne()]);
+    const lines: string[] = [];
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, lines) });
+    assert.equal(lines.includes('replan p1: replies'), false);
+    assert.ok(leadCalls(h)[0].prompt.includes('Other text.'));
+  });
+});
+
+test('board image goal file: startGoal with images copies them as goal-1 and goal-2 into the plan\'s attachments folder and writes the goal file once with the Image lines, and without images writes the goal as before', async () => {
+  await withDir(async (dir) => {
+    const src = join(dir, 'src');
+    mkdirSync(src);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(8)]);
+    const one = join(src, 'idea-1.png');
+    const two = join(src, 'idea-2.jpg');
+    writeFileSync(one, png);
+    writeFileSync(two, jpeg);
+    const { plan } = await startGoal({ root: dir, goal: '  Add a thing  ', images: [one, two] });
+    assert.equal(plan, '0001-add-thing');
+    const kept = join(dir, '.selfwind', 'attachments', plan);
+    assert.deepEqual(readFileSync(join(kept, 'goal-1.png')), png);
+    assert.deepEqual(readFileSync(join(kept, 'goal-2.jpg')), jpeg);
+    assert.equal(
+      readFileSync(join(dir, goalFile(plan)), 'utf8'),
+      `Add a thing\n\nImage: ${join(kept, 'goal-1.png')}\nImage: ${join(kept, 'goal-2.jpg')}\n`,
+    );
+
+    const bare = await startGoal({ root: dir, goal: 'Another thing', images: [] });
+    assert.equal(bare.plan, '0002-another-thing');
+    assert.equal(readFileSync(join(dir, goalFile(bare.plan)), 'utf8'), 'Another thing\n');
+    assert.equal(existsSync(join(dir, '.selfwind', 'attachments', bare.plan)), false);
   });
 });

@@ -376,3 +376,7 @@ The differences from the prototype that this plan leaves alone, on purpose:
 - **The lane in the plan panel and in `selfwind status`.** Both still say Ready for a plan that is being planned. Only the board card moves it to Building, because only the board reads the builder line. Moving the others would mean a change to `status.ts`, which a later goal can make.
 
 Next: goal 0043, the design system for agents, and goal 0044, attach a repo from the board.
+
+## Replaced
+
+- board-card-chips, replaced by 0048-short-plan-names-today-a-plan-id-is-the: A marked card carries its mark as one coral chip in its label row after the repo chip, and the row shows no plan id.

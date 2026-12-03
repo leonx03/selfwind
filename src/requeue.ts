@@ -51,7 +51,7 @@ function goalSection(text: string): string | null {
   return body.join('\n').trim();
 }
 
-function originalGoal(root: string, planId: string, planText: string | null): string {
+export function originalGoal(root: string, planId: string, planText: string | null): string {
   const kept = keptGoalFile(root, planId);
   if (existsSync(kept)) return readFileSync(kept, 'utf8').trim();
   const section = planText === null ? null : goalSection(planText);

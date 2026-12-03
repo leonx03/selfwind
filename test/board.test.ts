@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import vm from 'node:vm';
@@ -112,15 +112,15 @@ test('board lanes', () => {
   const sections = html.split('<section class="lane" ').slice(1);
   assert.equal(sections.length, 3);
   assert.ok(sections[0].includes('<article class="card" data-repo="/r/alpha" data-id="0001-a" data-state="Needs answer" tabindex="0">'));
-  assert.ok(sections[0].includes('<span class="chip chip-0">alpha</span> <span class="id" title="0001-a">#1</span>'));
-  assert.ok(sections[0].includes('<h3 class="title">Alpha question</h3>'));
+  assert.ok(sections[0].includes('<p class="meta"><span class="chip chip-0">alpha</span></p>'));
+  assert.ok(sections[0].includes('<h3 class="title"><span class="plan-no">#1</span> Alpha question</h3>'));
   assert.ok(sections[0].includes('<p class="note">waits</p>'));
   assert.ok(sections[0].includes('<span class="count">1</span>'));
   assert.ok(sections[1].includes('<article class="card" data-repo="/r/alpha" data-id="0002-b" data-state="Ready" tabindex="0">'));
-  assert.ok(sections[1].includes('<h3 class="title">Beta ready</h3>'));
+  assert.ok(sections[1].includes('<h3 class="title"><span class="plan-no">#2</span> Beta ready</h3>'));
   assert.ok(sections[1].includes('<span class="count">1</span>'));
   assert.ok(sections[2].includes('<article class="card" data-repo="/r/beta" data-id="0003-c" data-state="Building" tabindex="0">'));
-  assert.ok(sections[2].includes('<span class="chip chip-1">beta</span> <span class="id" title="0003-c">#3</span>'));
+  assert.ok(sections[2].includes('<p class="meta"><span class="chip chip-1">beta</span></p>'));
   assert.ok(sections[2].includes('<p class="note">branch</p>'));
   assert.ok(sections[2].includes('<span class="count">1 at a time · 1</span>'));
 
@@ -342,7 +342,10 @@ function fakeNode(attrs: Record<string, string> = {}): any {
     disabled: false,
     value: '',
     textContent: '',
-    innerHTML: '',
+    html: '',
+    innerSets: [] as string[],
+    get innerHTML() { return this.html; },
+    set innerHTML(v: string) { this.innerSets.push(v); this.html = v; },
     focusCalls: 0,
     getAttribute: (name: string) => (name in attrs ? attrs[name] : null),
     setAttribute(name: string, value: string) { attrs[name] = value; },
@@ -369,8 +372,9 @@ function domNode(): any {
 
 // A fake event whose target finds the given ancestors by selector; it counts its preventDefault calls.
 function fakeEvent(target: unknown): any {
-  const e: any = { target, calls: 0 };
+  const e: any = { target, calls: 0, stops: 0 };
   e.preventDefault = () => { e.calls += 1; };
+  e.stopPropagation = () => { e.stops += 1; };
   return e;
 }
 
@@ -439,13 +443,26 @@ function boardRig(): any {
   intakeForm.querySelector = (sel: string) => ({ select: intakeSelect, textarea: intakeIdea, '.refused': intakeRefused } as Record<string, unknown>)[sel] ?? null;
   const intakeCancel = fakeNode();
   const intakeList = domNode();
+  const intakeThumbs = domNode();
+  intakeThumbs.hidden = true;
   const pillBox = fakeNode();
   const pillText = fakeNode();
   const planClose = fakeNode();
   planClose.hidden = true;
+  const replyForm = fakeNode();
+  replyForm.hidden = true;
+  const replyText = fakeNode();
+  const replyThumbs = domNode();
+  replyThumbs.hidden = true;
+  const replySend = fakeNode();
+  const replyRefused = fakeNode();
+  replyRefused.hidden = true;
+  replyForm.querySelector = (sel: string) => ({ '.send': replySend, '.refused': replyRefused } as Record<string, unknown>)[sel] ?? null;
   const elements: Record<string, unknown> = {
     board, offline, said, plan: panel, 'plan-body': planBody, pill: pillBox, 'pill-text': pillText, 'plan-close': planClose,
+    'reply-form': replyForm, 'reply-text': replyText, 'reply-thumbs': replyThumbs,
     'new-goal': newGoal, intake: intakeSection, 'intake-form': intakeForm, 'intake-cancel': intakeCancel, 'intake-list': intakeList,
+    'intake-thumbs': intakeThumbs,
   };
 
   const sources: any[] = [];
@@ -470,6 +487,9 @@ function boardRig(): any {
     },
     EventSource: function (this: any, url: string) { this.url = url; sources.push(this); },
     location: { search: '' },
+    FileReader: function (this: any) {
+      this.readAsDataURL = (f: any) => { this.result = `data:${f.type};base64,${f.b64}`; this.onload(); };
+    },
     JSON,
     setInterval: (f: () => void, ms: number) => { timers.push({ f, ms }); },
     setTimeout: (f: () => void, ms: number) => { timeouts.push({ f, ms }); },
@@ -495,7 +515,8 @@ function boardRig(): any {
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, planForms, plans, heldPlans, timers,
-    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
+    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, intakeThumbs, timeouts,
+    replyForm, replyText, replySend, replyRefused, replyThumbs,
     run: context as any,
     clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, '[data-repo]': card, 'article.card': card })),
     submitOn: () => fakeEvent(within({ '[data-question]': dd, '[data-repo]': card, 'article.card': card })),
@@ -622,7 +643,7 @@ test('board panel', () => {
   assert.ok(page.includes([
     '<div class="view">',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
-    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>',
+    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><div id="reply-thumbs" class="thumbs" hidden></div><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>',
     '</div>',
   ].join('\n')));
 
@@ -903,7 +924,7 @@ test('board pill script', () => {
 
 test('board below', () => {
   const page = pageHtml('tok');
-  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>'));
+  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><div id="reply-thumbs" class="thumbs" hidden></div><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>'));
 
   const r = boardRig();
   const a = cardA();
@@ -1067,7 +1088,7 @@ test('board intake script', async () => {
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'started', plans: ['0040-a', '0041-b'] })] };
   r.run.listIntakes();
   await settle();
-  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Started 0040-a, 0041-b: the new cards are in Ready.'));
+  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Started #40, #41: the new cards are in Ready.'));
   const dismissBefore = posted('/intake/cancel').length;
   btn(r.intakeList.kids[0], 'Dismiss').listeners.click({});
   await settle();
@@ -1330,7 +1351,7 @@ test('priority board: a card shows the bug mark and the priority', () => {
 
     const shelf = [{ path: root, name: 'x', problem: null }];
     const html = boardHtml(data(shelf, cards), null);
-    assert.ok(html.includes('<span class="id" title="0001-a">#1</span> <span class="chip chip-bug">bug · high</span></p>'));
+    assert.ok(html.includes(`<span class="chip chip-0">${escapeHtml(basename(root))}</span> <span class="chip chip-bug">bug · high</span></p>`));
     assert.equal(html.split('chip-bug').length - 1, 1);
 
     const plainCard = { ...cards[1] };
@@ -1356,7 +1377,7 @@ test('priority board: a card shows the bug mark and the priority', () => {
 test('board card chips', () => {
   const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
   const marked = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: 'bug, high' })]), null);
-  assert.ok(marked.includes('<span class="id" title="0001-a">#1</span> <span class="chip chip-bug">bug · high</span></p>'));
+  assert.ok(marked.includes('<span class="chip chip-0">alpha</span> <span class="chip chip-bug">bug · high</span></p>'));
 
   const angle = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '<b>' })]), null);
   assert.ok(angle.includes('<span class="chip chip-bug">&lt;b&gt;</span></p>'));
@@ -1671,6 +1692,649 @@ test('board progress of a branch that cannot be read is null', async () => {
   }
 });
 
+test('short names card: a card shows no plan id and its label row holds no number', () => {
+  const html = boardHtml(data([{ path: '/r/alpha', name: 'alpha', problem: null }], [card('/r/alpha', '0044-attach-a-repo-from-the-board-today-a', 'Ready', { title: 'Attach a repo from the board', mark: 'bug, high' })]), null);
+  const start = html.indexOf('<article class="card"');
+  const openEnd = html.indexOf('>', start) + 1;
+  const openTag = html.slice(start, openEnd);
+  const body = html.slice(openEnd, html.indexOf('</article>', openEnd));
+  assert.equal(body.includes('0044-attach'), false);
+  assert.equal(body.includes('class="id"'), false);
+  const metaStart = body.indexOf('<p class="meta">');
+  const meta = body.slice(metaStart, body.indexOf('</p>', metaStart) + 4);
+  assert.equal(meta.includes('#44'), false);
+  assert.equal(meta.includes('plan-no'), false);
+  assert.ok(openTag.includes('data-id="0044-attach-a-repo-from-the-board-today-a"'));
+  assert.equal(openTag.includes('title='), false);
+});
+
+test('short names number: numberOf drops leading zeros and needs a leading number', () => {
+  assert.equal(numberOf('0044-x'), '#44');
+  assert.equal(numberOf('0-x'), '#0');
+  assert.equal(numberOf('x-1'), null);
+  assert.equal(numberOf('44'), null);
+});
+
+test('short names title: the title line starts with the number', () => {
+  const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const numbered = boardHtml(data(alpha, [card('/r/alpha', '0044-attach-a-repo-from-the-board-today-a', 'Ready', { title: 'Attach a repo from the board' })]), null);
+  assert.ok(numbered.includes('<h3 class="title"><span class="plan-no">#44</span> Attach a repo from the board</h3>'));
+  const plain = boardHtml(data(alpha, [card('/r/alpha', 'plain', 'Ready', { title: 'T' })]), null);
+  assert.ok(plain.includes('<h3 class="title">T</h3>'));
+  const angle = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { title: '<b>x</b>' })]), null);
+  assert.ok(angle.includes('<h3 class="title"><span class="plan-no">#1</span> &lt;b&gt;x&lt;/b&gt;</h3>'));
+  assert.equal(angle.includes('<b>'), false);
+});
+
+test('short names labels: a chip never breaks and the row wraps whole labels', () => {
+  const lines = pageHtml('tok').split('\n');
+  const chip = lines.filter((l) => l.startsWith('.chip {'));
+  assert.equal(chip.length, 1);
+  assert.ok(chip[0].includes('white-space: nowrap;'));
+  assert.equal(lines.filter((l) => l === '.meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; }').length, 1);
+  assert.equal(lines.filter((l) => l.startsWith('.plan-no {')).length, 1);
+  assert.ok(lines.includes(".plan-no { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--muted); }"));
+});
+
+test('short names intake: a started intake names its plans by number', async () => {
+  const r = boardRig();
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\r', name: 'r' }], intakes: [intakeRec({ id: 'b3', state: 'started', plans: ['0048-a', 'x'] })] };
+  r.run.listIntakes();
+  await settle();
+  const kids = r.intakeList.kids[0].kids;
+  assert.ok(kids.some((k: any) => k.textContent === 'Started #48, x: the new cards are in Ready.'));
+  assert.ok(kids.every((k: any) => k.innerHTML === ''));
+});
+
+test('short names design: the artboards show no id on a card and #number before the card and panel titles', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  assert.equal(board.includes('>{{ item.id }}</span>'), false);
+  assert.equal(board.split("num: '#' + Number(p.id.split('-')[0]),").length - 1, 1);
+  assert.equal(board.split("sel: { ...selP, num: '#' + Number(selP.id.split('-')[0]), lane: laneName[selP.lane] },").length - 1, 1);
+  assert.equal(board.split('>{{ item.num }}</span> {{ item.title }}</span>').length - 1, 3);
+  assert.equal(board.split('>{{ sel.num }}</span> {{ sel.title }}</span>').length - 1, 1);
+  assert.ok(board.split('display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap').length - 1 >= 3);
+  const chips = [...board.matchAll(/<span style="([^"]*)">\{\{ item\.(repo|bugLabel) \}\}<\/span>/g)];
+  assert.ok(chips.length >= 6);
+  for (const m of chips) assert.ok(m[1].includes('white-space: nowrap'), m[0]);
+
+  const comp = readFileSync(new URL('../design/project/Components.dc.html', import.meta.url), 'utf8');
+  const sec = comp.slice(comp.indexOf('>Cards</span>'), comp.indexOf('The shadow tells the lane'));
+  assert.equal(sec.includes('>0043-attach-from-board<'), false);
+  assert.equal(sec.includes('>0041<'), false);
+  assert.equal(sec.includes('>0040<'), false);
+  assert.ok(sec.includes('>#43</span> Attach a repo from the board</span>'));
+  assert.ok(sec.includes('>#41</span> One red suite run reverts or stops a plan</span>'));
+  assert.ok(sec.includes('>#40</span> A model limit blocks the whole seat</span>'));
+  assert.equal(sec.split('display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap').length - 1, 4);
+  const styled = [...sec.matchAll(/style="([^"]*)"/g)].map((m) => m[1]).filter((st) => st.includes('border-radius: 6px; padding: 2px 7px'));
+  assert.ok(styled.length >= 1);
+  for (const st of styled) assert.ok(st.includes('white-space: nowrap'), st);
+});
+
+test('ticket reply box: selecting a card shows the box, Send posts repo, plan and text to /reply with the token and stops the event, an ok reply empties the box and reloads the panel, a refusal shows its reason, a network failure says the daemon cannot be reached, a submit with no card posts nothing, and closing hides the box', async () => {
+  // Select and send: the box shows, Send posts to /reply with the token, the event stops at the form, and an ok reply empties the box and reloads the panel.
+  const ok = boardRig();
+  const a = cardA();
+  ok.cards.push(a);
+  ok.state.plan = { ok: true, body: '<h2>T</h2>' };
+  ok.state.reply = { ok: true, said: 'replied on 0001-a; the lead plans it again with your reply', steps: [] };
+  ok.handlers.click(fakeEvent(within({ 'article.card': a })));
+  assert.equal(ok.replyForm.hidden, false);
+  assert.equal(ok.replyRefused.hidden, true);
+  await settle();
+  ok.replyText.value = 'Keep the old name.';
+  const sent = fakeEvent(null);
+  ok.replyForm.listeners.submit(sent);
+  assert.equal(sent.calls, 1);
+  assert.equal(sent.stops, 1);
+  assert.equal(ok.replySend.disabled, true);
+  assert.equal(ok.posts.length, 1);
+  assert.equal(ok.posts[0].url, '/reply');
+  assert.equal(ok.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(ok.posts[0].init.body), { repo: 'C:\\r', plan: '0001-a', text: 'Keep the old name.' });
+  await settle();
+  assert.equal(ok.said.textContent, 'replied on 0001-a; the lead plans it again with your reply');
+  assert.equal(ok.said.hidden, false);
+  assert.equal(ok.replyText.value, '');
+  assert.equal(ok.replySend.disabled, false);
+  assert.equal(ok.plans.length, 2);
+
+  // Refusal: a reply that is not ok shows its reason, and keeps the text and the box.
+  const refused = boardRig();
+  const r1 = cardA();
+  refused.cards.push(r1);
+  refused.state.reply = { ok: false, reason: 'not on the board: 0001-a' };
+  refused.handlers.click(fakeEvent(within({ 'article.card': r1 })));
+  refused.replyText.value = 'x';
+  refused.replyForm.listeners.submit(fakeEvent(null));
+  await settle();
+  assert.equal(refused.replyRefused.textContent, 'not on the board: 0001-a');
+  assert.equal(refused.replyRefused.hidden, false);
+  assert.equal(refused.replySend.disabled, false);
+  assert.equal(refused.replyText.value, 'x');
+
+  // Network failure: the daemon cannot be reached, and Send is enabled again.
+  const down = boardRig();
+  const d1 = cardA();
+  down.cards.push(d1);
+  down.handlers.click(fakeEvent(within({ 'article.card': d1 })));
+  await settle();
+  down.state.reject = true;
+  down.replyText.value = 'x';
+  down.replyForm.listeners.submit(fakeEvent(null));
+  await settle();
+  assert.equal(down.replyRefused.textContent, 'The board cannot reach the daemon.');
+  assert.equal(down.replyRefused.hidden, false);
+  assert.equal(down.replySend.disabled, false);
+
+  // No card: a submit stops at the form and posts nothing.
+  const none = boardRig();
+  const n = fakeEvent(null);
+  none.replyForm.listeners.submit(n);
+  assert.equal(n.calls, 1);
+  assert.equal(n.stops, 1);
+  assert.equal(none.posts.length, 0);
+
+  // Close: the box hides and empties, and a submit then posts nothing.
+  const close = boardRig();
+  const c1 = cardA();
+  close.cards.push(c1);
+  close.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  close.replyText.value = 'half written';
+  close.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
+  assert.equal(close.replyForm.hidden, true);
+  assert.equal(close.replyText.value, '');
+  const plansBefore = close.plans.length;
+  close.replyForm.listeners.submit(fakeEvent(null));
+  await settle();
+  assert.equal(close.posts.length, 0);
+  assert.equal(close.plans.length, plansBefore);
+});
+
+test('ticket reply design: the Selected plan panel of the artboard has the replies list and the Reply box, and the Components artboard has the reply item read and waiting', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const list = board.indexOf('data-part="replies"');
+  const boxAt = board.indexOf('data-part="reply-box"');
+  assert.ok(list >= 0, 'the artboard has the replies list');
+  assert.ok(boxAt > list, 'the Reply box comes after the replies list');
+  const listPart = board.slice(list, boxAt);
+  assert.ok(listPart.includes('class="reply-item"') && listPart.includes('data-read="yes"') && listPart.includes('data-read="no"'));
+  const box = board.slice(boxAt, board.indexOf('Send', boxAt) + 'Send'.length);
+  assert.ok(box.includes('<textarea'), 'the Reply box has a textarea');
+  assert.ok(box.endsWith('Send'), 'the Reply box has the Send button');
+
+  const components = readFileSync(new URL('../design/project/Components.dc.html', import.meta.url), 'utf8');
+  assert.ok(/class="reply-item" data-read="yes"/.test(components), 'Components has the read reply item');
+  assert.ok(/class="reply-item" data-read="no"/.test(components), 'Components has the waiting reply item');
+});
+
+// Image fixtures: the signature bytes and then zeros, built at run time.
+function pngBytes(): Buffer { return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]); }
+function jpegBytes(): Buffer { return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(8)]); }
+function imageFile(type: string, bytes: Buffer, size = bytes.length): any { return { type, size, b64: bytes.toString('base64') }; }
+function pasteOf(files: any[]): any {
+  const e = fakeEvent(null);
+  e.clipboardData = { items: files.map((f) => ({ kind: 'file', type: f.type, getAsFile: () => f })) };
+  return e;
+}
+function dropEvent(files: any[], types: string[] = ['Files']): any {
+  const e = fakeEvent(null);
+  e.dataTransfer = { files, types };
+  return e;
+}
+
+test('board image paste: a pasted png and a dropped jpeg in the Reply box show as thumbnails, the remove button drops one, Send posts the rest as type and data, and an ok reply clears them', async () => {
+  const rig = boardRig();
+  const a = cardA();
+  rig.cards.push(a);
+  rig.state.plan = { ok: true, body: '<h2>T</h2>' };
+  rig.state.reply = { ok: true, said: 'replied on 0001-a', steps: [] };
+  rig.handlers.click(fakeEvent(within({ 'article.card': a })));
+  await settle();
+  assert.equal(rig.replyThumbs.hidden, true);
+
+  // A paste with no image file is left to the browser.
+  const text = fakeEvent(null);
+  text.clipboardData = { items: [{ kind: 'string', type: 'text/plain', getAsFile: () => null }] };
+  rig.replyText.listeners.paste(text);
+  assert.equal(text.calls, 0);
+
+  // A pasted png shows as one thumbnail.
+  const png = imageFile('image/png', pngBytes());
+  const pasted = pasteOf([png]);
+  rig.replyText.listeners.paste(pasted);
+  assert.equal(pasted.calls, 1);
+  assert.equal(rig.replyThumbs.hidden, false);
+  assert.equal(rig.replyThumbs.kids.length, 1);
+
+  // A dragover with files is allowed; one without files is not.
+  const over = dropEvent([], ['Files']);
+  rig.replyText.listeners.dragover(over);
+  assert.equal(over.calls, 1);
+  const textDrag = dropEvent([], ['text/plain']);
+  rig.replyText.listeners.dragover(textDrag);
+  assert.equal(textDrag.calls, 0);
+
+  // A dropped jpeg is the second thumbnail; each has its alt, its remove label, and never got innerHTML.
+  const jpeg = imageFile('image/jpeg', jpegBytes());
+  const dropped = dropEvent([jpeg]);
+  rig.replyText.listeners.drop(dropped);
+  assert.equal(dropped.calls, 1);
+  assert.equal(rig.replyThumbs.kids.length, 2);
+  const [first, second] = rig.replyThumbs.kids;
+  assert.equal(first.kids[0].alt, 'Image 1');
+  assert.equal(first.kids[1].getAttribute('aria-label'), 'Remove image 1');
+  assert.equal(second.kids[0].alt, 'Image 2');
+  assert.equal(second.kids[1].getAttribute('aria-label'), 'Remove image 2');
+  for (const node of [rig.replyThumbs, first, first.kids[0], first.kids[1], second, second.kids[0], second.kids[1]]) {
+    assert.deepEqual(node.innerSets, []);
+  }
+
+  // The remove button of the png drops it; the jpeg renumbers to Image 1 and the box stays shown.
+  first.kids[1].listeners.click({});
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  assert.equal(rig.replyThumbs.kids[0].kids[0].alt, 'Image 1');
+  assert.ok(rig.replyThumbs.kids[0].kids[0].src.startsWith('data:image/jpeg;base64,'));
+  assert.equal(rig.replyThumbs.hidden, false);
+
+  // Send posts the rest as type and data, and an ok reply clears the images and hides the thumbnails.
+  rig.replyText.value = 'Keep it.';
+  rig.replyForm.listeners.submit(fakeEvent(null));
+  assert.deepEqual(JSON.parse(rig.posts[0].init.body), {
+    repo: 'C:\\r', plan: '0001-a', text: 'Keep it.', images: [{ type: 'image/jpeg', data: jpeg.b64 }],
+  });
+  await settle();
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+  assert.equal(rig.replyText.value, '');
+});
+
+test('board image limits: a gif, a file over 5 MB and a sixth image are refused with their line and add no thumbnail', async () => {
+  const rig = boardRig();
+  const a = cardA();
+  rig.cards.push(a);
+  rig.state.plan = { ok: true, body: '' };
+  rig.handlers.click(fakeEvent(within({ 'article.card': a })));
+  await settle();
+
+  rig.replyText.listeners.drop(dropEvent([imageFile('image/gif', Buffer.alloc(8))]));
+  assert.equal(rig.replyRefused.textContent, 'Only png, jpeg or webp images.');
+  assert.equal(rig.replyRefused.hidden, false);
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+
+  rig.replyText.listeners.drop(dropEvent([imageFile('image/png', pngBytes(), 5 * 1024 * 1024 + 1)]));
+  assert.equal(rig.replyRefused.textContent, 'An image is at most 5 MB.');
+  assert.equal(rig.replyThumbs.kids.length, 0);
+
+  for (let i = 0; i < 5; i++) rig.replyText.listeners.drop(dropEvent([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 5);
+  rig.replyText.listeners.drop(dropEvent([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyRefused.textContent, 'At most 5 images per message.');
+  assert.equal(rig.replyThumbs.kids.length, 5);
+});
+
+test('board image design: the Board artboard has the thumbnails in the Reply box, a reply and the goal, and the Components artboard has the thumbnail with its remove button', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const box = board.slice(board.indexOf('data-part="reply-box"'));
+  assert.ok(box.indexOf('<textarea') < box.indexOf('data-part="thumbs"'), box);
+  assert.ok(box.includes('class="thumb-remove"'), box);
+  const reply = board.indexOf('class="reply-images"');
+  assert.ok(reply > board.indexOf('data-part="replies"') && reply < board.indexOf('data-part="reply-box"'), board);
+  assert.ok(board.slice(reply).includes('class="thumb"'), board);
+  const goal = board.indexOf('class="images"');
+  assert.ok(goal > 0 && goal < board.indexOf('data-part="replies"'), board);
+  assert.equal(board.slice(goal, board.indexOf('data-part="replies"')).split('class="thumb"').length - 1, 2);
+
+  const components = readFileSync(new URL('../design/project/Components.dc.html', import.meta.url), 'utf8');
+  const thumb = components.indexOf('class="thumb"');
+  assert.ok(thumb > 0, components);
+  assert.ok(components.indexOf('class="thumb-remove"') > thumb, components);
+});
+
+test('board image paste: selecting another card or closing the panel clears the pasted images of the Reply box', async () => {
+  const rig = boardRig();
+  const a = cardA();
+  const b = cardB();
+  rig.cards.push(a, b);
+  rig.state.plan = { ok: true, body: '<h2>T</h2>' };
+  rig.handlers.click(fakeEvent(within({ 'article.card': a })));
+  await settle();
+  rig.replyText.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  assert.equal(rig.replyThumbs.hidden, false);
+
+  // Another card: the images of the first plan do not go on to the next one.
+  rig.handlers.click(fakeEvent(within({ 'article.card': b })));
+  await settle();
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+
+  // Close: the images of the open plan go too.
+  rig.replyText.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  rig.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+});
+
+test('board image new goal: a pasted png in the New goal text shows a thumbnail and is posted to /intake/new as type and data, an ok reply clears it so the next post has no images, and Cancel clears it', async () => {
+  const r = boardRig();
+  r.newGoal.listeners.click({});
+  r.intakeSelect.value = 'C:\r';
+  r.intakeIdea.value = 'a thing';
+  assert.equal(r.intakeThumbs.hidden, true);
+
+  // A pasted png shows as one thumbnail under the text.
+  const png = imageFile('image/png', pngBytes());
+  const pasted = pasteOf([png]);
+  r.intakeIdea.listeners.paste(pasted);
+  assert.equal(pasted.calls, 1);
+  assert.equal(r.intakeThumbs.hidden, false);
+  assert.equal(r.intakeThumbs.kids.length, 1);
+  assert.equal(r.intakeThumbs.kids[0].kids[1].getAttribute('aria-label'), 'Remove image 1');
+
+  // Show the direction posts the idea with the image as type and data; an ok reply clears the images.
+  r.state.intake['/intake/new'] = { ok: true, intake: intakeRec({ id: 'a1' }) };
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const first = r.intakePosts.filter((p: any) => p.url === '/intake/new')[0];
+  assert.deepEqual(JSON.parse(first.init.body), { repo: 'C:\r', idea: 'a thing', images: [{ type: 'image/png', data: png.b64 }] });
+  assert.equal(r.intakeThumbs.kids.length, 0);
+  assert.equal(r.intakeThumbs.hidden, true);
+
+  // The next post has no images key at all.
+  r.newGoal.listeners.click({});
+  r.intakeIdea.value = 'another';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const second = r.intakePosts.filter((p: any) => p.url === '/intake/new')[1];
+  assert.deepEqual(JSON.parse(second.init.body), { repo: 'C:\r', idea: 'another' });
+
+  // Cancel clears a pasted image.
+  r.newGoal.listeners.click({});
+  r.intakeIdea.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(r.intakeThumbs.kids.length, 1);
+  r.intakeCancel.listeners.click({});
+  assert.equal(r.intakeThumbs.kids.length, 0);
+  assert.equal(r.intakeThumbs.hidden, true);
+});
+
+test('board image intake design: the New goal panel of the Board artboard has a data-part intake-thumbs element under its textarea with a thumbnail and its remove button', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const part = board.indexOf('data-part="intake-thumbs"');
+  assert.ok(part > board.indexOf('id="goal-idea"'), board);
+  const line = board.slice(part, board.indexOf('\n', part));
+  const thumb = line.indexOf('class="thumb"');
+  assert.ok(thumb > 0, line);
+  assert.ok(line.indexOf('class="thumb-remove"') > thumb, line);
+});
+
+// The example direction of the fixture, the one the board and the artboard draw.
+const EXAMPLE = JSON.parse(readFileSync(new URL('./fixtures/direction.json', import.meta.url), 'utf8'));
+
+// Every node under a drawn node, the node itself first.
+function treeOf(node: any): any[] {
+  const out: any[] = [];
+  const walk = (n: any): void => {
+    out.push(n);
+    for (const k of n.kids ?? []) walk(k);
+  };
+  walk(node);
+  return out;
+}
+
+// The nodes under a node that carry a class name.
+function classed(node: any, name: string): any[] {
+  return treeOf(node).filter((n) => String(n.className ?? '').split(' ').includes(name));
+}
+
+function buttonNamed(node: any, label: string): any {
+  return treeOf(node).find((n) => n.tag === 'button' && n.textContent === label);
+}
+
+function rowsOf(table: any): any[] {
+  return treeOf(table).filter((n) => n.tag === 'tr');
+}
+
+async function drawList(r: any, intakes: unknown[]): Promise<void> {
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes };
+  r.run.listIntakes();
+  await settle();
+}
+
+test('glance direction view: a waiting JSON direction draws its blocks in order, and a text direction stays plain', async () => {
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'v1', idea: 'a short idea', state: 'waiting', direction: JSON.stringify(EXAMPLE) }),
+    intakeRec({ id: 'v2', state: 'waiting', direction: 'Goal: z' }),
+    intakeRec({ id: 'v3', state: 'waiting', direction: '{"title": "t"' }),
+  ]);
+  const box = r.intakeList.kids[0];
+  assert.deepEqual(classed(box, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'bug', '1 plan', 'waiting for your yes']);
+  assert.equal(classed(box, 'dir-title')[0].textContent, EXAMPLE.title);
+  assert.equal(classed(box, 'dir-idea')[0].textContent, `Your idea: “${EXAMPLE.idea}”`);
+  assert.equal(classed(box, 'dir-summary')[0].textContent, EXAMPLE.summary);
+
+  const before = classed(box, 'dir-before')[0];
+  assert.deepEqual(classed(before, 'mini').map((n: any) => n.textContent), ['#44 building', '#40 waiting', '#39 waiting', '#38 waiting']);
+  assert.equal(classed(before, 'mini-run').length, 1);
+  assert.equal(classed(before, 'mini-wrong').length, 3);
+  const after = classed(box, 'dir-after')[0];
+  assert.ok(classed(after, 'mini').some((n: any) => n.textContent === '#40 ▰▰▱ 2/3'));
+
+  assert.equal(rowsOf(classed(box, 'dir-in')[0]).length, 3);
+  assert.equal(rowsOf(classed(box, 'dir-out')[0]).length, 3);
+  assert.equal(classed(box, 'dir-check')[0].kids.length, 3);
+  assert.equal(classed(box, 'dir-q').length, 2);
+  assert.deepEqual(classed(box, 'opt').map((n: any) => n.textContent), ['★ Board only', 'Both', '★ Progress bar', 'A label resumes']);
+  assert.equal(classed(box, 'dir-refs')[0].kids.filter((k: any) => k.tag === 'code').length, 4);
+  assert.deepEqual(classed(box, 'dir-btns')[0].kids.map((k: any) => k.textContent), ['Yes, start it', 'Correct it', 'Cancel']);
+
+  assert.deepEqual(box.kids.map((k: any) => k.className), [
+    'dir-labels', 'dir-title', 'dir-idea', 'dir-summary', 'dir-sec', 'dir-cols', 'dir-sec', 'dir-sec', 'dir-sec', 'correct', 'dir-btns', 'refused',
+  ]);
+  assert.equal(classed(box, 'direction').length, 0);
+  assert.equal(classed(box, 'intake-idea').length, 0);
+  assert.ok(treeOf(box).every((n) => n.innerHTML === ''));
+
+  const pill = buttonNamed(box, '★ Board only');
+  assert.equal(pill.getAttribute('type'), 'button');
+  assert.equal(pill.getAttribute('data-point'), '0');
+  assert.equal(pill.getAttribute('data-option'), '0');
+  assert.equal(buttonNamed(box, 'Both').getAttribute('data-option'), '1');
+
+  const text = r.intakeList.kids[1];
+  assert.equal(classed(text, 'direction')[0].textContent, 'Goal: z');
+  assert.equal(classed(text, 'intake-idea').length, 1);
+  const broken = r.intakeList.kids[2];
+  assert.equal(classed(broken, 'direction')[0].textContent, '{"title": "t"');
+  assert.equal(classed(broken, 'dir-title').length, 0);
+});
+
+test('glance direction edges: a JSON direction with a block of the wrong type draws what it can, and the rest stays plain', async () => {
+  const r = boardRig();
+  const direction = (d: unknown) => JSON.stringify(d);
+  await drawList(r, [
+    intakeRec({ id: 'e1', state: 'waiting', direction: direction({ title: 1, summary: 's' }) }),
+    intakeRec({ id: 'e2', state: 'waiting', direction: direction({ title: 't' }) }),
+    intakeRec({ id: 'e3', state: 'waiting', direction: direction({ title: 't', summary: 's', in: 'x', openPoints: 'x', beforeAfter: { before: null } }) }),
+    intakeRec({ id: 'e4', idea: 'abcd '.repeat(40).trim(), state: 'waiting', direction: direction({ title: 't', summary: 's' }) }),
+    intakeRec({ id: 'e5', state: 'waiting', direction: direction({ ...EXAMPLE, labels: { bug: false, plans: 3 } }) }),
+    intakeRec({ id: 'e6', state: 'waiting', direction: direction({ ...EXAMPLE, parts: ['a', 'b'] }) }),
+    intakeRec({ id: 'e7', state: 'waiting', error: 'went wrong', direction: direction(EXAMPLE) }),
+  ]);
+  const list = r.intakeList.kids;
+  assert.equal(classed(list[0], 'direction')[0].textContent, '{"title":1,"summary":"s"}');
+  assert.equal(classed(list[0], 'intake-idea').length, 1);
+  assert.equal(classed(list[1], 'direction')[0].textContent, '{"title":"t"}');
+  assert.equal(classed(list[1], 'intake-idea').length, 1);
+
+  const broken = list[2];
+  assert.equal(classed(broken, 'dir-title')[0].textContent, 't');
+  assert.equal(classed(broken, 'dir-summary')[0].textContent, 's');
+  assert.equal(classed(broken, 'dir-ba').length, 0);
+  assert.equal(classed(broken, 'dir-in').length, 0);
+  assert.equal(classed(broken, 'dir-q').length, 0);
+
+  assert.equal(classed(list[3], 'dir-idea')[0].textContent, 'Your idea: “' + 'abcd '.repeat(23) + 'abcd…”');
+
+  assert.deepEqual(classed(list[4], 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', '3 plans', 'waiting for your yes']);
+  assert.equal(classed(list[4], 'chip-bug').length, 0);
+
+  const sixth = list[5];
+  const parts = classed(sixth, 'dir-parts');
+  assert.equal(parts.length, 1);
+  assert.deepEqual(parts[0].kids.map((k: any) => [k.tag, k.textContent]), [['li', 'a'], ['li', 'b']]);
+  const secs = sixth.kids.filter((k: any) => k.className === 'dir-sec');
+  const evidence = secs.findIndex((s: any) => classed(s, 'dir-refs').length === 1);
+  assert.ok(evidence >= 0 && secs.findIndex((s: any) => classed(s, 'dir-parts').length === 1) === evidence + 1);
+
+  const failed = list[6];
+  const refusedAt = failed.kids.findIndex((k: any) => k.className === 'refused' && k.textContent === 'went wrong');
+  assert.ok(refusedAt >= 0 && refusedAt < failed.kids.findIndex((k: any) => k.className === 'dir-btns'));
+});
+
+test('glance direction code: text between backticks becomes a code element, and the rest a span', async () => {
+  const r = boardRig();
+  const direction = JSON.stringify({ title: 't', summary: 's', out: ['`answer` and `boardAnswer`: they only write and wake', 'x `y` z `w'] });
+  await drawList(r, [intakeRec({ id: 'c1', state: 'waiting', direction })]);
+  const out = classed(r.intakeList.kids[0], 'dir-out')[0];
+  const cell = (i: number) => rowsOf(out)[i].kids[1].kids.map((k: any) => [k.tag, k.textContent]);
+  assert.deepEqual(cell(0), [['code', 'answer'], ['span', ' and '], ['code', 'boardAnswer'], ['span', ': they only write and wake']]);
+  assert.deepEqual(cell(1), [['span', 'x '], ['code', 'y'], ['span', ' z `w']]);
+});
+
+test('glance direction pills: picked options go with Yes, start it and the correction, and the picks survive a redraw', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'p1', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  const pills = () => classed(r.intakeList.kids[0], 'opt').map((n: any) => [n.textContent, n.getAttribute('aria-pressed')]);
+  const yesPosts = () => r.intakePosts.filter((p: any) => p.url === '/intake/yes');
+  const press = async (label: string): Promise<void> => {
+    buttonNamed(r.intakeList.kids[0], label).listeners.click({});
+    await settle();
+  };
+
+  await press('Yes, start it');
+  assert.deepEqual(JSON.parse(yesPosts()[0].init.body), { id: 'p1' });
+
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  assert.deepEqual(pills(), [['★ Board only', 'false'], ['Both', 'true'], ['★ Progress bar', 'false'], ['A label resumes', 'false']]);
+  buttonNamed(r.intakeList.kids[0], '★ Board only').listeners.click({});
+  assert.deepEqual(pills().slice(0, 2), [['★ Board only', 'true'], ['Both', 'false']]);
+  buttonNamed(r.intakeList.kids[0], '★ Board only').listeners.click({});
+  assert.deepEqual(pills().slice(0, 2), [['★ Board only', 'false'], ['Both', 'false']]);
+
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeList.kids[0], '★ Progress bar').listeners.click({});
+  r.run.listIntakes();
+  await settle();
+  assert.deepEqual(pills().filter((p: any[]) => p[1] === 'true').map((p: any[]) => p[0]), ['Both', '★ Progress bar']);
+
+  await press('Yes, start it');
+  assert.deepEqual(JSON.parse(yesPosts()[1].init.body), { id: 'p1', choices: [{ point: 0, option: 1 }, { point: 1, option: 0 }] });
+  assert.ok(pills().every((p: any[]) => p[1] === 'false'));
+
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  await press('Correct it');
+  const correct = r.intakeList.kids[0].kids.find((k: any) => k.className === 'correct');
+  assert.equal(correct.hidden, false);
+  correct.kids.find((k: any) => k.tag === 'textarea').value = 'use x';
+  await press('Send');
+  const last = JSON.parse(yesPosts()[2].init.body);
+  assert.deepEqual(last, { id: 'p1', correction: 'use x', choices: [{ point: 0, option: 1 }] });
+});
+
+test('glance direction css: the view has its exact rules, and the page keeps its one address', () => {
+  const page = pageHtml('tok');
+  for (const rule of [
+    '.dir-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }',
+    '.dir-ba { display: grid; grid-template-columns: 1fr 40px 1fr; gap: 12px; align-items: center; }',
+    '.opt[aria-pressed="true"] { background: var(--yellow); color: var(--ground); border-color: var(--yellow); }',
+    '@media (max-width: 640px) { .dir-cols, .dir-ba { grid-template-columns: 1fr; } .dir-arrow { transform: rotate(90deg); } }',
+  ]) assert.ok(page.includes(rule), rule);
+  assert.equal((page.match(/https?:\/\//g) ?? []).length, 1);
+  assert.ok(page.includes('href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;800&family=IBM+Plex+Mono:wght@500;600&display=swap"'));
+});
+
+test('glance direction artboard: the Board artboard shows the direction view with a Cancel link, and keeps the bug branch', () => {
+  const art = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const count = (s: string): number => art.split(s).length - 1;
+  const waiting = art.slice(art.indexOf('{{ curNeedsYes }}'), art.indexOf('The evidence shows a fault, so no yes is needed.'));
+  for (const part of ['waiting for your yes', EXAMPLE.title, '★ Board only', '>Cancel</button>']) assert.ok(waiting.includes(part), part);
+  assert.equal(count('>No</button>'), 0);
+  assert.equal(count('The evidence shows a fault, so no yes is needed.'), 1);
+  assert.equal(count('Skip ahead'), 1);
+  assert.equal(count('{{ cur.text }}'), 1);
+  assert.ok(art.slice(art.indexOf('{{ cur.text }}') - 400, art.indexOf('{{ cur.text }}')).includes('{{ curIsBug }}'));
+});
+
+test('glance direction view: the In and Out rows carry their marks, the recommended option is marked, and Cancel is the dir-x link', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'v4', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  const box = r.intakeList.kids[0];
+  assert.deepEqual(rowsOf(classed(box, 'dir-in')[0]).map((row: any) => row.kids[0].textContent), ['✓', '✓', '✓']);
+  assert.deepEqual(rowsOf(classed(box, 'dir-out')[0]).map((row: any) => row.kids[0].textContent), ['–', '–', '–']);
+  assert.equal(buttonNamed(box, '★ Board only').className, 'opt opt-rec');
+  assert.equal(buttonNamed(box, 'Both').className, 'opt');
+  assert.equal(buttonNamed(classed(box, 'dir-btns')[0], 'Cancel').className, 'dir-x');
+});
+
+test('glance direction edges: an idea over 120 characters with no space is cut at 120 and gets the ellipsis', async () => {
+  const r = boardRig();
+  const idea = 'x'.repeat(130);
+  await drawList(r, [intakeRec({ id: 'e8', idea, state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }) })]);
+  assert.equal(classed(r.intakeList.kids[0], 'dir-idea')[0].textContent, 'Your idea: “' + 'x'.repeat(120) + '…”');
+});
+
+test('glance direction edges: a block of a wrong type is left out without a throw, for out, doneWhen, evidence, parts and labels', async () => {
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'e9', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's', out: 'x', doneWhen: 'x', evidence: 'x', parts: 'x', labels: 'x' }) }),
+    intakeRec({ id: 'e10', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's', labels: { bug: 'yes', plans: '2' } }) }),
+  ]);
+  const wrong = r.intakeList.kids[0];
+  assert.equal(classed(wrong, 'dir-title')[0].textContent, 't');
+  assert.equal(classed(wrong, 'dir-out').length, 0);
+  assert.equal(classed(wrong, 'dir-check').length, 0);
+  assert.equal(classed(wrong, 'dir-refs').length, 0);
+  assert.equal(classed(wrong, 'dir-parts').length, 0);
+  assert.deepEqual(classed(wrong, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'waiting for your yes']);
+
+  const typed = r.intakeList.kids[1];
+  assert.deepEqual(classed(typed, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'waiting for your yes']);
+  assert.equal(classed(typed, 'chip-bug').length, 0);
+});
+
+test('glance direction pills: a correction that the board accepts clears the picks of its record', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'p2', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeList.kids[0], 'Correct it').listeners.click({});
+  const correct = r.intakeList.kids[0].kids.find((k: any) => k.className === 'correct');
+  correct.kids.find((k: any) => k.tag === 'textarea').value = 'use x';
+  buttonNamed(correct, 'Send').listeners.click({});
+  await settle();
+  const posts = r.intakePosts.filter((p: any) => p.url === '/intake/yes');
+  assert.deepEqual(JSON.parse(posts[0].init.body), { id: 'p2', correction: 'use x', choices: [{ point: 0, option: 1 }] });
+  const pressed = classed(r.intakeList.kids[0], 'opt').map((n: any) => n.getAttribute('aria-pressed'));
+  assert.deepEqual(pressed, ['false', 'false', 'false', 'false']);
+});
+
+test('glance direction css: a record with a direction view spaces its blocks 18px apart, and a text record keeps the panel as it was', async () => {
+  const page = pageHtml('tok');
+  assert.ok(page.includes('.intake-dir { gap: 18px; }'));
+  assert.ok(page.indexOf('.intake-dir { gap: 18px; }') > page.indexOf('.intake { background: var(--card);'));
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'g1', state: 'waiting', direction: JSON.stringify(EXAMPLE) }),
+    intakeRec({ id: 'g2', state: 'waiting', direction: 'Goal: z' }),
+  ]);
+  assert.equal(r.intakeList.kids[0].className, 'intake intake-dir');
+  assert.equal(r.intakeList.kids[1].className, 'intake');
+});
+
 test('compact card: a red suite shows #number, the badge, the summary with the test in bold, the advice and the buttons', () => {
   const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
   const stop = {
@@ -1710,7 +2374,7 @@ test('compact card: an old question is cut at a word and keeps its whole text in
   assert.equal(long[whole.length], ' ');
 });
 
-test('compact card: the meta row shows the number with the id in its title, and a badge only for a known kind', () => {
+test('compact card: the meta row shows the badge only for a known kind, and the number stands in the title line', () => {
   assert.equal(numberOf('0044-x'), '#44');
   assert.equal(numberOf('0-x'), '#0');
   assert.equal(numberOf('x-1'), null);
@@ -1720,10 +2384,12 @@ test('compact card: the meta row shows the number with the id in its title, and 
     questions: [{ id: 'no-plan', question: 'Which plan?', recommendation: 'Name one.', answer: null, asked_at: 0, answered_at: null }],
   });
   const html = boardHtml(data(repos, [numbered]), null);
-  assert.ok(html.includes('<span class="id" title="0044-a">#44</span>'));
+  assert.ok(html.includes('<h3 class="title"><span class="plan-no">#44</span> '));
   assert.equal(html.includes('class="badge"'), false);
   const plain = card('/r/alpha', 'plain', 'Ready');
-  assert.ok(boardHtml(data(repos, [plain]), null).includes('<span class="id" title="plain">plain</span>'));
+  const plainHtml = boardHtml(data(repos, [plain]), null);
+  assert.equal(plainHtml.includes('plan-no'), false);
+  assert.equal(plainHtml.includes('class="id"'), false);
   const parked = card('/r/alpha', '0046-c', 'Needs answer', {
     questions: [{ id: 'park-c1', question: 'Parked.', recommendation: 'Look.', answer: null, asked_at: 0, answered_at: null }],
   });

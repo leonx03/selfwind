@@ -562,3 +562,7 @@ Hand over: the plan file and git are the whole state.
 - `selfwind status` in the terminal keeps showing the question text. It shows the new summary through the question text itself.
 - Questions written by `carry`, `ship`, `requeue` and the actions get no stop field. The board gives them a kind from their id or action.
 - Removing the plan id from the cards is plan 0048's. This plan shows `#<number>` with the id in the tooltip.
+
+## Replaced
+
+- card-meta-number, replaced by 0048-short-plan-names-today-a-plan-id-is-the: numberOf gives #n without leading zeros, and the number stands at the start of the card's title line; the card shows no id.

@@ -31,9 +31,7 @@ If you ask, the reply is the list and nothing else:
 
 ## Reply with the plan
 
-Otherwise the reply is the text of one plan file and nothing else, from its `# ` title line on, with no code fence around it.
-
-The plan has seven sections, each a `## ` heading, in this order: Goal, Read first, Tasks, Checkpoints, How it runs, The proof, Review and hand over.
+Otherwise the reply is the text of one plan file and nothing else, from its `# ` title line on, with no code fence around it. The plan has seven sections, each a `## ` heading, in this order: Goal, Read first, Tasks, Checkpoints, How it runs, The proof, Review and hand over.
 
 Tasks, Checkpoints and The proof each hold one fenced `json` block with a list of records. In each of them the `json` block comes first, before any `### ` section. A record has exactly these fields:
 
@@ -57,9 +55,11 @@ A step that only a human can do (create an account, log in, a first publish by h
 [{"id": "first-publish", "what": "Publish the package to npm for the first time.", "why": "Only the owner of the npm account can log in to it.", "steps": [{"kind": "run", "command": ["npm", "login"], "login": true}, {"kind": "ask", "name": "otp", "prompt": "The six digits of your authenticator app"}, {"kind": "run", "command": ["npm", "publish", "--otp", "{otp}"], "destructive": true}, {"kind": "open", "url": "https://www.npmjs.com/package/selfwind", "fill": []}, {"kind": "run", "command": ["npm", "logout"], "logout": true}]}]
 ```
 
-A step is `run` (a command as a list), `open` (a web address and the values to fill in) or `ask` (a value the human gives, used later as `{name}`). Mark a run step that logs in with `"login": true` and end such an action with a run step marked `"logout": true`. Mark a run step that cannot be undone with `"destructive": true`. No plan holds a secret: an `ask` step asks for it when the action runs.
+A step is `run` (a command as a list), `open` (a web address and the values to fill in) or `ask` (a value the human gives, used later as `{name}`). Mark a run step that logs in with `"login": true` and end such an action with a run step marked `"logout": true`. Mark a run step that cannot be undone with `"destructive": true`. No plan holds a secret: an `ask` step asks for it when the action runs. A step runs in the human's own shell, where an agent's credentials can be set too. A step that reads a secret from a password manager uses the human's own login: it clears the agent's variable for that one command (for 1Password `OP_SERVICE_ACCOUNT_TOKEN`) and names the human's account. A `run` step is no shell, so a pipe or a variable needs a shell named in the command (`powershell -NoProfile -Command` on Windows, `bash -c` elsewhere). A secret already in a password manager goes from there straight into the command that needs it through that pipe, never through `ask`, an argument or a file, and the step stops before it writes anything when it read nothing; `ask` is for what no manager holds, such as a one-time code.
 
-A step runs in the human's own shell, where an agent's credentials can be set too. A step that reads a secret from a password manager uses the human's own login: it clears the agent's variable for that one command (for 1Password `OP_SERVICE_ACCOUNT_TOKEN`) and names the human's account. A `run` step is no shell, so a pipe or a variable needs a shell named in the command (`powershell -NoProfile -Command` on Windows, `bash -c` elsewhere). A secret already in a password manager goes from there straight into the command that needs it through that pipe, never through `ask`, an argument or a file, and the step stops before it writes anything when it read nothing; `ask` is for what no manager holds, such as a one-time code.
+## Images
+
+A line `Image: <full path>` in the goal, a reply or an answer names a screenshot the owner pasted. Read that file with Read before you plan. A builder reads only its brief: copy the `Image: ` line of each image a task needs into that task's `### <task id>` section. Never copy an image into the repo.
 
 ## Plan rules
 

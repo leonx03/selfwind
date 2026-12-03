@@ -6,9 +6,11 @@ import { goalFile } from './align.ts';
 import { read, ledgerFile, summary } from './ledger.ts';
 import { viewRepoAsync } from './overview.ts';
 import { loadPlan } from './plan.ts';
+import { readReplies } from './replies.ts';
 import type { Checkpoint } from './plan.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { branchName, gitAsync } from './tree.ts';
+import { listImages } from './attachments.ts';
 import { escapeHtml, numberOf, questionHtml, titleOf } from './board.ts';
 import { KIND_LABEL, stopLogFile } from './stop.ts';
 import type { Stop } from './stop.ts';
@@ -145,6 +147,43 @@ export function stepChips(checkpoints: Checkpoint[], state: BoardState, stop: St
   return steps;
 }
 
+// The thumbnails of the named images, each a link to the full image through /attachment.
+function thumbsHtml(root: string, id: string, names: string[]): string {
+  return names
+    .map((name) => {
+      const src = escapeHtml(`/attachment?repo=${encodeURIComponent(root)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`);
+      return `<a class="thumb" href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${escapeHtml(name)}" loading="lazy"></a>`;
+    })
+    .join('');
+}
+
+// The images of the goal of a plan, before its text. Empty when it has none.
+function goalImagesHtml(root: string, id: string): string {
+  const names = listImages(root, id).filter((n) => n.startsWith('goal-'));
+  if (names.length === 0) return '';
+  return `<section class="images" aria-label="Images of the goal">${thumbsHtml(root, id, names)}</section>`;
+}
+
+// The replies of a plan or goal, oldest first, each with its time and whether a lead read it. A file that does not read says why.
+export function repliesHtml(root: string, id: string): string {
+  try {
+    const replies = readReplies(root, id);
+    if (replies.length === 0) return '';
+    const names = listImages(root, id);
+    const items = replies.map((r) => {
+      const read = r.used_at === undefined ? 'no' : 'yes';
+      const state = r.used_at === undefined ? 'waiting for the lead' : 'read by the lead';
+      const when = new Date(r.at).toISOString().slice(0, 16).replace('T', ' ');
+      const own = names.filter((n) => n.startsWith(`reply-${r.at}-`));
+      const shots = own.length > 0 ? `<p class="reply-images">${thumbsHtml(root, id, own)}</p>` : '';
+      return `<li class="reply-item" data-read="${read}"><p class="reply-meta"><time>${when} UTC · ${state}</time></p>${shots}<p class="reply-text">${escapeHtml(r.text)}</p></li>`;
+    });
+    return `<section class="replies" aria-label="Replies"><h3 class="replies-title">Replies</h3><ol class="reply-list">${items.join('')}</ol></section>`;
+  } catch (e) {
+    return `<p class="none">The replies do not read: ${escapeHtml((e as Error).message)}</p>`;
+  }
+}
+
 // The panel of one plan on the board. Reads only; a refused request says why as plain text.
 export async function planPanel(home: string, repo: string | null, id: string | null): Promise<PanelReply> {
   if (repo === null || id === null) return refuse(400, 'the request names repo and id');
@@ -192,7 +231,7 @@ export async function planPanel(home: string, repo: string | null, id: string | 
 
   const parts: string[] = [];
   const num = numberOf(id);
-  parts.push(`<h2 class="plan-title">${num !== null ? `${num} ` : ''}${escapeHtml(titleOf(root, id))}</h2>`);
+  parts.push(`<h2 class="plan-title">${num === null ? '' : `<span class="plan-no">${num}</span> `}${escapeHtml(titleOf(root, id))}</h2>`);
   parts.push(
     `<p class="plan-meta"><span class="repo">${escapeHtml(root)}</span> <span class="id">${escapeHtml(id)}</span> <span class="lane">${escapeHtml(plan.state)}</span></p>`,
   );
@@ -243,6 +282,8 @@ export async function planPanel(home: string, repo: string | null, id: string | 
 
   if (text === null || from === null) {
     parts.push('<p class="from">no plan and no goal file</p>');
+    parts.push(goalImagesHtml(root, id));
+    parts.push(repliesHtml(root, id));
     return { status: 200, body: parts.join('') };
   }
   const items = checkpoints.map((c) => {
@@ -250,8 +291,10 @@ export async function planPanel(home: string, repo: string | null, id: string | 
     return `<li data-status="${status}"><span class="id">${escapeHtml(String(c.id))}</span> ${escapeHtml(String(c.title))} <span class="cp-state">${status}</span></li>`;
   });
   const list = items.length > 0 ? `<ol class="checkpoints">${items.join('')}</ol>` : '';
+  parts.push(goalImagesHtml(root, id));
   parts.push(
     `<details class="plan-text" data-keep="plan"><summary>Show plan</summary><p class="from">${escapeHtml(from)}</p>${list}<div class="md">${markdownHtml(text)}</div></details>`,
   );
+  parts.push(repliesHtml(root, id));
   return { status: 200, body: parts.join('') };
 }

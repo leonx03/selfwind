@@ -66,7 +66,7 @@ const REPORT = {
     command: js(`process.stdout.write(['on', 'stdout'].join(' ') + '\\n'); process.stderr.write(['the registry', 'said no'].join(' ') + '\\n'); process.exitCode = 1;`),
   }],
 };
-const REPORT_ID = '0002-manual-action-demo-of-plan-0001-demo';
+const REPORT_ID = '0002-manual-action-demo-plan';
 
 test('report demo: a run step that prints a line on standard error and exits with 1 makes selfwind act print the id of a new plan whose goal holds that line, the step line and the exit code', () => {
   withDirs((dir, home) => {
@@ -107,7 +107,7 @@ test('asked value: a value an ask step got that the command prints on standard e
     const word = 'swordfish-42';
     const r = act(dir, home, ['0001-demo', 'ask'], `${word}\n`);
     assert.equal(r.status, 1, r.stderr);
-    const id = '0002-manual-action-ask-of-plan-0001-demo';
+    const id = '0002-manual-action-ask-plan';
     const goal = readFileSync(join(dir, 'plans', goalName(id)), 'utf8');
     assert.ok(linesOf(goal).includes('saw {word}'), goal);
     assert.ok(stepLines(ASK as Action)[1].includes('{word}'));
@@ -133,7 +133,7 @@ test('secret lines: a secret-shaped line on standard error leaves the goal witho
     writeActions(dir, [LEAK]);
     const r = act(dir, home, ['0001-demo', 'leak']);
     assert.equal(r.status, 1, r.stderr);
-    const goal = readFileSync(join(dir, 'plans', goalName('0002-manual-action-leak-of-plan-0001-demo')), 'utf8');
+    const goal = readFileSync(join(dir, 'plans', goalName('0002-manual-action-leak-plan')), 'utf8');
     const gl = linesOf(goal);
     assert.ok(gl.includes('The lines it wrote on standard error are left out: they hold what reads as a secret.'), goal);
     assert.ok(!gl.includes('before'), goal);
@@ -153,14 +153,14 @@ test('how it ended: a command that does not start is reported as did not start, 
     const missing = act(dir, home, ['0001-demo', 'missing']);
     assert.equal(missing.status, 1, missing.stderr);
     assert.ok(missing.stdout.includes('step 1 failed: the command did not start'), missing.stdout);
-    const gm = linesOf(readFileSync(join(dir, 'plans', goalName('0002-manual-action-missing-of-plan-0001-demo')), 'utf8'));
+    const gm = linesOf(readFileSync(join(dir, 'plans', goalName('0002-manual-action-missing-plan')), 'utf8'));
     assert.ok(gm.includes('How it ended: did not start'), gm.join('\n'));
     assert.ok(gm.includes('It wrote nothing on standard error.'), gm.join('\n'));
 
     const killed = act(dir, home, ['0001-demo', 'killed']);
     assert.equal(killed.status, 1, killed.stderr);
     assert.ok(killed.stdout.includes('step 1 failed: exit code 1'), killed.stdout);
-    const gk = linesOf(readFileSync(join(dir, 'plans', goalName('0003-manual-action-killed-of-plan-0001-demo')), 'utf8'));
+    const gk = linesOf(readFileSync(join(dir, 'plans', goalName('0003-manual-action-killed-plan')), 'utf8'));
     assert.ok(gk.includes('How it ended: exit code 1'), gk.join('\n'));
   });
 });
@@ -179,7 +179,7 @@ test('after logout: the goal holds what the failed command wrote, not what the l
     assert.equal(r.status, 1, r.stderr);
     assert.ok(r.stdout.includes('step 2 failed: exit code 1'), r.stdout);
     assert.ok(r.stdout.includes('logging out'), r.stdout);
-    const goal = readFileSync(join(dir, 'plans', goalName('0002-manual-action-pub-of-plan-0001-demo')), 'utf8');
+    const goal = readFileSync(join(dir, 'plans', goalName('0002-manual-action-pub-plan')), 'utf8');
     const gl = linesOf(goal);
     assert.ok(gl.includes('publish failed here'), goal);
     assert.ok(gl[0].includes('failed at step 2'), gl[0]);

@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { goalFile, questionsFile, readQuestions, writeQuestions } from '../src/align.ts';
@@ -729,6 +729,37 @@ test('priority queue next: a high bug started during a build is carried right af
     assert.ok(tasks.lastIndexOf('a1') < tasks.indexOf('c1'), tasks.join(','));
     assert.ok(tasks.lastIndexOf('c1') < tasks.indexOf('b1'), tasks.join(','));
   });
+});
+
+test('ticket reply carry entry: through the real queue command, a Ready plan with an unread reply gets its goal file back for the lead, and with no lead to reach the reply stays unread', { timeout: 120000 }, async (t) => {
+  const gitDir = (process.env.PATH ?? '').split(delimiter).find((dir) => dir !== '' && (existsSync(join(dir, 'git')) || existsSync(join(dir, 'git.exe'))));
+  if (gitDir === undefined) return t.skip('no git on PATH');
+  if (['claude', 'claude.exe', 'claude.cmd', 'claude.bat'].some((name) => existsSync(join(gitDir, name)))) return t.skip('a claude stands beside git');
+  const home = homeDir();
+  const s = settings();
+  try {
+    await withRepo(s.files, async (root) => {
+      mkdirSync(join(root, 'plans'), { recursive: true });
+      writeFileSync(join(root, 'plans/a.md'), planFor('a1'));
+      git(root, ['add', '--', 'plans/a.md']);
+      git(root, ['commit', '-q', '-m', 'plan a']);
+      mkdirSync(join(root, '.selfwind', 'goals'), { recursive: true });
+      writeFileSync(join(root, '.selfwind', 'goals', 'a.txt'), 'Kept goal of a.\n');
+      writeFileSync(join(root, 'plans/a.replies.json'), `${JSON.stringify([{ text: 'One more thing.', at: 1 }], null, 2)}\n`);
+      const before = readFileSync(join(root, 'plans/a.md'), 'utf8');
+      // Only the directory of git is on PATH, so no claude can start the lead.
+      const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, PATH: gitDir };
+      if (process.env.SystemRoot !== undefined) env.SystemRoot = process.env.SystemRoot;
+      const r = spawnSync(process.execPath, [CLI, 'queue', '--one'], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 120000, env });
+      assert.ok(r.stdout.split('\n').includes('replan a: replies'), `${r.stdout}\n${r.stderr}`);
+      assert.equal(readFileSync(join(root, goalFile('a')), 'utf8').trim(), 'Kept goal of a.');
+      const replies = JSON.parse(readFileSync(join(root, 'plans/a.replies.json'), 'utf8'));
+      assert.equal(replies[0].used_at, undefined);
+      assert.equal(readFileSync(join(root, 'plans/a.md'), 'utf8'), before);
+    });
+  } finally {
+    removeDir(home);
+  }
 });
 
 // A suite that prints one passing test, then one failing test with its error and frame, and fails.

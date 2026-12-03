@@ -17,8 +17,10 @@ import type { Start } from '../run.ts';
 import { limitLine, loadSeats, pickModel, seatFile } from '../seats.ts';
 import type { Seat } from '../seats.ts';
 import { handOver, readyLine } from '../signal.ts';
-import { keepGoal } from '../requeue.ts';
+import { keepGoal, originalGoal } from '../requeue.ts';
+import { markRepliesUsed, readReplies, repliesFile, unusedReplies, writeReplies } from '../replies.ts';
 import { git } from '../tree.ts';
+import { copyImages, withImages } from '../attachments.ts';
 import { shipPlan } from './ship.ts';
 
 export const summary = 'start "<goal>": write a goal down for the queue';
@@ -26,6 +28,8 @@ export const summary = 'start "<goal>": write a goal down for the queue';
 const USAGE = 'usage: selfwind start "<goal>"';
 const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
 const SLUG_MAX = 40;
+const SLUG_WORDS = 4;
+const FILLER = new Set(['a', 'an', 'the', 'of', 'from', 'to', 'for', 'in', 'on', 'at', 'by', 'with', 'and', 'or', 'is', 'are', 'was', 'be', 'has', 'have', 'it', 'its', 'this', 'that', 'today', 'when', 'as', 'into', 'so', 'then']);
 const NO_PLAN: Asked = {
   id: 'no-plan',
   question: 'No lead wrote a plan that passes the check for this goal. What should change about the goal?',
@@ -73,9 +77,14 @@ function resolveDeps(root: string, d: Deps): Resolved {
 }
 
 function slugOf(goal: string): string {
+  let text = goal.replace(/\s+/g, ' ').trim();
+  const bug = text.startsWith('Bug: ');
+  if (bug) text = text.slice('Bug: '.length);
+  const cuts = [text.indexOf(': '), text.indexOf('. ')].filter((i) => i >= 0);
+  if (cuts.length > 0) text = text.slice(0, Math.min(...cuts));
+  const words = text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== '' && !FILLER.has(w));
   let slug = '';
-  for (const word of goal.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (word === '') continue;
+  for (const word of (bug ? ['bug', ...words] : words).slice(0, SLUG_WORDS)) {
     const next = slug === '' ? word : `${slug}-${word}`;
     if (next.length <= SLUG_MAX) {
       slug = next;
@@ -135,6 +144,7 @@ function accept(root: string, planId: string, text: string, log: (line: string) 
   const paths = [planFile];
   if (existsSync(join(root, questionsFile(planId)))) paths.push(questionsFile(planId));
   if (existsSync(join(root, priorityFile(planId)))) paths.push(priorityFile(planId));
+  if (existsSync(join(root, repliesFile(planId)))) paths.push(repliesFile(planId));
   git(root, ['add', '--', ...paths]);
   git(root, ['commit', '-q', '-m', `selfwind: plan ${planId}`, '--', ...paths]);
   log(`planned ${planId}: ${plan.checkpoints.length} checkpoints, ${plan.tasks.length} tasks, ${plan.criteria.length} criteria`);
@@ -149,8 +159,9 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
   if (!existsSync(goalPath)) throw new Error(`no goal for ${planId}`);
   const goal = readFileSync(goalPath, 'utf8').trim();
   const answers = readQuestions(root, planId).flatMap((q) => (q.answer === null ? [] : [{ question: q.question, answer: q.answer }]));
+  const replies = readReplies(root, planId);
   const answered = answers.length > 0;
-  const base = `${skillBody('lead')}\n\n${leadBrief(goal, answers)}`;
+  const base = `${skillBody('lead')}\n\n${leadBrief(goal, answers, replies)}`;
   let note: string | null = from.note;
 
   const planners = modelsOf(d.config, 'planner');
@@ -199,6 +210,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
       note = errors.join('\n');
       continue;
     }
+    if (replies.length > 0) writeReplies(root, planId, markRepliesUsed(readReplies(root, planId), replies.length, d.now()));
     accept(root, planId, got.text, d.log);
     return 'planned';
   }
@@ -258,7 +270,11 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   const planFile = `plans/${planId}.md`;
 
   if (parkedPlans(root).includes(planId)) return parkedState(root, planId, d.log);
-  if (!existsSync(join(root, planFile))) {
+  if (existsSync(join(root, planFile)) && !existsSync(join(root, goalFile(planId))) && !buildBegun(root, planId) && unusedReplies(readReplies(root, planId)).length > 0) {
+    writeFileSync(join(root, goalFile(planId)), `${originalGoal(root, planId, readFileSync(join(root, planFile), 'utf8'))}\n`);
+    d.log(`replan ${planId}: replies`);
+  }
+  if (!existsSync(join(root, planFile)) || (existsSync(join(root, goalFile(planId))) && !buildBegun(root, planId))) {
     let got = await align(root, planId, d, ledger, { level: 0, note: null, everyTimeout: true });
     while (typeof got === 'object') {
       await d.sleep(Math.max(0, got.wait - d.now()));
@@ -288,12 +304,14 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
 }
 
 // Writes the goal down and starts nothing: the queue carries the plan on.
-export async function startGoal(opts: { root: string; goal: string; log?: (line: string) => void }): Promise<{ plan: string }> {
+export async function startGoal(opts: { root: string; goal: string; log?: (line: string) => void; images?: string[] }): Promise<{ plan: string }> {
   const goal = opts.goal.trim();
   if (goal === '') throw new Error('a goal is needed');
   const planId = planIdFor(opts.root, goal);
   mkdirSync(join(opts.root, 'plans'), { recursive: true });
-  writeFileSync(join(opts.root, goalFile(planId)), `${goal}\n`);
+  const kept = opts.images !== undefined && opts.images.length > 0 ? copyImages(opts.root, planId, 'goal', opts.images) : [];
+  if (kept.length === 0) writeFileSync(join(opts.root, goalFile(planId)), `${goal}\n`);
+  else writeFileSync(join(opts.root, goalFile(planId)), `${withImages(goal, kept)}\n`);
   if (isHighGoal(goal)) writeFileSync(join(opts.root, priorityFile(planId)), 'high\n');
   (opts.log ?? (() => {}))(`plan ${planId}`);
   return { plan: planId };

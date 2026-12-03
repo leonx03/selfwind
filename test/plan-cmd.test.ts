@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openSession } from '../src/adapters/claude-code-open.ts';
 import { bodyOf, main, opening, planSession } from '../src/cmd/plan.ts';
+import { DIRECTION_SHAPE, directionOf, directionText } from '../src/direction.ts';
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(SELFWIND, 'bin', 'selfwind.ts');
@@ -82,9 +83,15 @@ test('skill body: the front matter is left out, and a text without one is an err
       '',
       idea,
       '',
+      '## Direction shape',
+      '',
+      ...DIRECTION_SHAPE,
+      '',
       '## This repo',
       '',
       `- Root: ${root}`,
+      '- Direction file: .selfwind/direction.json',
+      `- Show command: node ${bin} plan --show .selfwind/direction.json`,
       `- Start command: node ${bin} start "<goal>"`,
       '',
     ].join('\n');
@@ -370,16 +377,18 @@ test('intake entry: selfwind plan --print prints the plan skill and then a brief
   const r = spawnSync(process.execPath, [BIN, 'plan', '--print', 'my idea'], { cwd: root, encoding: 'utf8', timeout: 120000 });
   assert.equal(r.status, 0, r.stderr);
   const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'));
-  const head = ['# Session brief', '', '## Idea', '', 'my idea', '', '## This repo', '', '- Root: '].join('\n');
+  const head = ['# Session brief', '', '## Idea', '', 'my idea', '', '## Direction shape', '', ...DIRECTION_SHAPE, '', '## This repo', '', '- Root: '].join('\n');
   const marker = `${skill}\n\n${head}`;
   assert.ok(r.stdout.startsWith(marker), r.stdout);
   const tail = r.stdout.slice(marker.length).split('\n');
-  assert.equal(tail.length, 3, r.stdout);
+  assert.equal(tail.length, 5, r.stdout);
   assert.equal(realpathSync(tail[0]), realpathSync(root));
-  const m = /^- Start command: node (.+) start "<goal>"$/.exec(tail[1]);
-  assert.ok(m !== null, tail[1]);
+  assert.equal(tail[1], '- Direction file: .selfwind/direction.json');
+  assert.equal(tail[2], `- Show command: node ${BIN} plan --show .selfwind/direction.json`);
+  const m = /^- Start command: node (.+) start "<goal>"$/.exec(tail[3]);
+  assert.ok(m !== null, tail[3]);
   assert.equal(realpathSync(m[1]), realpathSync(BIN));
-  assert.equal(tail[2], '');
+  assert.equal(tail[4], '');
   assert.equal(existsSync(join(root, '.selfwind')), false);
 });
 
@@ -392,4 +401,64 @@ test('session order: the length of the idea is checked before the config is read
   });
   assert.equal(fake.calls.length, 0);
   assert.equal(existsSync(join(root, '.selfwind')), false);
+});
+
+const SHOW_USAGE = 'usage: selfwind plan "<idea>" [--print] | selfwind plan --show <file>';
+
+test('show entry: a valid direction file prints its plain text and exits 0', () => {
+  const root = tempDir();
+  const fixture = join(SELFWIND, 'test', 'fixtures', 'direction.json');
+  const r = spawnSync(process.execPath, [BIN, 'plan', '--show', fixture], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `${directionText(JSON.parse(readFileSync(fixture, 'utf8')))}\n`);
+});
+
+test('show entry: a file that fails the check exits 1 with the reason on stderr and nothing on stdout', () => {
+  const root = tempDir();
+  writeTree(root, { 'direction.md': '# Direction\n\nSome text.\n' });
+  const r = spawnSync(process.execPath, [BIN, 'plan', '--show', join(root, 'direction.md')], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, 'the direction does not pass the check: the json does not parse\n');
+  assert.equal(r.stdout, '');
+});
+
+test('show entry: a path that does not exist exits 1 with stderr and nothing on stdout', () => {
+  const root = tempDir();
+  const r = spawnSync(process.execPath, [BIN, 'plan', '--show', join(root, 'none.json')], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 1);
+  assert.ok(r.stderr.length > 0);
+  assert.equal(r.stdout, '');
+});
+
+test('show entry: --show with the wrong arguments exits 2 with the usage on stderr', () => {
+  const root = tempDir();
+  const fixture = join(SELFWIND, 'test', 'fixtures', 'direction.json');
+  const cases: string[][] = [
+    ['--show', fixture, 'my idea'],
+    ['--show', fixture, '--print'],
+    ['--show', fixture, '--show', fixture],
+    ['--show'],
+  ];
+  for (const args of cases) {
+    const r = spawnSync(process.execPath, [BIN, 'plan', ...args], { cwd: root, encoding: 'utf8', timeout: 120000 });
+    assert.equal(r.status, 2, JSON.stringify(args));
+    assert.ok(r.stderr.includes(SHOW_USAGE), r.stderr);
+    assert.equal(r.stdout, '');
+  }
+});
+
+test('show brief: the terminal brief holds the direction shape, the direction file and the show command, and ends with the start command', () => {
+  const root = tempDir();
+  const text = opening(root, 'my idea');
+  const lines = text.split('\n');
+  const at = lines.indexOf('## Direction shape');
+  assert.ok(at >= 0, 'the brief names the direction shape');
+  assert.deepEqual(lines.slice(at + 2, at + 2 + DIRECTION_SHAPE.length), [...DIRECTION_SHAPE]);
+  const file = lines.indexOf('- Direction file: .selfwind/direction.json');
+  assert.ok(file > at + 2 + DIRECTION_SHAPE.length, 'the direction file line follows the shape');
+  const show = /^- Show command: node (.+) plan --show \.selfwind\/direction\.json$/.exec(lines[file + 1]);
+  assert.ok(show !== null, lines[file + 1]);
+  assert.equal(realpathSync(show[1]), realpathSync(BIN));
+  const nonEmpty = lines.filter((l) => l !== '');
+  assert.ok(/^- Start command: node .+ start "<goal>"$/.test(nonEmpty[nonEmpty.length - 1]), nonEmpty[nonEmpty.length - 1]);
 });
