@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Selfwind components</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;800&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+body{margin:0;background:#1D1A3A}
+a{color:#7FD8FF}a:hover{color:#FFF8EE}
+</style>
+</helmet>
+<div style="min-height: 100%; box-sizing: border-box; background: #1D1A3A; color: #FFF8EE; font-family: 'Rubik', system-ui, sans-serif; padding: 48px max(16px, 4vw) 64px">
+<div style="max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 38px; letter-spacing: -0.02em">Components</span><span style="font-size: 15px; color: #CFC8E8">The parts every Selfwind screen is built from. A screen uses these, and a new part is added here first.</span></div>
+
+<div style="display: flex; flex-direction: column; gap: 12px; border-top: 2px solid #4A4580; padding-top: 16px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #CFC8E8">Buttons</span><div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center">
+<button style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 44px; cursor: pointer; box-shadow: 4px 4px 0 #FF8A65">+ New goal</button>
+<button style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 44px; cursor: pointer">Follow advice</button>
+<button style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 44px; cursor: pointer">Answer</button>
+<button style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFD166; border: 3px dashed #FFD166; border-radius: 999px; padding: 7px 14px; min-height: 44px; cursor: pointer">+ Add repo</button>
+</div><span style="font-size: 13px; color: #CFC8E8">Yellow is the one main action in view. Everything else is a ghost. Dashed adds something new.</span></div>
+
+<div style="display: flex; flex-direction: column; gap: 12px; border-top: 2px solid #4A4580; padding-top: 16px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #CFC8E8">Status and tags</span><div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center">
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 10px; padding: 8px 12px; display: flex; gap: 8px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: #7BE495; display: inline-block"></span>daemon running · intake 1/1 · build 1/1</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px">selfwind</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #B9A8FF; border-radius: 6px; padding: 2px 7px">infrastructure</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">bug</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">bug · high</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #B9A8FF; border-radius: 6px; padding: 2px 7px">feature</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #7BE495; border-radius: 6px; padding: 2px 7px">found</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; background: #FFF8EE; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 999px; padding: 7px 14px">All repos</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 999px; padding: 7px 14px">selfwind</span>
+</div></div>
+
+<div style="display: flex; flex-direction: column; gap: 12px; border-top: 2px solid #4A4580; padding-top: 16px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #CFC8E8">Lane heads</span><div style="display: flex; gap: 16px; flex-wrap: wrap"><div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #FF8A65; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px 14px; min-width: 220px; flex: 1"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Needs answer</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600">1</span></div><div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #2C2856; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px 14px; min-width: 220px; flex: 1"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Ready</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600">2</span></div><div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #7FD8FF; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px 14px; min-width: 220px; flex: 1"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Building</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600">1 at a time · 1</span></div></div></div>
+
+<div style="display: flex; flex-direction: column; gap: 12px; border-top: 2px solid #4A4580; padding-top: 16px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #CFC8E8">Cards</span><div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; align-items: start">
+<div style="background: #2C2856; border: 3px solid #FFF8EE; border-radius: 10px; box-shadow: 5px 5px 0 #FF8A65; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<span style="display: flex; gap: 8px; align-items: center"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px">selfwind</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">0043-attach-from-board</span></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px">Attach a repo from the board</span>
+<span style="font-size: 14px; line-height: 1.4">Write the test command into the new repo config, or ask for it on the board?</span>
+<span style="font-size: 13px; color: #CFC8E8; line-height: 1.4"><span style="color: #FFD166; font-weight: 600">Advice:</span> write what package.json names and show it.</span>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 44px; cursor: pointer">Follow advice</button><button style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 44px; cursor: pointer">Answer</button></div>
+</div>
+<div style="background: #2C2856; border: 3px solid #FFF8EE; border-radius: 10px; box-shadow: 5px 5px 0 #0E0C24; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px">selfwind</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">0041</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">bug · high</span></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px">One red suite run reverts or stops a plan</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; color: #CFC8E8">bug first in line</span>
+</div>
+<div style="background: #2C2856; border: 3px solid #FFF8EE; border-radius: 10px; box-shadow: 5px 5px 0 #7FD8FF; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px">selfwind</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">0040</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">bug</span></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px">A model limit blocks the whole seat</span>
+<div style="height: 12px; border: 3px solid #FFF8EE; border-radius: 999px; background: #1D1A3A; overflow: hidden"><div style="height: 100%; width: 50%; background: #7FD8FF"></div></div>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px">checkpoint 1 of 2</span>
+</div>
+</div><span style="font-size: 13px; color: #CFC8E8">The shadow tells the lane: coral needs answer, shade ready, sky building. A yellow ring marks the selected card.</span></div>
+
+<div style="display: flex; flex-direction: column; gap: 12px; border-top: 2px solid #4A4580; padding-top: 16px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #CFC8E8">Meters and messages</span><div style="display: flex; gap: 22px; flex-wrap: wrap; align-items: center">
+<div style="display: flex; flex-direction: column; gap: 5px; width: 280px"><span style="display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px"><span>leon</span><span style="color: #CFC8E8">week 71%</span></span><div style="height: 10px; border: 2px solid #FFF8EE; border-radius: 999px; background: #1D1A3A; overflow: hidden"><div style="height: 100%; width: 71%; background: #7FD8FF"></div></div></div>
+<div style="display: flex; flex-direction: column; gap: 5px; width: 280px"><span style="display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px"><span>agents</span><span style="color: #CFC8E8">week 86%</span></span><div style="height: 10px; border: 2px solid #FFF8EE; border-radius: 999px; background: #1D1A3A; overflow: hidden"><div style="height: 100%; width: 86%; background: #FF8A65"></div></div></div>
+<div role="status" style="background: #FFD166; color: #1D1A3A; border: 3px solid #1D1A3A; outline: 3px solid #FFF8EE; border-radius: 10px; box-shadow: 5px 5px 0 #FF8A65; padding: 12px 18px; font-weight: 800; font-size: 14px">Answered 0040 · back in Ready</div>
+</div><span style="font-size: 13px; color: #CFC8E8">A seat over 80% turns coral. A message says what just happened, in a few words, and goes away by itself.</span></div>
+
+<div style="display: flex; flex-direction: column; gap: 12px; border-top: 2px solid #4A4580; padding-top: 16px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #CFC8E8">Empty</span><div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 18px; color: #CFC8E8; font-size: 14px; max-width: 420px">Nothing waits for you. The line runs.</div></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Selfwind board</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;800&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+body{margin:0;background:#1D1A3A}
+a{color:#7FD8FF}a:hover{color:#FFF8EE}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #FFD166;outline-offset:2px}
+textarea::placeholder,input::placeholder{color:#9E97C4}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; background: #1D1A3A; color: #FFF8EE; font-family: 'Rubik', system-ui, sans-serif; padding: 28px max(16px, 3vw) 48px">
+<div style="max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px">
+
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+<div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap">
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 38px; letter-spacing: -0.02em">selfwind</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">example data · prototype v2</span>
+</div>
+<div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center">
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 10px; padding: 8px 12px; display: flex; gap: 8px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: #7BE495; display: inline-block"></span>daemon running · intake {{ intakeBusy }}/1 · build 1/1</span>
+<button onClick="{{ openGoal }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; box-shadow: 4px 4px 0 #FF8A65">+ New goal</button>
+</div>
+</div>
+
+<div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center" role="group" aria-label="Repos">
+<sc-for list="{{ repoTabs }}" as="tab" hint-placeholder-count="3">
+<button onClick="{{ tab.pick }}" aria-pressed="{{ tab.pressed }}" style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; background: {{ tab.bg }}; color: {{ tab.fg }}; border: 3px solid #FFF8EE; border-radius: 999px; padding: 7px 14px; cursor: pointer">{{ tab.label }}</button>
+</sc-for>
+<button onClick="{{ openAttach }}" style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; background: transparent; color: #FFD166; border: 3px dashed #FFD166; border-radius: 999px; padding: 7px 14px; cursor: pointer">+ Add repo</button>
+</div>
+
+<sc-if value="{{ attachOpen }}" hint-placeholder-val="{{ false }}">
+<div style="background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #7FD8FF; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 18px">Add a repo</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">step {{ attachStepNo }} of 3</span></div>
+<sc-if value="{{ attachStep1 }}" hint-placeholder-val="{{ true }}">
+<label for="repo-path" style="font-size: 13px; color: #CFC8E8">The folder of the repo on this PC</label>
+<input id="repo-path" value="{{ repoPath }}" onChange="{{ onRepoPath }}" style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 14px; background: #1D1A3A; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; max-width: 520px">
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ attachNext }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Check the repo</button><button onClick="{{ closeAttach }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Cancel</button></div>
+</sc-if>
+<sc-if value="{{ attachStep2 }}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 13px; color: #CFC8E8">What Selfwind found in <span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; color: #FFF8EE">{{ repoPath }}</span>, and what it will add:</span>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ checks }}" as="c" hint-placeholder-count="5">
+<div style="display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600; color: #1D1A3A; background: {{ c.color }}; border-radius: 6px; padding: 2px 7px; min-width: 52px; text-align: center">{{ c.tag }}</span><span style="font-size: 14px">{{ c.text }}</span></div>
+</sc-for>
+</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ attachNext }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Next: read the board</button><button onClick="{{ attachBack }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Back</button></div>
+</sc-if>
+<sc-if value="{{ attachStep3 }}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 13px; color: #CFC8E8">Before the first goal, Selfwind reads the repo's open issues once and sorts them. This groom comes in a later version; for now the repo starts with an empty board.</span>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Open issues</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">[later]</span></div>
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Duplicates</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">[later]</span></div>
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Unclear</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">[later]</span></div>
+</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ attachDone }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Attach repo</button><button onClick="{{ attachBack }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Back</button></div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ goalOpen }}" hint-placeholder-val="{{ false }}">
+<div style="background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #FFD166; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 18px">New goal</span>
+<label for="goal-idea" style="font-size: 13px; color: #CFC8E8">Your idea or the bug, in a few words. One intake runs at a time; yours joins the line.</label>
+<textarea id="goal-idea" rows="3" value="{{ goalText }}" onChange="{{ onGoalText }}" placeholder="e.g. bug #76, or: let me add a seat from the board" style="font-family: 'Rubik', system-ui, sans-serif; font-size: 15px; background: #1D1A3A; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; resize: vertical"></textarea>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ addIntake }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Add to the intake</button><button onClick="{{ closeGoal }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Cancel</button></div>
+</div>
+</sc-if>
+
+<div style="display: flex; gap: 22px; flex-wrap: wrap; align-items: stretch">
+<div style="flex: 999 1 520px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #B9A8FF; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Intake now</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">one at a time</span></div>
+<sc-if value="{{ hasCurrent }}" hint-placeholder-val="{{ true }}">
+<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: {{ cur.kindColor }}; border-radius: 6px; padding: 2px 7px">{{ cur.kindLabel }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ cur.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ cur.stage }}</span></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 18px; line-height: 1.25">{{ cur.idea }}</span>
+<span style="font-size: 14px; line-height: 1.5; color: #CFC8E8; max-width: 72ch; white-space: pre-line">{{ cur.text }}</span>
+<sc-if value="{{ curNeedsYes }}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{ notCorrecting }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ yesIntake }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Yes, start it</button><button onClick="{{ startCorrect }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Correct it</button><button onClick="{{ dropIntake }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">No</button></div>
+</sc-if>
+<sc-if value="{{ correcting }}" hint-placeholder-val="{{ false }}">
+<label for="correct-text" style="font-size: 12px; color: #CFC8E8">Your correction</label>
+<textarea id="correct-text" rows="2" value="{{ correctText }}" onChange="{{ onCorrectText }}" style="font-family: 'Rubik', system-ui, sans-serif; font-size: 14px; background: #1D1A3A; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 8px; resize: vertical"></textarea>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ sendCorrect }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Send and start</button><button onClick="{{ cancelCorrect }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Cancel</button></div>
+</sc-if>
+</sc-if>
+<sc-if value="{{ curIsBug }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">The evidence shows a fault, so no yes is needed.</span><button onClick="{{ yesIntake }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; min-height: 34px; padding: 5px 10px; font-size: 12px">Skip ahead</button></div>
+</sc-if>
+</sc-if>
+<sc-if value="{{ noCurrent }}" hint-placeholder-val="{{ false }}">
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 16px; color: #CFC8E8; font-size: 14px">No intake runs. Add a goal to start one.</div>
+</sc-if>
+</div>
+<div style="flex: 1 1 300px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #2C2856; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; box-shadow: 6px 6px 0 #0E0C24">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Intake waiting</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600">{{ waitingCount }}</span></div>
+<sc-for list="{{ waiting }}" as="w" hint-placeholder-count="2">
+<div style="display: flex; gap: 10px; align-items: flex-start; border-top: 2px solid #4A4580; padding-top: 10px">
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; color: #CFC8E8; min-width: 18px">{{ w.pos }}</span>
+<div style="display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1">
+<span style="display: flex; gap: 6px; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: {{ w.kindColor }}; border-radius: 6px; padding: 1px 6px">{{ w.kindLabel }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ w.repo }}</span></span>
+<span style="font-size: 14px; line-height: 1.3">{{ w.idea }}</span>
+</div>
+<button onClick="{{ w.remove }}" aria-label="Remove {{ w.idea }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; min-height: 30px; padding: 3px 8px; font-size: 11px">Remove</button>
+</div>
+</sc-for>
+<sc-if value="{{ waitingEmpty }}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: #CFC8E8">Nothing waits. A new goal starts at once.</span></sc-if>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 22px; align-items: start">
+
+<div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #FF8A65; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px 14px">
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Needs answer</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600">{{ needsCount }}</span>
+</div>
+<sc-for list="{{ needs }}" as="item" hint-placeholder-count="1">
+<div style="background: #2C2856; border: 3px solid {{ item.ring }}; border-radius: 10px; box-shadow: 5px 5px 0 {{ item.shadow }}; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<button onClick="{{ item.select }}" aria-label="Open {{ item.id }}" style="all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 6px">
+<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ item.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ item.id }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">{{ item.bugLabel }}</span></sc-if></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2">{{ item.title }}</span>
+</button>
+<span style="font-size: 14px; line-height: 1.4">{{ item.q }}</span>
+<span style="font-size: 13px; line-height: 1.4; color: #CFC8E8"><span style="color: #FFD166; font-weight: 600">Advice:</span> {{ item.advice }}</span>
+<sc-if value="{{ item.notAnswering }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ item.follow }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Follow advice</button><button onClick="{{ item.startAnswer }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Answer</button></div>
+</sc-if>
+<sc-if value="{{ item.isAnswering }}" hint-placeholder-val="{{ false }}">
+<label for="answer-text" style="font-size: 12px; color: #CFC8E8">Your answer</label>
+<textarea id="answer-text" rows="2" value="{{ answerText }}" onChange="{{ onAnswerText }}" style="font-family: 'Rubik', system-ui, sans-serif; font-size: 14px; background: #1D1A3A; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 8px; resize: vertical"></textarea>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ item.send }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Send</button><button onClick="{{ cancelAnswer }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Cancel</button></div>
+</sc-if>
+</div>
+</sc-for>
+<sc-if value="{{ needsEmpty }}" hint-placeholder-val="{{ false }}">
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 18px; color: #CFC8E8; font-size: 14px">Nothing waits for you. The line runs.</div>
+</sc-if>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #2C2856; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px 14px">
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Ready</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600">{{ readyCount }}</span>
+</div>
+<sc-for list="{{ ready }}" as="item" hint-placeholder-count="2">
+<div style="background: #2C2856; border: 3px solid {{ item.ring }}; border-radius: 10px; box-shadow: 5px 5px 0 {{ item.shadow }}; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<button onClick="{{ item.select }}" aria-label="Open {{ item.id }}" style="all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 6px">
+<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ item.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ item.id }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">{{ item.bugLabel }}</span></sc-if></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2">{{ item.title }}</span>
+</button>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; color: #CFC8E8">{{ item.meta }}</span>
+</div>
+</sc-for>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #7FD8FF; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px 14px">
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Building</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600">1 at a time · {{ buildingCount }}</span>
+</div>
+<sc-for list="{{ building }}" as="item" hint-placeholder-count="1">
+<div style="background: #2C2856; border: 3px solid {{ item.ring }}; border-radius: 10px; box-shadow: 5px 5px 0 {{ item.shadow }}; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<button onClick="{{ item.select }}" aria-label="Open {{ item.id }}" style="all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 6px">
+<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ item.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ item.id }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">{{ item.bugLabel }}</span></sc-if></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2">{{ item.title }}</span>
+</button>
+<div style="height: 12px; border: 3px solid #FFF8EE; border-radius: 999px; background: #1D1A3A; overflow: hidden"><div style="height: 100%; width: {{ item.pct }}; background: #7FD8FF"></div></div>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px">{{ item.progress }}</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; color: #CFC8E8">{{ item.meta }}</span>
+</div>
+</sc-for>
+</div>
+
+</div>
+
+<div style="display: flex; gap: 22px; flex-wrap: wrap; align-items: stretch">
+<div style="flex: 999 1 520px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #0E0C24; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">Selected plan</span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 20px">{{ sel.title }}</span>
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ sel.repo }} · {{ sel.id }} · {{ sel.lane }}</span>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+<div style="border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Tokens</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">{{ sel.tokens }}</span></div>
+<div style="border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Time</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">{{ sel.time }}</span></div>
+<div style="border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Touches</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">{{ sel.touches }}</span></div>
+</div>
+<span style="font-size: 14px; line-height: 1.45; color: #CFC8E8; max-width: 70ch">{{ sel.note }}</span>
+</div>
+<div style="flex: 1 1 300px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #0E0C24; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 18px">Seats</span>
+<sc-for list="{{ seats }}" as="s" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 5px">
+<span style="display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px"><span>{{ s.name }}</span><span style="color: #CFC8E8">week {{ s.week }}</span></span>
+<div style="height: 10px; border: 2px solid #FFF8EE; border-radius: 999px; background: #1D1A3A; overflow: hidden"><div style="height: 100%; width: {{ s.week }}; background: {{ s.color }}"></div></div>
+</div>
+</sc-for>
+<span style="font-size: 12px; color: #CFC8E8; line-height: 1.4">Logging a seat in from here comes later. The board keeps the seat's name, never its token.</span>
+</div>
+</div>
+
+<sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #FFD166; color: #1D1A3A; border: 3px solid #1D1A3A; border-radius: 10px; box-shadow: 5px 5px 0 #FF8A65; padding: 12px 18px; font-weight: 800; font-size: 14px; max-width: 90vw">{{ toast }}</div>
+</sc-if>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1400}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      repo: 'all', repos: ['selfwind', 'infrastructure'], answering: null, answerText: '', goalOpen: false, goalText: '', toast: '', selected: 'selfwind/0040', n: 43, iid: 4,
+      correcting: false, correctText: '', attach: 0, repoPath: 'C:\\src\\kampensolutions',
+      seats: [{ name: 'leon', week: 71 }, { name: 'agents', week: 15 }],
+      intakes: [
+        { id: 'i1', repo: 'selfwind', kind: 'feature', idea: 'Attach a repo from the board', stage: 'Direction · waits for your yes', text: 'Goal: an Add repo button on the board that checks a folder, writes the config and the .gitignore line, and puts the repo on the list.\nIn: the check, the files it writes, the repo tab.\nOut: the groom of open issues, which comes later.\nWorks when: you add C:\\src\\kampensolutions from the board and its tab appears.' },
+        { id: 'i2', repo: 'selfwind', kind: 'bug', idea: 'bug: board cards of a bug show only Bug', stage: 'waiting', text: '' },
+        { id: 'i3', repo: 'infrastructure', kind: 'feature', idea: 'Nightly check of the backups', stage: 'waiting', text: '' }
+      ],
+      plans: [
+        { key: 'selfwind/0043', repo: 'selfwind', id: '0043-attach-from-board', title: 'Attach a repo from the board', lane: 'needs', q: 'Write the test command into the new repo config, or ask for it on the board?', advice: 'Write what package.json names and show it on the board, so you can change it.', tokens: '0.5M', time: '4 min', touches: '0', note: 'The planner read the code and parked one question.' },
+        { key: 'selfwind/0041', repo: 'selfwind', id: '0041-bug-red-suite-reverts', title: 'One red suite run reverts or stops a plan', bug: 'high', lane: 'ready', meta: 'bug first in line', tokens: '—', time: '—', touches: '0', note: 'Priority high: the queue takes it before every feature.' },
+        { key: 'selfwind/0042', repo: 'selfwind', id: '0042-bug-board-layout', title: 'The board does not follow the prototype', bug: 'bug', lane: 'ready', meta: 'after 0041', tokens: '—', time: '—', touches: '0', note: 'Waits for a free build slot.' },
+        { key: 'selfwind/0040', repo: 'selfwind', id: '0040-bug-model-limit', title: 'A model limit blocks the whole seat', bug: 'bug', lane: 'building', step: 1, steps: 1, meta: 'planning · opus/high · seat agents', tokens: '0.9M', time: '7 min', touches: '0', note: 'The planner finds the cause first, then a test that fails on main because of the bug.' }
+      ]
+    };
+  }
+  say(msg) { this.setState({ toast: msg }); clearTimeout(this.t); this.t = setTimeout(() => this.setState({ toast: '' }), 2600); }
+  move(key, answer) {
+    const p = this.state.plans.find((x) => x.key === key);
+    const plans = this.state.plans.map((x) => x.key === key ? { ...x, lane: 'ready', meta: 'answered: ' + answer, note: 'You answered: ' + answer, touches: '1' } : x);
+    this.setState({ plans, answering: null, answerText: '', selected: key });
+    this.say('Answered ' + p.id.slice(0, 4) + ' · back in Ready');
+  }
+  bugEvidence(idea) {
+    return 'Happened: what the report says, read from the issue and the log.\nExpected: what should have happened.\nLog: the lines that show it.\nCommit: the commit it happened on.\nNext: one bug goal, started without a yes.';
+  }
+  advance(list) {
+    if (list.length === 0) return list;
+    const head = list[0];
+    if (head.stage !== 'waiting') return list;
+    const next = head.kind === 'bug'
+      ? { ...head, stage: 'Evidence gathered · writing the goal', text: this.bugEvidence(head.idea) }
+      : { ...head, stage: 'Direction · waits for your yes', text: 'Goal: ' + head.idea + ', in the words of the intake.\nIn: what it covers.\nOut: what it leaves alone, and why.\nWorks when: what you will see.' };
+    return [next, ...list.slice(1)];
+  }
+  finishIntake(note) {
+    const s = this.state;
+    const head = s.intakes[0];
+    const n = s.n + 1;
+    const id = '00' + n + (head.kind === 'bug' ? '-bug' : '-goal');
+    const plan = { key: head.repo + '/00' + n, repo: head.repo, id, title: head.idea.replace(/^bug:\s*/i, '').replace(/^./, (c) => c.toUpperCase()), bug: head.kind === 'bug' ? 'bug' : null, lane: 'ready', meta: 'goal · the planner picks it up', tokens: '—', time: '—', touches: head.kind === 'bug' ? '0' : '1', note: note };
+    const rest = this.advance(s.intakes.slice(1));
+    this.setState({ plans: [...s.plans, plan], intakes: rest, n, correcting: false, correctText: '', selected: plan.key });
+    this.say('Goal ' + id.slice(0, 4) + ' in Ready · next intake starts');
+  }
+  renderVals() {
+    const s = this.state;
+    const repoColor = (r) => r === 'selfwind' ? '#FFD166' : r === 'infrastructure' ? '#B9A8FF' : '#7BE495';
+    const shown = s.plans.filter((p) => s.repo === 'all' || p.repo === s.repo);
+    const deco = (p) => ({
+      ...p,
+      isBug: !!p.bug, bugLabel: p.bug === 'high' ? 'bug · high' : 'bug',
+      ring: p.key === s.selected ? '#FFD166' : '#FFF8EE',
+      shadow: p.lane === 'needs' ? '#FF8A65' : p.lane === 'building' ? '#7FD8FF' : '#0E0C24',
+      repoColor: repoColor(p.repo),
+      select: () => this.setState({ selected: p.key }),
+      follow: () => this.move(p.key, p.advice),
+      startAnswer: () => this.setState({ answering: p.key, answerText: '', selected: p.key }),
+      send: () => this.move(p.key, s.answerText.trim() || p.advice),
+      isAnswering: s.answering === p.key, notAnswering: s.answering !== p.key,
+      pct: p.steps ? Math.round((p.step - 0.5) / p.steps * 100) + '%' : '0%',
+      progress: p.steps ? 'checkpoint ' + p.step + ' of ' + p.steps : ''
+    });
+    const needs = shown.filter((p) => p.lane === 'needs').map(deco);
+    const ready = shown.filter((p) => p.lane === 'ready').sort((a, b) => (b.bug === 'high') - (a.bug === 'high')).map(deco);
+    const building = shown.filter((p) => p.lane === 'building').map(deco);
+    const selP = s.plans.find((p) => p.key === s.selected) || s.plans[0];
+    const laneName = { needs: 'Needs answer', ready: 'Ready', building: 'Building' };
+    const tabs = ['all', ...s.repos].map((k) => ({
+      label: k === 'all' ? 'All repos' : k, pressed: s.repo === k ? 'true' : 'false',
+      bg: s.repo === k ? '#FFF8EE' : 'transparent', fg: s.repo === k ? '#1D1A3A' : '#FFF8EE',
+      pick: () => this.setState({ repo: k })
+    }));
+    const kind = (i) => ({ kindLabel: i.kind === 'bug' ? 'bug' : 'feature', kindColor: i.kind === 'bug' ? '#FF8A65' : '#B9A8FF' });
+    const cur = s.intakes[0] || null;
+    const waiting = s.intakes.slice(1).map((w, idx) => ({ ...w, ...kind(w), pos: String(idx + 1), remove: () => this.setState({ intakes: s.intakes.filter((x) => x.id !== w.id) }) }));
+    const name = s.repoPath.split(/[\\/]/).filter(Boolean).pop() || 'repo';
+    return {
+      repoTabs: tabs, needs, ready, building,
+      needsCount: needs.length, readyCount: ready.length, buildingCount: building.length, needsEmpty: needs.length === 0,
+      sel: { ...selP, lane: laneName[selP.lane] },
+      seats: s.seats.map((x) => ({ name: x.name, week: x.week + '%', color: x.week > 80 ? '#FF8A65' : '#7FD8FF' })),
+      answerText: s.answerText,
+      onAnswerText: (e) => this.setState({ answerText: e.target.value }),
+      cancelAnswer: () => this.setState({ answering: null, answerText: '' }),
+      intakeBusy: cur ? 1 : 0,
+      hasCurrent: !!cur, noCurrent: !cur,
+      cur: cur ? { ...cur, ...kind(cur) } : { idea: '', text: '', stage: '', repo: '', kindLabel: '', kindColor: '#B9A8FF' },
+      curNeedsYes: !!cur && cur.kind !== 'bug', curIsBug: !!cur && cur.kind === 'bug',
+      correcting: s.correcting, notCorrecting: !s.correcting,
+      correctText: s.correctText,
+      onCorrectText: (e) => this.setState({ correctText: e.target.value }),
+      startCorrect: () => this.setState({ correcting: true }),
+      cancelCorrect: () => this.setState({ correcting: false, correctText: '' }),
+      sendCorrect: () => this.finishIntake('Started after your correction: ' + (s.correctText.trim() || 'no text')),
+      yesIntake: () => this.finishIntake(cur && cur.kind === 'bug' ? 'Bug goal with the evidence. The planner writes a test that fails on main first.' : 'You said yes to the direction. The planner reads the code and may ask one round of questions.'),
+      dropIntake: () => { this.setState({ intakes: this.advance(s.intakes.slice(1)), correcting: false }); this.say('Intake ended, nothing started'); },
+      waiting, waitingCount: waiting.length, waitingEmpty: waiting.length === 0,
+      goalOpen: s.goalOpen, goalText: s.goalText,
+      onGoalText: (e) => this.setState({ goalText: e.target.value }),
+      openGoal: () => this.setState({ goalOpen: true, attach: 0 }),
+      closeGoal: () => this.setState({ goalOpen: false, goalText: '' }),
+      addIntake: () => {
+        const idea = s.goalText.trim() || 'New idea';
+        const it = { id: 'i' + s.iid, repo: s.repo === 'all' ? 'selfwind' : s.repo, kind: /^bug/i.test(idea) ? 'bug' : 'feature', idea, stage: 'waiting', text: '' };
+        const list = this.advance([...s.intakes, it]);
+        this.setState({ intakes: list, iid: s.iid + 1, goalOpen: false, goalText: '' });
+        this.say(list.length > 1 ? 'In the intake line at place ' + (list.length - 1) : 'Intake started');
+      },
+      attachOpen: s.attach > 0, attachStep1: s.attach === 1, attachStep2: s.attach === 2, attachStep3: s.attach === 3, attachStepNo: String(s.attach),
+      openAttach: () => this.setState({ attach: 1, goalOpen: false }),
+      closeAttach: () => this.setState({ attach: 0 }),
+      attachNext: () => this.setState({ attach: Math.min(3, s.attach + 1) }),
+      attachBack: () => this.setState({ attach: Math.max(1, s.attach - 1) }),
+      repoPath: s.repoPath,
+      onRepoPath: (e) => this.setState({ repoPath: e.target.value }),
+      checks: [
+        { tag: 'found', color: '#7BE495', text: 'A git repository on branch main, with a remote on GitHub' },
+        { tag: 'found', color: '#7BE495', text: 'Test command from package.json: npm test, used as the suite' },
+        { tag: 'adds', color: '#FFD166', text: 'selfwind.config.json with that suite' },
+        { tag: 'adds', color: '#FFD166', text: '.selfwind/ as a line in .gitignore' },
+        { tag: 'adds', color: '#FFD166', text: 'A Selfwind section in AGENTS.md' },
+        { tag: 'shares', color: '#B9A8FF', text: 'The seats leon and agents, with the other repos' }
+      ],
+      attachDone: () => {
+        const repos = s.repos.includes(name) ? s.repos : [...s.repos, name];
+        this.setState({ repos, attach: 0, repo: name });
+        this.say(name + ' attached · its board is empty');
+      },
+      hasToast: s.toast !== '', toast: s.toast
+    };
+  }
+}
+</script>
+</body>
+</html>

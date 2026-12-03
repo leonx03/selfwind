@@ -1,0 +1,77 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-03T11:28:06.343Z"
+  },
+  "title": "Selfwind Design",
+  "launch": {
+    "view": "canvas",
+    "page": "brand"
+  },
+  "pages": [
+    {
+      "id": "brand",
+      "name": "Brand"
+    },
+    {
+      "id": "screens",
+      "name": "Screens"
+    }
+  ],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 2700,
+      "title": "Brand guide",
+      "page": "brand",
+      "expand": "fill"
+    },
+    "Components.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 1500,
+      "title": "Components",
+      "page": "brand",
+      "expand": "fill"
+    },
+    "Board.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 1400,
+      "title": "Board",
+      "page": "screens",
+      "expand": "fill",
+      "is_interactive": true
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Components.dc.html",
+    "Board.dc.html"
+  ],
+  "notes": {
+    "brandTitle": {
+      "x": 0,
+      "y": -300,
+      "text": "Night shift · brand guide",
+      "kind": "title1",
+      "maxW": 2640,
+      "page": "brand"
+    },
+    "screensNote": {
+      "x": 1360,
+      "y": 0,
+      "w": 420,
+      "text": "One artboard per Selfwind screen. When a plan changes a screen in the code, its artboard here changes in the same plan. The source of this canvas is design/ in the repo.",
+      "fill": "yellow",
+      "size": "m",
+      "page": "screens"
+    }
+  },
+  "designSystems": []
+}
