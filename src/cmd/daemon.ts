@@ -10,6 +10,7 @@ import type { Held } from '../endpoint.ts';
 import { boardData, boardHtml, pageHtml } from '../board.ts';
 import { startBoard } from '../boardserver.ts';
 import { boardAnswer } from '../boardanswer.ts';
+import { boardReply } from '../boardreply.ts';
 import { planPanel } from '../boardplan.ts';
 import type { BoardServer } from '../boardserver.ts';
 import { readRepos } from '../repos.ts';
@@ -204,7 +205,7 @@ export async function main(args: string[]): Promise<number> {
         try {
           const intakes = intakeServer(home, { wake: () => { daemon?.wake(); }, log });
           stopIntakes = intakes.stop;
-          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home), answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); }), intake: intakes.handle, plan: async (repo, id) => planPanel(home, repo, id) });
+          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home), answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); }), intake: intakes.handle, reply: async (body) => boardReply(home, body, () => { daemon?.wake(); }), plan: async (repo, id) => planPanel(home, repo, id) });
           log(`board: ${board.url}`);
         } catch (e) {
           log(notStarted(e as Error, chosen.port));

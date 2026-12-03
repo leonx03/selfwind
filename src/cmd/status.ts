@@ -1,6 +1,7 @@
 import { statusOf } from '../status.ts';
 import { gather, overviewLines } from '../overview.ts';
 import { markOf, markText } from '../priority.ts';
+import { readReplies, repliesNote } from '../replies.ts';
 
 export const summary = 'status [--all]: show the plans of this repo in their four states, or with --all what is open in every repo on the list';
 
@@ -21,7 +22,14 @@ export async function main(args: string[]): Promise<number> {
       const t = markText(markOf(process.cwd(), p.id));
       const mark = t === '' ? '' : ` [${t}]`;
       const note = p.note === '' ? '' : ` (${p.note})`;
-      lines.push(`${p.state.padEnd(12)} ${p.id}${mark}${note}`);
+      let said = '';
+      try {
+        const replies = repliesNote(readReplies(process.cwd(), p.id));
+        said = replies === '' ? '' : ` · ${replies}`;
+      } catch (e) {
+        said = ` · replies do not read: ${(e as Error).message}`;
+      }
+      lines.push(`${p.state.padEnd(12)} ${p.id}${mark}${note}${said}`);
       for (const q of p.questions) {
         lines.push(`  ${q.id}: ${q.question}`);
         lines.push(`    recommendation: ${q.recommendation}`);

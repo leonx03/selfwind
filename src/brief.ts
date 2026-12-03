@@ -136,8 +136,14 @@ export function reviewerBrief(planText: string, checkpointId: string, diff: stri
   return parts.join('\n\n') + '\n';
 }
 
-export function leadBrief(goal: string, answers: Answer[] = []): string {
+const REPLIES_LINE = 'The owner added these replies after the goal was written, oldest first. They are part of the goal; where a reply and the goal differ, the reply wins.';
+
+export function leadBrief(goal: string, answers: Answer[] = [], replies: { text: string; at: number }[] = []): string {
   const parts = ['# Lead brief', `## Goal\n\n${fence(goal)}`];
+  if (replies.length > 0) {
+    const list = replies.map((r) => ({ at: new Date(r.at).toISOString(), text: r.text }));
+    parts.push(`## Replies\n\n${REPLIES_LINE}\n\n${fence(JSON.stringify(list, null, 2))}`);
+  }
   if (answers.length > 0) {
     const list = answers.map((a) => ({ question: a.question, answer: a.answer }));
     parts.push(`## Answers\n\n${fence(JSON.stringify(list, null, 2))}`);
