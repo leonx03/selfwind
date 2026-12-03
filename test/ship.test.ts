@@ -698,6 +698,18 @@ test('flaky: a ship suite red once then green merges', () => withRepo(async (f) 
   assert.deepEqual(flaky, [{ kind: 'flaky', at: 9000, plan: 'p1', where: 'ship', tests: 'the flaky one' }]);
 }));
 
+test('flaky unnamed: a ship suite red once with no test name logs no test named', () => withRepo(async (f) => {
+  makeBranch(f);
+  const counter = join(f.dir, 'counter.txt');
+  const code = "const fs=require('node:fs');const c=process.argv[1];if(fs.existsSync(c))process.exit(0);fs.writeFileSync(c,'1');console.log('boom');process.exit(1)";
+  const lines: string[] = [];
+  const r = await ship(opts(f, { config: cfg([process.execPath, '-e', code, counter]), now: () => 9100, log: (l) => lines.push(l) }));
+  assert.equal(r.state, 'shipped');
+  assert.ok(lines.includes('ship p1 flaky: no test named'));
+  const flaky = read(ledgerFile(f.root)).filter((e) => e.kind === 'flaky');
+  assert.deepEqual(flaky, [{ kind: 'flaky', at: 9100, plan: 'p1', where: 'ship', tests: '' }]);
+}));
+
 test('red twice: a ship suite red twice is red with the output of both runs', () => withRepo(async (f) => {
   makeBranch(f);
   const counter = join(f.dir, 'count.txt');
