@@ -320,7 +320,8 @@ test('plan panel refuses', async () => {
     const head = git(root, ['rev-parse', 'HEAD']).trim();
     planFile(root, '0005-e', planOf([true]).replace('abc1234', head));
     r = await planPanel(home, root, '0005-e');
-    assert.deepEqual(r, { status: 404, body: 'not on the board: 0005-e' });
+    assert.equal(r.status, 200);
+    assert.ok(r.body.includes('<h2 class="plan-title">'));
 
     if (process.platform === 'win32') {
       assert.equal((await planPanel(home, root.toUpperCase(), '0001-a')).status, 200);
@@ -445,14 +446,16 @@ test('glance panel: steps follow the checkpoints and the state', async () => {
     assert.equal(goal.status, 200);
     assert.equal(goal.body.includes('<p class="steps">'), false);
 
-    // A Shipped plan has left the board, so the panel refuses it; its steps say c1 done and never merge pending.
+    // A Shipped plan is still served by the panel; its steps say c1 done and never merge pending.
     const head = git(root, ['rev-parse', 'HEAD']).trim();
     const shippedText = planOf([true]).replace('abc1234', head);
     planFile(root, '0046-c', shippedText);
     const state = (await statusOfAsync(root)).find((p) => p.id === '0046-c')?.state;
     assert.equal(state, 'Shipped');
     const shipped = await planPanel(home, root, '0046-c');
-    assert.deepEqual(shipped, { status: 404, body: 'not on the board: 0046-c' });
+    assert.equal(shipped.status, 200);
+    assert.ok(shipped.body.includes('<span class="step" data-step="done">c1 done</span>'));
+    assert.equal(shipped.body.includes('merge pending'), false);
     const cps = loadPlan(shippedText).plan?.checkpoints ?? [];
     const chips = stepChips(cps, 'Shipped', undefined).join('');
     assert.ok(chips.includes('<span class="step" data-step="done">c1 done</span>'));

@@ -159,7 +159,7 @@ export async function planPanel(home: string, repo: string | null, id: string | 
   const listed = repos.find((r) => sameRepo(r.path, repo));
   if (listed === undefined) return refuse(404, `not on the repo list: ${repo}`);
 
-  const view = await viewRepoAsync(listed);
+  const view = await viewRepoAsync(listed, true);
   if (view.error !== null) return refuse(404, `cannot read: ${view.error}`);
   const plan = view.plans.find((p) => p.id === id);
   if (plan === undefined) return refuse(404, `not on the board: ${id}`);
