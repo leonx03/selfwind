@@ -425,6 +425,8 @@ function boardRig(): any {
   intakeForm.querySelector = (sel: string) => ({ select: intakeSelect, textarea: intakeIdea, '.refused': intakeRefused } as Record<string, unknown>)[sel] ?? null;
   const intakeCancel = fakeNode();
   const intakeList = domNode();
+  const intakeThumbs = domNode();
+  intakeThumbs.hidden = true;
   const pillBox = fakeNode();
   const pillText = fakeNode();
   const planClose = fakeNode();
@@ -442,6 +444,7 @@ function boardRig(): any {
     board, offline, said, plan: panel, 'plan-body': planBody, pill: pillBox, 'pill-text': pillText, 'plan-close': planClose,
     'reply-form': replyForm, 'reply-text': replyText, 'reply-thumbs': replyThumbs,
     'new-goal': newGoal, intake: intakeSection, 'intake-form': intakeForm, 'intake-cancel': intakeCancel, 'intake-list': intakeList,
+    'intake-thumbs': intakeThumbs,
   };
 
   const sources: any[] = [];
@@ -494,7 +497,7 @@ function boardRig(): any {
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
-    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
+    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, intakeThumbs, timeouts,
     replyForm, replyText, replySend, replyRefused, replyThumbs,
     run: context as any,
     clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
@@ -1916,4 +1919,56 @@ test('board image paste: selecting another card or closing the panel clears the 
   rig.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
   assert.equal(rig.replyThumbs.kids.length, 0);
   assert.equal(rig.replyThumbs.hidden, true);
+});
+
+test('board image new goal: a pasted png in the New goal text shows a thumbnail and is posted to /intake/new as type and data, an ok reply clears it so the next post has no images, and Cancel clears it', async () => {
+  const r = boardRig();
+  r.newGoal.listeners.click({});
+  r.intakeSelect.value = 'C:\r';
+  r.intakeIdea.value = 'a thing';
+  assert.equal(r.intakeThumbs.hidden, true);
+
+  // A pasted png shows as one thumbnail under the text.
+  const png = imageFile('image/png', pngBytes());
+  const pasted = pasteOf([png]);
+  r.intakeIdea.listeners.paste(pasted);
+  assert.equal(pasted.calls, 1);
+  assert.equal(r.intakeThumbs.hidden, false);
+  assert.equal(r.intakeThumbs.kids.length, 1);
+  assert.equal(r.intakeThumbs.kids[0].kids[1].getAttribute('aria-label'), 'Remove image 1');
+
+  // Show the direction posts the idea with the image as type and data; an ok reply clears the images.
+  r.state.intake['/intake/new'] = { ok: true, intake: intakeRec({ id: 'a1' }) };
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const first = r.intakePosts.filter((p: any) => p.url === '/intake/new')[0];
+  assert.deepEqual(JSON.parse(first.init.body), { repo: 'C:\r', idea: 'a thing', images: [{ type: 'image/png', data: png.b64 }] });
+  assert.equal(r.intakeThumbs.kids.length, 0);
+  assert.equal(r.intakeThumbs.hidden, true);
+
+  // The next post has no images key at all.
+  r.newGoal.listeners.click({});
+  r.intakeIdea.value = 'another';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const second = r.intakePosts.filter((p: any) => p.url === '/intake/new')[1];
+  assert.deepEqual(JSON.parse(second.init.body), { repo: 'C:\r', idea: 'another' });
+
+  // Cancel clears a pasted image.
+  r.newGoal.listeners.click({});
+  r.intakeIdea.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(r.intakeThumbs.kids.length, 1);
+  r.intakeCancel.listeners.click({});
+  assert.equal(r.intakeThumbs.kids.length, 0);
+  assert.equal(r.intakeThumbs.hidden, true);
+});
+
+test('board image intake design: the New goal panel of the Board artboard has a data-part intake-thumbs element under its textarea with a thumbnail and its remove button', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const part = board.indexOf('data-part="intake-thumbs"');
+  assert.ok(part > board.indexOf('id="goal-idea"'), board);
+  const line = board.slice(part, board.indexOf('\n', part));
+  const thumb = line.indexOf('class="thumb"');
+  assert.ok(thumb > 0, line);
+  assert.ok(line.indexOf('class="thumb-remove"') > thumb, line);
 });

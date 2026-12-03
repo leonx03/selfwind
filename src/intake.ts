@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { startSession } from './adapters/claude-code.ts';
 import type { SessionResult } from './adapters/claude-code.ts';
 import { startGoal } from './cmd/start.ts';
+import { attachmentsDir, listImages, readImages, saveImages, withImages } from './attachments.ts';
 import { bodyOf } from './cmd/plan.ts';
 import { fence } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
@@ -40,11 +41,13 @@ const BOARD_FIRST = [
   'This session runs for the board, not in a terminal. It replaces step 3 and the rule about a human who is not there: there is no start command, and no command is run.',
   'Do step 1 only, and reply with the direction under its six heads (Goal, In, Out, Works when, Parts, Open points) and nothing else.',
   'The owner answers with a yes, a correction or a cancel, and a later session gets that answer.',
+  'A line `Image: <path>` in the idea names a screenshot of the owner: read that file with Read.',
 ];
 const BOARD_GOALS = [
   "Step 1 is done. Change the direction by the owner's correction when there is one, and go on with step 2.",
   'Reply with one fenced block with the info word json, holding the goals as a list of strings in build order, and nothing else.',
   'Run no command: Selfwind writes each goal down.',
+  'Leave the `Image: ` lines out of the goals: Selfwind adds the images of the idea to each goal.',
 ];
 
 const running = new Set<Promise<void>>();
@@ -284,6 +287,13 @@ async function direction(home: string, root: string, id: string, idea: string, d
   settle(home, root, id, { state: 'waiting', direction: text, error: null }, d);
 }
 
+// The full paths of the images an intake kept under its folder.
+function intakeImages(rec: Intake): string[] {
+  const id = `intake-${rec.id}`;
+  const dir = attachmentsDir(rec.repo, id);
+  return listImages(rec.repo, id).map((name) => join(dir, name));
+}
+
 async function goals(home: string, root: string, rec: Intake, d: IntakeResolved): Promise<void> {
   const prompt = goalsPrompt(root, rec.idea, rec.direction ?? '', rec.answer);
   const r = await runSession(root, rec.id, prompt, d);
@@ -302,9 +312,10 @@ async function goals(home: string, root: string, rec: Intake, d: IntakeResolved)
     return;
   }
   const plans: string[] = [];
+  const images = intakeImages(rec);
   for (const goal of got.goals) {
     try {
-      plans.push((await startGoal({ root, goal })).plan);
+      plans.push((await startGoal({ root, goal, images })).plan);
     } catch (e) {
       settle(home, root, rec.id, { state: 'failed', error: (e as Error).message, plans }, d);
       return;
@@ -364,14 +375,20 @@ export async function boardIntake(home: string, action: IntakeAction, body: unkn
       };
     }
     if (action === 'new') {
-      const f = strings(body, ['repo', 'idea']);
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new Refusal('the body is not a JSON object');
+      const { images: rawImages, ...rest } = body as Record<string, unknown>;
+      const f = strings(rest, ['repo', 'idea']);
+      const images = readImages(rawImages);
       const d = intakeDeps(home, deps);
-      const idea = textOf(f.idea, 'idea');
+      const typed = textOf(f.idea, 'idea');
       const listed = readRepos(home).find((r) => sameRepo(r.path, f.repo));
       if (listed === undefined) throw new Refusal(`not a listed repo: ${f.repo}`);
       configOf(listed.path);
+      const id = randomBytes(6).toString('hex');
+      const paths = images.length > 0 ? saveImages(listed.path, `intake-${id}`, 'idea', images) : [];
+      const idea = withImages(typed, paths);
       const rec: Intake = {
-        id: randomBytes(6).toString('hex'), repo: listed.path, idea, state: 'running',
+        id, repo: listed.path, idea, state: 'running',
         direction: null, answer: null, plans: [], error: null, at: d.now(),
       };
       mutate(home, (list) => { list.push(rec); });

@@ -584,3 +584,75 @@ test('intake log: each time a record turns waiting, started or failed, or is dro
     ]);
   });
 });
+
+function pngOf(): Buffer {
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+}
+
+test('board image new idea: an idea with an image keeps it under the intake folder and the record\'s idea ends with its Image line, and a bad image, an unknown key or a failed save is refused with no record and no file', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('Goal: a thing')]);
+    const { d } = rig(s.start);
+    const image = { type: 'image/png', data: pngOf().toString('base64') };
+    const res = await boardIntake(home, 'new', { repo: root, idea: '  Add a thing  ', images: [image] }, d);
+    assert.equal(res.ok, true);
+    await intakesIdle();
+    const rec = readIntakes(home)[0];
+    const file = join(root, '.selfwind', 'attachments', `intake-${rec.id}`, 'idea-1.png');
+    assert.deepEqual(readFileSync(file), pngOf());
+    assert.equal(rec.idea, `Add a thing\n\nImage: ${file}`);
+    assert.ok(s.calls[0].prompt.includes(`Image: ${file}`));
+
+    // A key other than repo, idea and images is refused with the reason of strings, and nothing is written.
+    const extra = await boardIntake(home, 'new', { repo: root, idea: 'x', images: [image], x: '1' }, d);
+    assert.deepEqual(extra, { ok: false, reason: 'unknown key: x' });
+
+    // A bad image is refused before anything is written.
+    const bad = await boardIntake(home, 'new', { repo: root, idea: 'x', images: [{ type: 'image/gif', data: 'R0lGODlhAA==' }] }, d);
+    assert.equal(bad.ok, false);
+    assert.equal(readIntakes(home).length, 1);
+
+    // A save that fails (the attachments folder is a plain file) is refused with its reason and adds no record.
+    const folder = join(root, '.selfwind', 'attachments');
+    rmSync(folder, { recursive: true, force: true });
+    writeFileSync(folder, 'plain');
+    const failed = await boardIntake(home, 'new', { repo: root, idea: 'Another', images: [image] }, d);
+    assert.equal(failed.ok, false);
+    assert.equal(readIntakes(home).length, 1);
+    assert.equal(readFileSync(folder, 'utf8'), 'plain');
+  });
+});
+
+test('board image goals: each goal written from an intake with images gets them in its own plan folder and its goal file', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('Goal: two things'), reply('```json\n["First goal", "Second goal"]\n```')]);
+    const { d } = rig(s.start);
+    await boardIntake(home, 'new', { repo: root, idea: 'Two things', images: [{ type: 'image/png', data: pngOf().toString('base64') }] }, d);
+    await intakesIdle();
+    const id = readIntakes(home)[0].id;
+    const yes = await boardIntake(home, 'yes', { id }, d);
+    assert.equal(yes.ok, true);
+    await intakesIdle();
+    const rec = readIntakes(home)[0];
+    assert.equal(rec.state, 'started');
+    assert.equal(rec.plans.length, 2);
+    for (const plan of rec.plans) {
+      const kept = join(root, '.selfwind', 'attachments', plan, 'goal-1.png');
+      assert.deepEqual(readFileSync(kept), pngOf());
+      assert.equal(readFileSync(join(root, 'plans', `${plan}.goal.txt`), 'utf8'), `${plan.endsWith('first-goal') ? 'First goal' : 'Second goal'}\n\nImage: ${kept}\n`);
+    }
+  });
+});
+
+test('board image briefs: the prompt of the direction session holds the Image line of BOARD_FIRST and the prompt of the goals session holds the Image line of BOARD_GOALS', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('Goal: a thing'), reply('```json\n["A goal"]\n```')]);
+    const { d } = rig(s.start);
+    await boardIntake(home, 'new', { repo: root, idea: 'Add a thing' }, d);
+    await intakesIdle();
+    await boardIntake(home, 'yes', { id: readIntakes(home)[0].id }, d);
+    await intakesIdle();
+    assert.ok(s.calls[0].prompt.includes('A line `Image: <path>` in the idea names a screenshot of the owner: read that file with Read.'));
+    assert.ok(s.calls[1].prompt.includes('Leave the `Image: ` lines out of the goals: Selfwind adds the images of the idea to each goal.'));
+  });
+});
