@@ -8,6 +8,7 @@ export interface Watcher { on(event: 'error', listener: (e: Error) => void): unk
 export interface AnswerReply { ok: boolean }
 export interface PlanReply { status: number; body: string }
 export type IntakeRoute = 'list' | 'new' | 'yes' | 'cancel';
+export type AttachRoute = 'check' | 'add';
 export interface BoardOptions {
   port: number;
   page: (token: string) => string;
@@ -19,6 +20,7 @@ export interface BoardOptions {
   answer?: (body: unknown) => Promise<AnswerReply>;
   reply?: (body: unknown) => Promise<AnswerReply>;
   intake?: (action: IntakeRoute, body: unknown) => Promise<AnswerReply>;
+  attach?: (action: AttachRoute, body: unknown) => Promise<AnswerReply>;
   plan?: (repo: string | null, id: string | null) => Promise<PlanReply>;
   attachment?: (repo: string | null, id: string | null, name: string | null) => Promise<{ status: number; type: string; body: Buffer | string }>;
 }
@@ -199,6 +201,14 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       const actions: IntakeRoute[] = ['list', 'new', 'yes', 'cancel'];
       for (const action of actions) {
         routes.set(`POST /intake/${action}`, guarded((body) => intake(action, body), action !== 'list'));
+      }
+    }
+
+    const attach = opts.attach;
+    if (attach) {
+      const attachActions: AttachRoute[] = ['check', 'add'];
+      for (const action of attachActions) {
+        routes.set(`POST /attach/${action}`, guarded((body) => attach(action, body), action === 'add'));
       }
     }
 

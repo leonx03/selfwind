@@ -44,6 +44,7 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <label for="repo-path" style="font-size: 13px; color: #CFC8E8">The folder of the repo on this PC</label>
 <input id="repo-path" value="{{ repoPath }}" onChange="{{ onRepoPath }}" style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 14px; background: #1D1A3A; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; max-width: 520px">
 <div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ attachNext }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Check the repo</button><button onClick="{{ closeAttach }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Cancel</button></div>
+<p style="color: #FF8A65; font-weight: 600; margin: 0">not a git repository: C:\src\my-folder</p>
 </sc-if>
 <sc-if value="{{ attachStep2 }}" hint-placeholder-val="{{ false }}">
 <span style="font-size: 13px; color: #CFC8E8">What Selfwind found in <span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; color: #FFF8EE">{{ repoPath }}</span>, and what it will add:</span>
@@ -52,14 +53,16 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <div style="display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600; color: #1D1A3A; background: {{ c.color }}; border-radius: 6px; padding: 2px 7px; min-width: 52px; text-align: center">{{ c.tag }}</span><span style="font-size: 14px">{{ c.text }}</span></div>
 </sc-for>
 </div>
+<label for="suite-text" style="font-size: 13px; color: #CFC8E8">The test command, run as the suite</label>
+<input id="suite-text" value="{{ suiteText }}" onChange="{{ onSuiteText }}" style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 14px; background: #1D1A3A; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; max-width: 520px">
 <div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ attachNext }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Next: read the board</button><button onClick="{{ attachBack }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Back</button></div>
 </sc-if>
 <sc-if value="{{ attachStep3 }}" hint-placeholder-val="{{ false }}">
 <span style="font-size: 13px; color: #CFC8E8">Before the first goal, Selfwind reads the repo's open issues once and sorts them. This groom comes in a later version; for now the repo starts with an empty board.</span>
 <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
-<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Open issues</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">[later]</span></div>
-<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Duplicates</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">[later]</span></div>
-<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Unclear</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">[later]</span></div>
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Open issues</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">later</span></div>
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Duplicates</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">later</span></div>
+<div style="border: 3px dashed #CFC8E8; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Unclear</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">later</span></div>
 </div>
 <div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{ attachDone }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Attach repo</button><button onClick="{{ attachBack }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer">Back</button></div>
 </sc-if>
@@ -261,7 +264,7 @@ class Component extends DCLogic {
     super(props);
     this.state = {
       repo: 'all', repos: ['selfwind', 'infrastructure'], answering: null, answerText: '', goalOpen: false, goalText: '', toast: '', selected: 'selfwind/0040', n: 43, iid: 4,
-      correcting: false, correctText: '', attach: 0, logOpen: false, planOpen: false, repoPath: 'C:\\src\\kampensolutions',
+      correcting: false, correctText: '', attach: 0, logOpen: false, planOpen: false, repoPath: 'C:\\src\\kampensolutions', suiteText: 'npm test',
       seats: [{ name: 'leon', week: 71 }, { name: 'agents', week: 15 }],
       intakes: [
         { id: 'i1', repo: 'selfwind', kind: 'feature', idea: 'Attach a repo from the board', stage: 'Direction · waits for your yes', text: 'Goal: an Add repo button on the board that checks a folder, writes the config and the .gitignore line, and puts the repo on the list.\nIn: the check, the files it writes, the repo tab.\nOut: the groom of open issues, which comes later.\nWorks when: you add C:\\src\\kampensolutions from the board and its tab appears.' },
@@ -384,13 +387,14 @@ class Component extends DCLogic {
       attachBack: () => this.setState({ attach: Math.max(1, s.attach - 1) }),
       repoPath: s.repoPath,
       onRepoPath: (e) => this.setState({ repoPath: e.target.value }),
+      suiteText: s.suiteText,
+      onSuiteText: (e) => this.setState({ suiteText: e.target.value }),
       checks: [
         { tag: 'found', color: '#7BE495', text: 'A git repository on branch main, with a remote on GitHub' },
         { tag: 'found', color: '#7BE495', text: 'Test command from package.json: npm test, used as the suite' },
         { tag: 'adds', color: '#FFD166', text: 'selfwind.config.json with that suite' },
         { tag: 'adds', color: '#FFD166', text: '.selfwind/ as a line in .gitignore' },
         { tag: 'adds', color: '#FFD166', text: 'A Selfwind section in AGENTS.md' },
-        { tag: 'shares', color: '#B9A8FF', text: 'The seats leon and agents, with the other repos' }
       ],
       attachDone: () => {
         const repos = s.repos.includes(name) ? s.repos : [...s.repos, name];

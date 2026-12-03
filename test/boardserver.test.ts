@@ -622,6 +622,49 @@ test('server intake method: a GET on an intake path gives 405 and never reaches 
   }
 });
 
+test('server attach routes: each attach route reaches the handler with its action and body, is sent back as 200 JSON, and only an add refreshes the open pages', async () => {
+  let text = 'before';
+  const calls: Array<[string, unknown]> = [];
+  let reply: { ok: boolean; [key: string]: unknown } = { ok: true, n: 1 };
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: (token) => token,
+    fragment: async () => text,
+    attach: async (action, body) => { calls.push([action, body]); return reply; },
+  });
+  const port = Number(new URL(board.url).port);
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'before');
+
+    text = 'after-check';
+    const check = await postTo(port, '/attach/check', good(port, board.token), '{"path":"a"}');
+    assert.equal(check.status, 200);
+    assert.deepEqual(JSON.parse(check.body), { ok: true, n: 1 });
+    assertAnswerHeaders(check);
+    assert.deepEqual(calls[0], ['check', { path: 'a' }]);
+    assert.equal(await s.next(1000), null);
+
+    text = 'after-add';
+    const add = await postTo(port, '/attach/add', good(port, board.token), '{"path":"b"}');
+    assert.equal(add.status, 200);
+    assert.deepEqual(JSON.parse(add.body), { ok: true, n: 1 });
+    assertAnswerHeaders(add);
+    assert.deepEqual(calls[1], ['add', { path: 'b' }]);
+    assert.equal(await s.next(3000), 'after-add');
+
+    reply = { ok: false, reason: 'r' };
+    const refused = await postTo(port, '/attach/add', good(port, board.token), '{}');
+    assert.equal(refused.status, 409);
+    assert.deepEqual(JSON.parse(refused.body), { ok: false, reason: 'r' });
+    assertAnswerHeaders(refused);
+    assert.equal(calls.length, 3);
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+});
+
 test('server one refresh: changes during a refresh never run beside it, and the last text reaches the stream', async () => {
   let text = 'v0';
   let now = 0;
@@ -656,6 +699,50 @@ test('server one refresh: changes during a refresh never run beside it, and the 
   } finally {
     s?.abort();
     await board.close();
+  }
+});
+
+test('server attach guard: a post to an attach route without the page token or origin, or with a body that is not JSON, never reaches the attach handler; GET gives 405; without attach both paths give 404', async () => {
+  let calls = 0;
+  const board = await startBoard({ port: 0, page: () => '', fragment: async () => '', attach: async () => { calls++; return { ok: true }; } });
+  const port = Number(new URL(board.url).port);
+  const t = board.token;
+  const forbidden = 'forbidden: the request does not come from the board page';
+  const cases: Array<{ name: string; headers: Record<string, string>; body?: string; status: number; reason: string }> = [
+    { name: 'no token', headers: (() => { const h = good(port, t); delete h['x-selfwind-token']; return h; })(), status: 403, reason: forbidden },
+    { name: 'foreign origin', headers: good(port, t, { origin: 'http://evil.example' }), status: 403, reason: forbidden },
+    { name: 'body that is not JSON', headers: good(port, t), body: '{', status: 400, reason: 'the request is not JSON' },
+  ];
+  try {
+    for (const route of ['check', 'add'] as const) {
+      for (const c of cases) {
+        const r = await postTo(port, `/attach/${route}`, c.headers, c.body ?? '{}');
+        assert.equal(r.status, c.status, `${route}: ${c.name}`);
+        assert.deepEqual(JSON.parse(r.body), { ok: false, reason: c.reason }, `${route}: ${c.name}`);
+        assertAnswerHeaders(r);
+      }
+      const get = await raw(port, 'GET', `/attach/${route}`, { host: `127.0.0.1:${port}` });
+      assert.equal(get.status, 405, route);
+      assert.equal(get.body, 'method not allowed', route);
+      assert.equal(get.headers['cache-control'], 'no-store', route);
+    }
+    assert.equal(calls, 0);
+    const ok = await postTo(port, '/attach/check', good(port, t), '{}');
+    assert.equal(ok.status, 200);
+    assert.equal(calls, 1);
+  } finally {
+    await board.close();
+  }
+
+  const plain = await startBoard({ port: 0, page: () => '', fragment: async () => '' });
+  try {
+    const plainPort = Number(new URL(plain.url).port);
+    for (const route of ['check', 'add'] as const) {
+      const r = await postTo(plainPort, `/attach/${route}`, good(plainPort, plain.token), '{}');
+      assert.equal(r.status, 404, route);
+    }
+  } finally {
+    await plain.close();
   }
 });
 
