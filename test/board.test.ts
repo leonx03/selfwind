@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import vm from 'node:vm';
-import { boardData, boardHtml, cardsOf, escapeHtml, pageHtml, progressOf, progressOfAsync, seatsHtml, titleOf } from '../src/board.ts';
+import { boardData, boardHtml, cardsOf, escapeHtml, numberOf, pageHtml, progressOf, progressOfAsync, seatsHtml, titleOf } from '../src/board.ts';
 import type { BoardData, BoardRepo, Card } from '../src/board.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
@@ -112,7 +112,7 @@ test('board lanes', () => {
   const sections = html.split('<section class="lane" ').slice(1);
   assert.equal(sections.length, 3);
   assert.ok(sections[0].includes('<article class="card" data-repo="/r/alpha" data-id="0001-a" data-state="Needs answer" tabindex="0">'));
-  assert.ok(sections[0].includes('<span class="chip chip-0">alpha</span> <span class="id">0001-a</span>'));
+  assert.ok(sections[0].includes('<span class="chip chip-0">alpha</span> <span class="id" title="0001-a">#1</span>'));
   assert.ok(sections[0].includes('<h3 class="title">Alpha question</h3>'));
   assert.ok(sections[0].includes('<p class="note">waits</p>'));
   assert.ok(sections[0].includes('<span class="count">1</span>'));
@@ -120,7 +120,7 @@ test('board lanes', () => {
   assert.ok(sections[1].includes('<h3 class="title">Beta ready</h3>'));
   assert.ok(sections[1].includes('<span class="count">1</span>'));
   assert.ok(sections[2].includes('<article class="card" data-repo="/r/beta" data-id="0003-c" data-state="Building" tabindex="0">'));
-  assert.ok(sections[2].includes('<span class="chip chip-1">beta</span> <span class="id">0003-c</span>'));
+  assert.ok(sections[2].includes('<span class="chip chip-1">beta</span> <span class="id" title="0003-c">#3</span>'));
   assert.ok(sections[2].includes('<p class="note">branch</p>'));
   assert.ok(sections[2].includes('<span class="count">1 at a time · 1</span>'));
 
@@ -1312,7 +1312,7 @@ test('priority board: a card shows the bug mark and the priority', () => {
 
     const shelf = [{ path: root, name: 'x', problem: null }];
     const html = boardHtml(data(shelf, cards), null);
-    assert.ok(html.includes('<span class="id">0001-a</span> <span class="chip chip-bug">bug · high</span></p>'));
+    assert.ok(html.includes('<span class="id" title="0001-a">#1</span> <span class="chip chip-bug">bug · high</span></p>'));
     assert.equal(html.split('chip-bug').length - 1, 1);
 
     const plainCard = { ...cards[1] };
@@ -1338,7 +1338,7 @@ test('priority board: a card shows the bug mark and the priority', () => {
 test('board card chips', () => {
   const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
   const marked = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: 'bug, high' })]), null);
-  assert.ok(marked.includes('<span class="id">0001-a</span> <span class="chip chip-bug">bug · high</span></p>'));
+  assert.ok(marked.includes('<span class="id" title="0001-a">#1</span> <span class="chip chip-bug">bug · high</span></p>'));
 
   const angle = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '<b>' })]), null);
   assert.ok(angle.includes('<span class="chip chip-bug">&lt;b&gt;</span></p>'));
@@ -1651,4 +1651,63 @@ test('board progress of a branch that cannot be read is null', async () => {
   } finally {
     rmSync(r, { recursive: true, force: true });
   }
+});
+
+test('compact card: a red suite shows #number, the badge, the summary with the test in bold, the advice and the buttons', () => {
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const stop = {
+    kind: 'suite-red' as const,
+    summary: '1 test failed: board attach entry (file lock on Windows)',
+    tests: [{ name: 'board attach entry', error: 'EPERM: operation not permitted', where: 'test/daemon-cmd.test.ts:1161' }],
+  };
+  const red = card('/r/alpha', '0044-a', 'Needs answer', {
+    questions: [{ id: 'stopped', question: 'Plan 0044-a stopped: long old text', recommendation: 'Run the suite again.', answer: null, asked_at: 0, answered_at: null, stop }],
+  });
+  const html = boardHtml(data(repos, [red]), null);
+  assert.ok(html.includes('>#44</span>'));
+  assert.ok(html.includes('<span class="badge">suite red</span>'));
+  assert.ok(html.includes('<b>board attach entry</b>'));
+  assert.ok(html.includes('1 test failed: <b>board attach entry</b> (file lock on Windows)</dt>'));
+  assert.ok(html.includes('<span class="rec">Advice:</span> Run the suite again.'));
+  assert.ok(html.includes('data-act="follow"'));
+  assert.equal(html.includes('Plan 0044-a stopped:'), false);
+  assert.equal(html.includes('<dt title'), false);
+});
+
+test('compact card: an old question is cut at a word and keeps its whole text in the title', () => {
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const words = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega ';
+  const long = words.repeat(10).trim();
+  const old = card('/r/alpha', '0045-b', 'Needs answer', {
+    questions: [{ id: 'q1', question: long, recommendation: 'Yes', answer: null, asked_at: 0, answered_at: null }],
+  });
+  const html = boardHtml(data(repos, [old]), null);
+  const m = /<dt title="([^"]*)">([^<]*)<\/dt>/.exec(html);
+  assert.ok(m !== null);
+  assert.equal(m[1], long);
+  assert.ok(m[2].endsWith('…'));
+  assert.ok(m[2].length <= 160);
+  const whole = m[2].slice(0, -1);
+  assert.ok(long.startsWith(whole));
+  assert.equal(long[whole.length], ' ');
+});
+
+test('compact card: the meta row shows the number with the id in its title, and a badge only for a known kind', () => {
+  assert.equal(numberOf('0044-x'), '#44');
+  assert.equal(numberOf('0-x'), '#0');
+  assert.equal(numberOf('x-1'), null);
+  assert.equal(numberOf('44'), null);
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const numbered = card('/r/alpha', '0044-a', 'Needs answer', {
+    questions: [{ id: 'no-plan', question: 'Which plan?', recommendation: 'Name one.', answer: null, asked_at: 0, answered_at: null }],
+  });
+  const html = boardHtml(data(repos, [numbered]), null);
+  assert.ok(html.includes('<span class="id" title="0044-a">#44</span>'));
+  assert.equal(html.includes('class="badge"'), false);
+  const plain = card('/r/alpha', 'plain', 'Ready');
+  assert.ok(boardHtml(data(repos, [plain]), null).includes('<span class="id" title="plain">plain</span>'));
+  const parked = card('/r/alpha', '0046-c', 'Needs answer', {
+    questions: [{ id: 'park-c1', question: 'Parked.', recommendation: 'Look.', answer: null, asked_at: 0, answered_at: null }],
+  });
+  assert.ok(boardHtml(data(repos, [parked]), null).includes('<span class="badge">review failed</span>'));
 });

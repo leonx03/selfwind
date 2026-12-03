@@ -15,6 +15,8 @@ import type { Window as Usage } from './readings.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
 import { markOf, markText } from './priority.ts';
+import { KIND_LABEL, kindOf, whatLine } from './stop.ts';
+import type { Stop } from './stop.ts';
 import { branchName, git, gitAsync } from './tree.ts';
 
 export type Lane = 'Needs answer' | 'Ready' | 'Building';
@@ -217,14 +219,43 @@ function markChip(mark: string | undefined): string {
   return ` <span class="chip chip-bug">${escapeHtml(mark).replace(/, /g, ' · ')}</span>`;
 }
 
+// The number of a plan id as #n, without leading zeros: 0044-x gives #44. Null for an id without a leading number.
+export function numberOf(id: string): string | null {
+  const m = /^(\d+)-/.exec(id);
+  return m === null ? null : `#${Number(m[1])}`;
+}
+
+// The kind badge of a card: the first open question of a known kind. Nothing for none.
+function badgeHtml(card: Card): string {
+  for (const q of card.questions) {
+    const kind = kindOf(q);
+    if (kind !== null) return ` <span class="badge">${KIND_LABEL[kind]}</span>`;
+  }
+  return '';
+}
+
+// A question's card part: its what line, with the first failing test's name in bold. The whole question is in the title when the line cuts it.
+export function questionHtml(q: { id: string; question: string; recommendation: string; stop?: Stop }): string {
+  let line = escapeHtml(whatLine(q));
+  const first = q.stop?.tests[0];
+  if (first !== undefined) {
+    const name = escapeHtml(first.name);
+    const at = line.indexOf(name);
+    if (at >= 0) line = `${line.slice(0, at)}<b>${name}</b>${line.slice(at + name.length)}`;
+  }
+  const squeezed = q.question.replace(/\s+/g, ' ').trim();
+  const title = q.stop === undefined && whatLine(q) !== squeezed ? ` title="${escapeHtml(q.question)}"` : '';
+  return `<dt${title}>${line}</dt><dd><span class="rec">Advice:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`;
+}
+
 function cardHtml(card: Card, chip: number): string {
   const parts: string[] = [];
-  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span>${markChip(card.mark)}</p>`);
+  const badge = card.state === 'Needs answer' ? badgeHtml(card) : '';
+  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id" title="${escapeHtml(card.id)}">${escapeHtml(numberOf(card.id) ?? card.id)}</span>${badge}${markChip(card.mark)}</p>`);
   parts.push(`<h3 class="title">${escapeHtml(card.title)}</h3>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
   if (card.state === 'Needs answer') {
-    const items = card.questions.map((q) => `<dt>${escapeHtml(q.question)}</dt><dd><span class="rec">Advice:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
-    parts.push(`<dl class="questions">${items.join('')}</dl>`);
+    parts.push(`<dl class="questions">${card.questions.map(questionHtml).join('')}</dl>`);
   }
   if (card.progress !== null) {
     const { done, total } = card.progress;
@@ -322,11 +353,16 @@ const CSS = [
   '.chip-4 { background: #FF8A65; }',
   '.chip-bug { background: var(--coral); }',
   '.id { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }',
+  '.meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; }',
+  '.meta .id { font-size: 12px; }',
+  '.badge { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--coral); border: 2px solid var(--coral); border-radius: 999px; padding: 1px 8px; margin-left: auto; }',
   '.title { font-size: 16px; font-weight: 800; line-height: 1.2; margin: 0; }',
   '.note { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }',
   'dt { font-size: 14px; line-height: 1.4; }',
   'dd { font-size: 13px; line-height: 1.4; color: var(--muted); margin: 0; }',
   '.rec { color: var(--yellow); font-weight: 600; }',
+  '.questions dt { font-size: 13px; line-height: 1.45; color: var(--muted); }',
+  '.questions dt b { color: var(--text); font-weight: 600; }',
   '.bar { height: 12px; border: 3px solid var(--text); border-radius: 999px; background: var(--ground); overflow: hidden; }',
   '.bar-thin { height: 10px; border-width: 2px; }',
   '.bar span { display: block; height: 100%; background: var(--sky); }',
