@@ -233,8 +233,8 @@ test('once: a plan whose ship is reverted is not carried a second time', async (
     + "process.exit(!on && fs.existsSync('src/a1.js') ? 1 : 0)";
   const s = settings({ suite: [process.execPath, '-e', code] });
   await withRepo({ ...s.files, 'plans/a.md': planFor('a1'), 'plans/b.md': planFor('b1') }, async (root) => {
-    // The stop of a is its question, and so a waits. While b is built the question goes away, so a is
-    // Ready again, and only the queue's memory keeps it from a second round.
+    // The revert of a requeues its goal, so a is Ready again with no question. Only the queue's memory
+    // keeps it from a second round.
     const h = harness([], (c) => {
       if (c.task === 'b1') rmSync(join(root, questionsFile('a')), { force: true });
       return buildOk(c);
@@ -247,7 +247,7 @@ test('once: a plan whose ship is reverted is not carried a second time', async (
       deps.log?.(line);
     };
     const result = await queueAll({ root, ...deps, log });
-    assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }, { plan: 'b', state: 'shipped' }]);
+    assert.deepEqual(result, [{ plan: 'a', state: 'requeued' }, { plan: 'b', state: 'shipped' }]);
     assert.equal(builderCalls(h).filter((c) => c.task === 'a1').length, 1);
     assert.equal(statusOf(root).find((p) => p.id === 'a')?.state, 'Ready');
   });

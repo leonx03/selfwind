@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { heal, lastShip, release, revertShip } from '../src/heal.ts';
+import { ledgerFile, read } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 
 const FENCE = '```';
@@ -599,5 +600,143 @@ test('leftover: an earlier heal directory is removed and the result is the same'
     assert.equal(existsSync(leftover), false);
   } finally {
     repo.cleanup();
+  }
+});
+
+// A suite script in tmpdir, run as node <script> <counter file>.
+function scriptFile(lines: string[]): string {
+  const path = join(tmpdir(), `heal-script-${process.pid}-${Math.random().toString(36).slice(2)}.cjs`);
+  writeFileSync(path, lines.join('\n'));
+  return path;
+}
+
+// Red the first time its counter file is missing, with one named test; green after that.
+const FLAKY_NAMED = [
+  "const fs = require('node:fs');",
+  'if (!fs.existsSync(process.argv[2])) {',
+  "  fs.writeFileSync(process.argv[2], '');",
+  "  console.log('not ok 1 - the flaky one');",
+  '  process.exitCode = 1;',
+  '}',
+];
+
+// The same as FLAKY_NAMED, but the red run prints no test name.
+const FLAKY_SILENT = [
+  "const fs = require('node:fs');",
+  'if (!fs.existsSync(process.argv[2])) {',
+  "  fs.writeFileSync(process.argv[2], '');",
+  '  process.exitCode = 1;',
+  '}',
+];
+
+test('flaky: a main suite red once then green is not reverted', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(FLAKY_NAMED);
+  try {
+    const { root, main } = repo;
+    const merge = ship(repo);
+    const lines: string[] = [];
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter] }), now: () => 1000, log: (l) => lines.push(l) });
+    assert.deepEqual(res, { state: 'green', main });
+    assert.equal(head(root), merge);
+    assert.equal(sh(root, ['log', '-1', '--format=%s']).trim(), 'selfwind: ship p1');
+    assert.ok(lines.includes(`heal ${main} flaky: the flaky one`));
+    const flaky = read(ledgerFile(root)).filter((e) => e.kind === 'flaky');
+    assert.deepEqual(flaky, [{ kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: 'the flaky one' }]);
+    const text = readFileSync(join(root, '.selfwind', `heal-${merge.slice(0, 7)}.log`), 'utf8');
+    const i1 = text.indexOf('# run 1 exit 1');
+    const i2 = text.indexOf('not ok 1 - the flaky one');
+    const i3 = text.indexOf('# run 2 exit 0');
+    assert.ok(i1 >= 0 && i1 < i2 && i2 < i3);
+    assert.equal(existsSync(join(root, '.selfwind', 'heal')), false);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('flaky unnamed: a main suite red once with no test name logs no test named', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(FLAKY_SILENT);
+  try {
+    const { root, main } = repo;
+    ship(repo);
+    const lines: string[] = [];
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter] }), now: () => 1000, log: (l) => lines.push(l) });
+    assert.deepEqual(res, { state: 'green', main });
+    assert.ok(lines.includes(`heal ${main} flaky: no test named`));
+    const flaky = read(ledgerFile(root)).filter((e) => e.kind === 'flaky');
+    assert.deepEqual(flaky, [{ kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: '' }]);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('green once: a green main runs the suite once and writes no heal log', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(["require('node:fs').appendFileSync(process.argv[2], 'x');"]);
+  try {
+    const { root } = repo;
+    ship(repo);
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter] }) });
+    assert.deepEqual(res, { state: 'green', main: repo.main });
+    assert.equal(readFileSync(counter, 'utf8'), 'x');
+    const files = existsSync(join(root, '.selfwind')) ? readdirSync(join(root, '.selfwind')) : [];
+    assert.equal(files.some((f) => f.startsWith('heal-')), false);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+// Runs 1 and 2 each print one test of their own and share one, and leave marker.txt in their cwd.
+const TWO_RUNS = [
+  "const fs = require('node:fs');",
+  'const counter = process.argv[2];',
+  "const n = (fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) : 0) + 1;",
+  'fs.writeFileSync(counter, String(n));',
+  "console.log('run-' + n + ' marker ' + (fs.existsSync('marker.txt') ? 'yes' : 'no'));",
+  "console.log('not ok 1 - shared');",
+  "console.log('not ok 2 - only-run-' + n);",
+  "fs.writeFileSync('marker.txt', '');",
+  'process.exitCode = 1;',
+];
+
+test('red twice: the heal log file holds the output of both runs', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(TWO_RUNS);
+  try {
+    const { root, main } = repo;
+    const merge = ship(repo);
+    const short = merge.slice(0, 7);
+    const logPath = join(root, '.selfwind', `heal-${short}.log`);
+    writeFile(logPath, 'old text\n');
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter] }) });
+    assert.equal(res.state, 'reverted');
+    assert.ok(res.state === 'reverted' && res.log === `.selfwind/heal-${short}.log`);
+    assert.ok(res.state === 'reverted' && JSON.stringify(res.tests) === JSON.stringify(['shared', 'only-run-1', 'only-run-2']));
+    const text = readFileSync(logPath, 'utf8');
+    const i1 = text.indexOf('# run 1 exit 1');
+    const i2 = text.indexOf('run-1 marker no');
+    const i3 = text.indexOf('# run 2 exit 1');
+    const i4 = text.indexOf('run-2 marker no');
+    assert.ok(i1 >= 0 && i1 < i2 && i2 < i3 && i3 < i4);
+    assert.equal(text.includes('old text'), false);
+    assert.equal(existsSync(logPath), true);
+    assert.equal(existsSync(join(root, '.selfwind', 'heal')), false);
+    const evidence = planOnMain(root).plan?.checkpoints[0]?.evidence ?? '';
+    assert.ok(evidence.includes(`the suite is red twice on ${main}, output in .selfwind/heal-${short}.log`));
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
   }
 });

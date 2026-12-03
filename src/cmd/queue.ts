@@ -9,7 +9,7 @@ import type { CarryResult, Deps } from './start.ts';
 
 export const summary = 'queue [--one]: carry every ready plan, one after the other, or one plan only';
 
-export interface QueueLine { plan: string; state: 'shipped' | 'parked' | 'stopped' }
+export interface QueueLine { plan: string; state: 'shipped' | 'parked' | 'stopped' | 'requeued' }
 
 export const BUSY = 3;
 
@@ -76,6 +76,10 @@ export async function queueAll(opts: { root: string; max?: number } & Deps): Pro
     }
     if (result !== null && result.state === 'parked') {
       lines.push({ plan: next.id, state: 'parked' });
+      continue;
+    }
+    if (result !== null && result.state === 'requeued') {
+      lines.push({ plan: next.id, state: 'requeued' });
       continue;
     }
 

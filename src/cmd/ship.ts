@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { GATES, readConfig } from '../config.ts';
 import { heal, release } from '../heal.ts';
 import { append, ledgerFile, read, released } from '../ledger.ts';
+import { requeue } from '../requeue.ts';
 import { ship } from '../ship.ts';
 import { dropWork } from '../tree.ts';
 
@@ -54,6 +55,13 @@ async function shipSteps(opts: { root: string; planFile: string; approved?: stri
     out(`green ${h.main}`);
   } else if (h.state === 'reverted') {
     out(`reverted ${h.plan} ${short(h.merge)} on ${h.main}${h.pushed ? ', pushed' : ''}`);
+    const rq = requeue(root, { plan: h.plan, merge: h.merge, log: h.log, tests: h.tests, now: Date.now() });
+    if (rq.state === 'requeued') {
+      const names = h.tests.length > 0 ? h.tests.join('; ') : 'no test named';
+      out(`requeued ${h.plan}: failing ${names}; output in ${h.log}`);
+    } else {
+      out(`requeued ${h.plan}: reverted twice, a question waits`);
+    }
     return 1;
   } else if (h.state === 'red') {
     out(`red ${h.main}: ${h.detail}`);

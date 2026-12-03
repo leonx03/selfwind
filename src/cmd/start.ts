@@ -17,6 +17,7 @@ import type { Start } from '../run.ts';
 import { loadSeats, pickSeat, seatFile } from '../seats.ts';
 import type { Seat } from '../seats.ts';
 import { handOver, readyLine } from '../signal.ts';
+import { keepGoal } from '../requeue.ts';
 import { git } from '../tree.ts';
 import { shipPlan } from './ship.ts';
 
@@ -44,7 +45,7 @@ export function outOfTime(tries: number, planMs: number): Asked {
 }
 
 export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }
-export type CarryResult = { state: 'shipped' } | { state: 'parked'; questions: Question[] } | { state: 'stopped' };
+export type CarryResult = { state: 'shipped' } | { state: 'parked'; questions: Question[] } | { state: 'stopped' } | { state: 'requeued' };
 
 interface Resolved { start: Start; seats: Seat[]; config: Config; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void }
 
@@ -130,6 +131,7 @@ function accept(root: string, planId: string, text: string, log: (line: string) 
   const plan = loadPlan(text).plan;
   if (plan === null) throw new Error('the plan does not read');
   writeFileSync(join(root, planFile), text);
+  keepGoal(root, planId);
   rmSync(join(root, goalFile(planId)), { force: true });
   const paths = [planFile];
   if (existsSync(join(root, questionsFile(planId)))) paths.push(questionsFile(planId));
@@ -207,11 +209,13 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string)
   const planFile = `plans/${planId}.md`;
   const given = approvals(readQuestions(root, planId));
   const approved = given.map((a) => a.gate);
-  const seen = { shipped: false, question: null as string | null, recommendation: null as string | null };
+  const seen = { shipped: false, requeued: false, question: null as string | null, recommendation: null as string | null };
   const prefix = `parked ${planId}: `;
+  const requeuedPrefix = `requeued ${planId}: `;
   const out = (line: string): void => {
     d.log(line);
     if (line.startsWith('shipped ')) seen.shipped = true;
+    else if (line.startsWith(requeuedPrefix)) seen.requeued = true;
     else if (line.startsWith(prefix)) seen.question = line.slice(prefix.length);
     else if (line.startsWith('recommendation: ')) seen.recommendation = line.slice('recommendation: '.length);
   };
@@ -227,6 +231,11 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string)
     }
     d.log(`tokens ${s.tokens} · sessions ${s.sessions} · wall clock ${wall} s · human touches ${s.touches}`);
     return { state: 'shipped' };
+  }
+  if (seen.requeued) {
+    const open = openQuestions(readQuestions(root, planId));
+    if (open.length > 0) return parkedState(root, planId, d.log);
+    return { state: 'requeued' };
   }
   if (seen.question !== null) {
     const id = seen.shipped ? 'ship-release' : d.config.suite === null ? 'ship-suite' : 'ship-merge';
