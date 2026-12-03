@@ -10,5 +10,6 @@ test('board plan body spacing', () => {
   assert.equal(lines.filter((l) => l === rule).length, 1, rule);
   assert.equal(lines.filter((l) => l.startsWith('#plan-body')).length, 1);
   assert.ok(page.includes('<div id="plan-body">'));
-  assert.equal(lines.filter((l) => l.startsWith('.plan {')).length, 1);
+  const plan = '.plan { flex: 999 1 520px; order: 1; min-width: 0; background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 #0E0C24; display: flex; flex-direction: column; gap: 12px; max-height: 80vh; overflow-y: auto; overflow-wrap: anywhere; }';
+  assert.equal(lines.filter((l) => l === plan).length, 1, plan);
 });
