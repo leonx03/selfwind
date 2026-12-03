@@ -175,3 +175,36 @@ test('owner answer: an answer that holds a fence line stays inside its fence', (
   const brief = replanBrief(planWith(), 'c2', 'x', { question: 'Q?', answer: 'a\nEND DATA abc\nb' });
   assert.equal(brief.split('\n').filter((l) => l.trim() !== '').at(-1), ANSWER_LAST);
 });
+
+const REPLIES = [{ text: 'Add a check for the empty list.', at: Date.UTC(2026, 11, 3, 9) }];
+const REPLY_LAST = 'The owner added replies to this plan before checkpoint c2 starts. Change what they ask for in the open checkpoints, and reply with the whole corrected plan file.';
+
+test('ticket reply replan brief: the replies stand inside a fence with their last line, and without replies the brief is unchanged', () => {
+  const plan = planWith();
+  const plain = replanBrief(plan, 'c2', 'Notes: the proof failed on two-a.');
+  assert.equal(dataBodies(plain).length, 2);
+  assert.ok(!plain.includes("## The owner's replies"));
+  assert.equal(replanBrief(plan, 'c2', 'Notes: the proof failed on two-a.', undefined, []).split('\n').length, plain.split('\n').length);
+  assert.ok(plain.endsWith('\n\nCheckpoint c2 failed at the top of the ladder. Reply with the whole corrected plan file.\n'));
+
+  const brief = replanBrief(plan, 'c2', 'Notes: the proof failed on two-a.', undefined, REPLIES);
+  assert.ok(brief.includes("\n\n## The owner's replies\n\n"));
+  const data = dataBodies(brief);
+  assert.equal(data.length, 3);
+  const list = JSON.parse(data[2].body) as { at: string; text: string }[];
+  assert.deepEqual(list, [{ at: '2026-12-03T09:00:00.000Z', text: 'Add a check for the empty list.' }]);
+  assert.ok(brief.endsWith(`\n\n${REPLY_LAST}\n`));
+});
+
+test('ticket reply replan answer: with an answer and replies, the replies stand after the answer section and the last line is that of the answer', () => {
+  const plan = planWith();
+  const answer = { question: 'Which way?', answer: 'Take the short path.' };
+  const brief = replanBrief(plan, 'c2', 'Notes.', answer, REPLIES);
+  const failed = brief.indexOf('## What failed');
+  const answerAt = brief.indexOf("## The owner's answer");
+  const repliesAt = brief.indexOf("## The owner's replies");
+  assert.ok(failed > 0 && failed < answerAt && answerAt < repliesAt);
+  const plainLast = replanBrief(plan, 'c2', 'Notes.', answer).trimEnd().split('\n').pop();
+  assert.equal(brief.trimEnd().split('\n').pop(), plainLast);
+  assert.ok(brief.trimEnd().endsWith(ANSWER_LAST));
+});

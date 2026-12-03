@@ -20,6 +20,7 @@ import { filesSection, readFiles } from './planreview.ts';
 import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
+import { markRepliesUsed, readReplies, unusedReplies, writeReplies } from './replies.ts';
 import { scanDiff } from './scan.ts';
 import { limitLine, loadSeats, pickModel, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
@@ -396,7 +397,10 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   };
 
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
-  const replan = async (st: State, cp: Checkpoint, answered?: { question: string; answer: string }): Promise<'restart' | void> => {
+  const replan = async (
+    st: State, cp: Checkpoint, answered?: { question: string; answer: string },
+    replies: { text: string; at: number }[] = [],
+  ): Promise<'restart' | void> => {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
     const text = planText();
@@ -412,7 +416,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         const [model, effort] = leads[picked.level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
         });
@@ -464,11 +468,29 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     currentCp = cp.id;
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
     const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0);
+    // The replies unread at the start of this checkpoint. Only the first `all.length` replies are marked read after the lead saw them.
+    const all = readReplies(root, planId);
+    const waiting = unusedReplies(all);
+    const markWaiting = (): void => {
+      if (waiting.length > 0) writeReplies(root, planId, markRepliesUsed(readReplies(root, planId), all.length, now()));
+    };
+    const addReplyNotes = (list: { text: string }[]): void => {
+      for (const task of tasks) for (const r of list) addNote(task.id, `the owner replied: ${r.text}`);
+    };
     if (opts.answered !== undefined && !answerUsed) {
       answerUsed = true;
       log(`${cp.id} re-plan answer`);
-      if ((await replan(st, cp, opts.answered)) === 'restart') continue;
+      const outcome = await replan(st, cp, opts.answered, waiting);
+      markWaiting();
+      if (outcome === 'restart') continue;
       for (const t of tasks) addNote(t.id, `the owner answered: ${opts.answered.answer}`);
+      addReplyNotes(waiting);
+    } else if (waiting.length > 0) {
+      log(`${cp.id} re-plan replies`);
+      const outcome = await replan(st, cp, undefined, waiting);
+      markWaiting();
+      if (outcome === 'restart') continue;
+      addReplyNotes(waiting);
     }
     let step: Step = 'continue';
     while (step === 'continue') {

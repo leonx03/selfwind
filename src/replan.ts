@@ -4,7 +4,10 @@ import type { Plan } from './plan.ts';
 
 const CHECKPOINT_ID = /^[a-z0-9][a-z0-9.-]*$/;
 
-export function replanBrief(planText: string, checkpointId: string, notes: string, answered?: { question: string; answer: string }): string {
+export function replanBrief(
+  planText: string, checkpointId: string, notes: string,
+  answered?: { question: string; answer: string }, replies: { text: string; at: number }[] = [],
+): string {
   if (!CHECKPOINT_ID.test(checkpointId)) throw new Error(`invalid checkpoint id ${checkpointId}`);
   const parts = [
     '# Re-plan brief',
@@ -13,9 +16,17 @@ export function replanBrief(planText: string, checkpointId: string, notes: strin
   ];
   const said = answered === undefined ? '' : `Question: ${answered.question}\nAnswer: ${answered.answer}`;
   if (answered !== undefined) parts.push(`## The owner's answer\n\n${fence(said)}`);
-  parts.push(answered === undefined
-    ? `Checkpoint ${checkpointId} failed at the top of the ladder. Reply with the whole corrected plan file.`
-    : `The owner answered the question that parked checkpoint ${checkpointId}. Reply with the whole corrected plan file.`);
+  if (replies.length > 0) {
+    const data = JSON.stringify(replies.map((r) => ({ at: new Date(r.at).toISOString(), text: r.text })), null, 2);
+    parts.push(`## The owner's replies\n\n${fence(data)}`);
+  }
+  if (answered !== undefined) {
+    parts.push(`The owner answered the question that parked checkpoint ${checkpointId}. Reply with the whole corrected plan file.`);
+  } else if (replies.length > 0) {
+    parts.push(`The owner added replies to this plan before checkpoint ${checkpointId} starts. Change what they ask for in the open checkpoints, and reply with the whole corrected plan file.`);
+  } else {
+    parts.push(`Checkpoint ${checkpointId} failed at the top of the ladder. Reply with the whole corrected plan file.`);
+  }
   return parts.join('\n\n') + '\n';
 }
 
