@@ -6,10 +6,13 @@ import { goalFile } from './align.ts';
 import { read, ledgerFile, summary } from './ledger.ts';
 import { viewRepoAsync } from './overview.ts';
 import { loadPlan } from './plan.ts';
+import type { Checkpoint } from './plan.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { branchName, gitAsync } from './tree.ts';
 import { escapeHtml, numberOf, questionHtml, titleOf } from './board.ts';
 import { KIND_LABEL, stopLogFile } from './stop.ts';
+import type { Stop } from './stop.ts';
+import type { BoardState } from './status.ts';
 
 export interface PanelReply { status: number; body: string }
 
@@ -130,6 +133,18 @@ function logText(text: string): string {
   return escapeHtml(`(the start of the log is cut)\n${whole}`);
 }
 
+// The step chips of a plan: each checkpoint, the kind of its stop, and merge pending until it ships.
+export function stepChips(checkpoints: Checkpoint[], state: BoardState, stop: Stop | undefined): string[] {
+  const steps = checkpoints.map(
+    (c) => `<span class="step" data-step="${c.status === 'done' ? 'done' : 'open'}">${escapeHtml(c.id)} ${escapeHtml(c.status)}</span>`,
+  );
+  if (stop !== undefined) steps.push(`<span class="step" data-step="red">${escapeHtml(KIND_LABEL[stop.kind])}</span>`);
+  if (checkpoints.length > 0 && checkpoints.every((c) => c.status === 'done') && state !== 'Shipped') {
+    steps.push('<span class="step" data-step="pending">merge pending</span>');
+  }
+  return steps;
+}
+
 // The panel of one plan on the board. Reads only; a refused request says why as plain text.
 export async function planPanel(home: string, repo: string | null, id: string | null): Promise<PanelReply> {
   if (repo === null || id === null) return refuse(400, 'the request names repo and id');
@@ -184,13 +199,7 @@ export async function planPanel(home: string, repo: string | null, id: string | 
 
   const open = plan.questions;
   const stop = open.find((q) => q.stop !== undefined)?.stop;
-  const steps = checkpoints.map(
-    (c) => `<span class="step" data-step="${c.status === 'done' ? 'done' : 'open'}">${escapeHtml(c.id)} ${escapeHtml(c.status)}</span>`,
-  );
-  if (stop !== undefined) steps.push(`<span class="step" data-step="red">${escapeHtml(KIND_LABEL[stop.kind])}</span>`);
-  if (checkpoints.length > 0 && checkpoints.every((c) => c.status === 'done') && plan.state !== 'Shipped') {
-    steps.push('<span class="step" data-step="pending">merge pending</span>');
-  }
+  const steps = stepChips(checkpoints, plan.state, stop);
   if (steps.length > 0) parts.push(`<p class="steps">${steps.join('')}</p>`);
 
   const tests = stop?.tests ?? [];

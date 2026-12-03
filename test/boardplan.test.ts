@@ -11,7 +11,9 @@ import type { Question } from '../src/align.ts';
 import type { Stop } from '../src/stop.ts';
 import { append, ledgerFile } from '../src/ledger.ts';
 import type { Entry, Session, Touch } from '../src/ledger.ts';
-import { duration, markdownHtml, planPanel } from '../src/boardplan.ts';
+import { duration, markdownHtml, planPanel, stepChips } from '../src/boardplan.ts';
+import { loadPlan } from '../src/plan.ts';
+import { statusOfAsync } from '../src/status.ts';
 import { reposFile, writeRepos } from '../src/repos.ts';
 
 const FENCE = '```';
@@ -443,12 +445,19 @@ test('glance panel: steps follow the checkpoints and the state', async () => {
     assert.equal(goal.status, 200);
     assert.equal(goal.body.includes('<p class="steps">'), false);
 
-    // A Shipped plan has left the board, so its panel never says merge pending.
+    // A Shipped plan has left the board, so the panel refuses it; its steps say c1 done and never merge pending.
     const head = git(root, ['rev-parse', 'HEAD']).trim();
-    planFile(root, '0046-c', planOf([true]).replace('abc1234', head));
+    const shippedText = planOf([true]).replace('abc1234', head);
+    planFile(root, '0046-c', shippedText);
+    const state = (await statusOfAsync(root)).find((p) => p.id === '0046-c')?.state;
+    assert.equal(state, 'Shipped');
     const shipped = await planPanel(home, root, '0046-c');
     assert.deepEqual(shipped, { status: 404, body: 'not on the board: 0046-c' });
-    assert.equal(shipped.body.includes('merge pending'), false);
+    const cps = loadPlan(shippedText).plan?.checkpoints ?? [];
+    const chips = stepChips(cps, 'Shipped', undefined).join('');
+    assert.ok(chips.includes('<span class="step" data-step="done">c1 done</span>'));
+    assert.equal(chips.includes('merge pending'), false);
+    assert.ok(stepChips(cps, 'Needs answer', undefined).join('').includes('merge pending'));
   } finally {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   }
