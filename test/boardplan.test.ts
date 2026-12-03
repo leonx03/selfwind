@@ -415,3 +415,45 @@ test('ticket reply panel: the replies stand last, oldest first, with their time,
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('board image panel: the goal images stand before the plan text and each reply\'s images in its item, as links to the full image through /attachment, escaped, and a plan without images has neither', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0001-a', planOf([false]));
+    const folder = join(root, '.selfwind', 'attachments', '0001-a');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'goal-1.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const at = Date.UTC(2026, 11, 3, 10, 0);
+    writeFileSync(join(folder, `reply-${at}-1.png`), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(join(root, 'plans', '0001-a.replies.json'), JSON.stringify([{ text: '<b>x</b> & y', at }]));
+
+    const a = await planPanel(home, root, '0001-a');
+    assert.equal(a.status, 200);
+    const enc = encodeURIComponent(root);
+    const goalSrc = `/attachment?repo=${enc}&amp;id=0001-a&amp;name=goal-1.png`;
+    assert.ok(a.body.includes(`<a class="thumb" href="${goalSrc}" target="_blank" rel="noopener"><img src="${goalSrc}" alt="goal-1.png" loading="lazy"></a>`), a.body);
+    const goal = a.body.indexOf('<section class="images" aria-label="Images of the goal">');
+    assert.ok(goal >= 0 && goal < a.body.indexOf('<div class="md">'), a.body);
+
+    const replySrc = `/attachment?repo=${enc}&amp;id=0001-a&amp;name=reply-${at}-1.png`;
+    assert.ok(a.body.includes(`<img src="${replySrc}" alt="reply-${at}-1.png" loading="lazy">`), a.body);
+    const meta = a.body.indexOf('class="reply-meta"');
+    const shots = a.body.indexOf('<p class="reply-images">');
+    const text = a.body.indexOf('<p class="reply-text">');
+    assert.ok(meta >= 0 && meta < shots && shots < text, a.body);
+    assert.ok(a.body.includes('&lt;b&gt;x&lt;/b&gt; &amp; y'), a.body);
+    assert.equal(a.body.includes('<b>x</b>'), false, a.body);
+
+    // A plan without images has neither the goal section nor reply images.
+    planFile(root, '0002-b', planOf([false]));
+    const b = await planPanel(home, root, '0002-b');
+    assert.equal(b.status, 200);
+    assert.equal(b.body.includes('class="images"'), false, b.body);
+    assert.equal(b.body.includes('reply-images'), false, b.body);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
