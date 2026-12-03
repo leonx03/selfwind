@@ -2010,3 +2010,16 @@ test('glance direction pills: a correction that the board accepts clears the pic
   const pressed = classed(r.intakeList.kids[0], 'opt').map((n: any) => n.getAttribute('aria-pressed'));
   assert.deepEqual(pressed, ['false', 'false', 'false', 'false']);
 });
+
+test('glance direction css: a record with a direction view spaces its blocks 18px apart, and a text record keeps the panel as it was', async () => {
+  const page = pageHtml('tok');
+  assert.ok(page.includes('.intake-dir { gap: 18px; }'));
+  assert.ok(page.indexOf('.intake-dir { gap: 18px; }') > page.indexOf('.intake { background: var(--card);'));
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'g1', state: 'waiting', direction: JSON.stringify(EXAMPLE) }),
+    intakeRec({ id: 'g2', state: 'waiting', direction: 'Goal: z' }),
+  ]);
+  assert.equal(r.intakeList.kids[0].className, 'intake intake-dir');
+  assert.equal(r.intakeList.kids[1].className, 'intake');
+});
