@@ -7,14 +7,19 @@ import { read, ledgerFile, summary } from './ledger.ts';
 import { viewRepoAsync } from './overview.ts';
 import { loadPlan } from './plan.ts';
 import { readReplies } from './replies.ts';
+import type { Checkpoint } from './plan.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { branchName, gitAsync } from './tree.ts';
 import { listImages } from './attachments.ts';
-import { escapeHtml, numberOf, titleOf } from './board.ts';
+import { escapeHtml, numberOf, questionHtml, titleOf } from './board.ts';
+import { KIND_LABEL, stopLogFile } from './stop.ts';
+import type { Stop } from './stop.ts';
+import type { BoardState } from './status.ts';
 
 export interface PanelReply { status: number; body: string }
 
 const WALL_TITLE = 'The wall time of its sessions added up. Sessions that ran side by side each count.';
+const LOG_TAIL = 65536;
 
 function refuse(status: number, body: string): PanelReply {
   return { status, body };
@@ -121,6 +126,27 @@ export function markdownHtml(text: string): string {
   return out.join('');
 }
 
+// The end of a stop log: its last 64 KiB, cut at a line break, with the cut said first. Escaped.
+function logText(text: string): string {
+  if (text.length <= LOG_TAIL) return escapeHtml(text);
+  const tail = text.slice(text.length - LOG_TAIL);
+  const at = tail.indexOf('\n');
+  const whole = at >= 0 ? tail.slice(at + 1) : tail;
+  return escapeHtml(`(the start of the log is cut)\n${whole}`);
+}
+
+// The step chips of a plan: each checkpoint, the kind of its stop, and merge pending until it ships.
+export function stepChips(checkpoints: Checkpoint[], state: BoardState, stop: Stop | undefined): string[] {
+  const steps = checkpoints.map(
+    (c) => `<span class="step" data-step="${c.status === 'done' ? 'done' : 'open'}">${escapeHtml(c.id)} ${escapeHtml(c.status)}</span>`,
+  );
+  if (stop !== undefined) steps.push(`<span class="step" data-step="red">${escapeHtml(KIND_LABEL[stop.kind])}</span>`);
+  if (checkpoints.length > 0 && checkpoints.every((c) => c.status === 'done') && state !== 'Shipped') {
+    steps.push('<span class="step" data-step="pending">merge pending</span>');
+  }
+  return steps;
+}
+
 // The thumbnails of the named images, each a link to the full image through /attachment.
 function thumbsHtml(root: string, id: string, names: string[]): string {
   return names
@@ -172,18 +198,58 @@ export async function planPanel(home: string, repo: string | null, id: string | 
   const listed = repos.find((r) => sameRepo(r.path, repo));
   if (listed === undefined) return refuse(404, `not on the repo list: ${repo}`);
 
-  const view = await viewRepoAsync(listed);
+  const view = await viewRepoAsync(listed, true);
   if (view.error !== null) return refuse(404, `cannot read: ${view.error}`);
   const plan = view.plans.find((p) => p.id === id);
   if (plan === undefined) return refuse(404, `not on the board: ${id}`);
 
   const root = listed.path;
+
+  let branchText: string | null = null;
+  try {
+    branchText = await gitAsync(root, ['show', `${branchName(id)}:plans/${id}.md`]);
+  } catch {
+    branchText = null;
+  }
+  const rootPlan = join(root, 'plans', `${id}.md`);
+  let text: string | null = null;
+  let from: string | null = null;
+  let isPlan = false;
+  if (branchText !== null) {
+    text = branchText;
+    isPlan = true;
+    from = `plans/${id}.md on ${branchName(id)}`;
+  } else if (existsSync(rootPlan)) {
+    text = readFileSync(rootPlan, 'utf8');
+    isPlan = true;
+    from = `plans/${id}.md`;
+  } else if (existsSync(join(root, goalFile(id)))) {
+    text = readFileSync(join(root, goalFile(id)), 'utf8');
+    from = `plans/${id}.goal.txt: no plan yet`;
+  }
+  const checkpoints = isPlan && text !== null ? (loadPlan(text).plan?.checkpoints ?? []) : [];
+
   const parts: string[] = [];
   const num = numberOf(id);
   parts.push(`<h2 class="plan-title">${num === null ? '' : `<span class="plan-no">${num}</span> `}${escapeHtml(titleOf(root, id))}</h2>`);
   parts.push(
     `<p class="plan-meta"><span class="repo">${escapeHtml(root)}</span> <span class="id">${escapeHtml(id)}</span> <span class="lane">${escapeHtml(plan.state)}</span></p>`,
   );
+
+  const open = plan.questions;
+  const stop = open.find((q) => q.stop !== undefined)?.stop;
+  const steps = stepChips(checkpoints, plan.state, stop);
+  if (steps.length > 0) parts.push(`<p class="steps">${steps.join('')}</p>`);
+
+  const tests = stop?.tests ?? [];
+  if (tests.length > 0) {
+    const boxes = tests.map((t) => {
+      const error = t.error === '' ? '' : `<span>${escapeHtml(t.error)}</span>`;
+      const where = t.where === '' ? '' : `<span>${escapeHtml(t.where)}</span>`;
+      return `<div class="fail"><b>${escapeHtml(t.name)}</b>${error}${where}</div>`;
+    });
+    parts.push(`<div class="fails">${boxes.join('')}</div>`);
+  }
 
   const s = summary(read(ledgerFile(root)), id);
   if (s.sessions + s.touches > 0) {
@@ -199,47 +265,36 @@ export async function planPanel(home: string, repo: string | null, id: string | 
     parts.push('<p class="none">No numbers yet: the ledger has no line for this plan.</p>');
   }
 
-  let text: string;
-  let isPlan: boolean;
-  let branchText: string | null = null;
-  try {
-    branchText = await gitAsync(root, ['show', `${branchName(id)}:plans/${id}.md`]);
-  } catch {
-    branchText = null;
+  if (open.length > 0) {
+    parts.push(
+      `<dl class="questions" data-repo="${escapeHtml(root)}" data-id="${escapeHtml(id)}">${open.map((q) => questionHtml(q)).join('')}</dl>`,
+    );
   }
-  const rootPlan = join(root, 'plans', `${id}.md`);
-  if (branchText !== null) {
-    text = branchText;
-    isPlan = true;
-    parts.push(`<p class="from">${escapeHtml(`plans/${id}.md on ${branchName(id)}`)}</p>`);
-  } else if (existsSync(rootPlan)) {
-    text = readFileSync(rootPlan, 'utf8');
-    isPlan = true;
-    parts.push(`<p class="from">${escapeHtml(`plans/${id}.md`)}</p>`);
-  } else if (existsSync(join(root, goalFile(id)))) {
-    text = readFileSync(join(root, goalFile(id)), 'utf8');
-    isPlan = false;
-    parts.push(`<p class="from">${escapeHtml(`plans/${id}.goal.txt: no plan yet`)}</p>`);
-  } else {
+
+  const stopped = open.some((q) => q.stop !== undefined || /^stopped(-\d+)?$/.test(q.id));
+  const logPath = join(root, stopLogFile(id));
+  if (stopped && existsSync(logPath)) {
+    const log = readFileSync(logPath, 'utf8');
+    parts.push(
+      `<details class="log" data-keep="log"><summary>Full log</summary><p class="from">${escapeHtml(stopLogFile(id))}</p><pre class="log-text">${logText(log)}</pre></details>`,
+    );
+  }
+
+  if (text === null || from === null) {
     parts.push('<p class="from">no plan and no goal file</p>');
     parts.push(goalImagesHtml(root, id));
     parts.push(repliesHtml(root, id));
     return { status: 200, body: parts.join('') };
   }
-
-  if (isPlan) {
-    const { plan: parsed } = loadPlan(text);
-    if (parsed !== null && parsed.checkpoints.length > 0) {
-      const items = parsed.checkpoints.map((c) => {
-        const status = escapeHtml(String(c.status));
-        return `<li data-status="${status}"><span class="id">${escapeHtml(String(c.id))}</span> ${escapeHtml(String(c.title))} <span class="cp-state">${status}</span></li>`;
-      });
-      parts.push(`<ol class="checkpoints">${items.join('')}</ol>`);
-    }
-  }
-
+  const items = checkpoints.map((c) => {
+    const status = escapeHtml(String(c.status));
+    return `<li data-status="${status}"><span class="id">${escapeHtml(String(c.id))}</span> ${escapeHtml(String(c.title))} <span class="cp-state">${status}</span></li>`;
+  });
+  const list = items.length > 0 ? `<ol class="checkpoints">${items.join('')}</ol>` : '';
   parts.push(goalImagesHtml(root, id));
-  parts.push(`<div class="md">${markdownHtml(text)}</div>`);
+  parts.push(
+    `<details class="plan-text" data-keep="plan"><summary>Show plan</summary><p class="from">${escapeHtml(from)}</p>${list}<div class="md">${markdownHtml(text)}</div></details>`,
+  );
   parts.push(repliesHtml(root, id));
   return { status: 200, body: parts.join('') };
 }

@@ -126,7 +126,7 @@ function homeDir(): string {
 }
 
 function removeDir(dir: string): void {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
 }
 
 // Makes plan `id` done on a branch selfwind/<id>, as a session would leave it, and checks the first branch out again.
