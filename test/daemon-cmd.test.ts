@@ -13,7 +13,8 @@ import { append, ledgerFile, read, summary } from '../src/ledger.ts';
 import type { Session } from '../src/ledger.ts';
 import { claim, endpointName, knock } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
-import { writeRepos } from '../src/repos.ts';
+import { inspect, readRepos, sameRepo, writeRepos } from '../src/repos.ts';
+import { suiteText } from '../src/attach.ts';
 import { keepReading } from '../src/readings.ts';
 import { seatFile } from '../src/seats.ts';
 import { escapeHtml } from '../src/board.ts';
@@ -1092,5 +1093,72 @@ test('daemon intake stop: stopping the intake server aborts the running intake s
   } finally {
     removeDir(home);
     removeDir(repo);
+  }
+});
+
+// A POST to an attach route of the board, with the page's origin and token.
+async function attachPost(url: string, token: string, route: string, body: unknown): Promise<{ status: number; reply: Record<string, unknown> }> {
+  const res = await fetch(new URL(`attach/${route}`, url), {
+    method: 'POST',
+    headers: { Origin: url.slice(0, -1), 'X-Selfwind-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, reply: await res.json() as Record<string, unknown> };
+}
+
+test('board attach entry: through the real daemon, a plain folder is refused, a fresh repo is checked and attached in one commit, its tab appears and the wake makes the daemon ship a plan in it', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const plain = tempDir('selfwind-daemon-attach-plain-');
+  const repo = makeRepo({ '.gitignore': 'node_modules/\n', 'package.json': '{"type":"module","scripts":{"test":"node --test"}}\n' });
+  const root = inspect(repo);
+  assert.ok(!('error' in root));
+  let child: ChildProcess | null = null;
+  try {
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+    const token = await tokenOf(url);
+
+    const refused = await attachPost(url, token, 'check', { path: plain });
+    assert.equal(refused.status, 409);
+    assert.ok(String(refused.reply.reason).startsWith('not a git repository: '), JSON.stringify(refused.reply));
+
+    const checked = await attachPost(url, token, 'check', { path: repo });
+    assert.equal(checked.status, 200, JSON.stringify(checked.reply));
+    assert.equal(checked.reply.branch, root.branch);
+    assert.deepEqual(checked.reply.suite, process.platform === 'win32' ? ['cmd', '/c', 'npm', 'test'] : ['npm', 'test']);
+    assert.deepEqual(checked.reply.adds, ['selfwind.config.json', '.gitignore', 'AGENTS.md']);
+
+    shipOnBranch(repo, 'a', 'a1');
+    const oldHead = git(repo, ['rev-parse', 'HEAD']).trim();
+
+    const added = await attachPost(url, token, 'add', { path: repo, suite: suiteText(OK_SUITE) });
+    assert.equal(added.status, 200, JSON.stringify(added.reply));
+    const commit = String(added.reply.commit);
+    assert.equal(git(repo, ['rev-list', '--count', `${oldHead}..${commit}`]).trim(), '1');
+    const names = git(repo, ['show', '--name-only', '--format=', commit]).split('\n').filter((n) => n !== '').sort();
+    assert.deepEqual(names, ['.gitignore', 'AGENTS.md', 'selfwind.config.json']);
+    assert.deepEqual(JSON.parse(git(repo, ['show', `${commit}:selfwind.config.json`])).suite, OK_SUITE);
+
+    const listed = readRepos(home);
+    assert.equal(listed.length, 1);
+    assert.ok(sameRepo(listed[0]?.path ?? '', root.root));
+
+    const tabTitle = `title="${root.root}"`;
+    const tabDeadline = Date.now() + 10000;
+    let tabFound = false;
+    while (!tabFound && Date.now() < tabDeadline) {
+      const html = unescapeHtml(await (await fetch(new URL('board', url))).text());
+      tabFound = html.includes(tabTitle);
+      if (!tabFound) await pause(200);
+    }
+    assert.ok(tabFound, 'the board shows a tab titled with the attached repo');
+
+    await waitUntil(() => started.out().split('\n').some((l) => l.startsWith(`${root.root}: shipped a `)), 60000);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(repo);
+    removeDir(plain);
   }
 });
