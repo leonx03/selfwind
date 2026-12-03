@@ -1554,3 +1554,56 @@ function branchPlan(root: string, id: string, onBranch: boolean[]): void {
   git(root, ['commit', '-q', '-m', `work ${id}`]);
   git(root, ['checkout', '-q', base]);
 }
+
+test('board progress of a branch whose plan cannot be read is null', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-unreadable-home-'));
+  const r = makeRepo();
+  try {
+    const base = git(r, ['symbolic-ref', '--short', 'HEAD']).trim();
+    mkdirSync(join(r, 'plans'), { recursive: true });
+    writeFileSync(join(r, goalFile('0001-a')), 'Fix the first thing.');
+    writeFileSync(join(r, goalFile('0002-b')), 'Fix the second thing.');
+    git(r, ['add', '-A']);
+    git(r, ['commit', '-q', '-m', 'goals']);
+    // the branch of 0001-a holds a plan file that is not a plan; the branch of 0002-b holds no plan file at all
+    git(r, ['checkout', '-q', '-b', 'selfwind/0001-a']);
+    mkdirSync(join(r, 'plans'), { recursive: true });
+    writeFileSync(join(r, 'plans', '0001-a.md'), 'not a plan\n');
+    git(r, ['add', '-A']);
+    git(r, ['commit', '-q', '-m', 'bad plan']);
+    git(r, ['checkout', '-q', base]);
+    git(r, ['branch', 'selfwind/0002-b']);
+    writeRepos([{ path: r, branch: base }], home);
+
+    const byId = Object.fromEntries((await boardData(home)).cards.map((c) => [c.id, c]));
+    assert.equal(byId['0001-a']?.state, 'Building');
+    assert.equal(byId['0001-a']?.progress, null);
+    assert.equal(byId['0002-b']?.state, 'Building');
+    assert.equal(byId['0002-b']?.progress, null);
+  } finally {
+    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('board knock waits about 300 ms for a silent builder', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-knock-home-'));
+  const r = makeRepo();
+  let close: (() => Promise<void>) | null = null;
+  try {
+    mkdirSync(join(r, 'plans'), { recursive: true });
+    writeFileSync(join(r, goalFile('0001-a')), 'Fix the first thing.');
+    writeRepos([{ path: r, branch: git(r, ['symbolic-ref', '--short', 'HEAD']).trim() }], home);
+    close = await silent(endpointName(home, 'worker'));
+    const started = Date.now();
+    const data = await boardData(home);
+    const took = Date.now() - started;
+    // the knock waits its full time for a builder that never writes, and the repo of the home is read meanwhile
+    assert.ok(took >= 250, `boardData gave up the builder after ${took} ms`);
+    assert.ok(took < 800, `boardData took ${took} ms`);
+    assert.equal(data.builder, '');
+    assert.deepEqual(data.cards.map((c) => c.id), ['0001-a']);
+  } finally {
+    if (close !== null) await close();
+    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+  }
+});
