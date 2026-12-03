@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SessionResult } from './adapters/claude-code.ts';
-import { checkNewPlan, readQuestions, readReply } from './align.ts';
+import { checkNewPlan, isBugPlan, readQuestions, readReply } from './align.ts';
 import { fence, planFixBrief, planReviewBrief } from './brief.ts';
 import { bodyOf } from './cmd/plan.ts';
 import { modelsOf } from './config.ts';
@@ -96,6 +96,7 @@ async function rewrite(o: ReviewOpts, planFile: string, text: string, reasons: s
     if (got.kind !== 'plan') continue;
     if (got.text === text) continue;
     if (checkNewPlan(got.text).length > 0) continue;
+    if (isBugPlan(text) && !isBugPlan(got.text)) continue;
     writeFileSync(join(o.root, planFile), got.text);
     git(o.root, ['add', '--', planFile]);
     git(o.root, ['commit', '-q', '-m', `selfwind: plan ${o.planId} after review`, '--', planFile]);
