@@ -421,9 +421,36 @@ function boardRig(): any {
   const pillText = fakeNode();
   const planClose = fakeNode();
   planClose.hidden = true;
+  const attachSection = fakeNode();
+  attachSection.hidden = true;
+  const attachStep = fakeNode();
+  const attachStepNodes = [fakeNode(), fakeNode(), fakeNode()];
+  attachStepNodes[0].hidden = false;
+  attachStepNodes[1].hidden = true;
+  attachStepNodes[2].hidden = true;
+  const attachPath = fakeNode();
+  const attachCheck = fakeNode();
+  const attachCancel = fakeNode();
+  const attachRefused1 = fakeNode();
+  attachRefused1.hidden = true;
+  const attachHead = fakeNode();
+  const attachFound = domNode();
+  const attachSuite = fakeNode();
+  const attachNext = fakeNode();
+  const attachBack2 = fakeNode();
+  const attachRefused2 = fakeNode();
+  attachRefused2.hidden = true;
+  const attachGo = fakeNode();
+  const attachBack3 = fakeNode();
+  const attachRefused3 = fakeNode();
+  attachRefused3.hidden = true;
   const elements: Record<string, unknown> = {
     board, offline, said, plan: panel, 'plan-body': planBody, pill: pillBox, 'pill-text': pillText, 'plan-close': planClose,
     'new-goal': newGoal, intake: intakeSection, 'intake-form': intakeForm, 'intake-cancel': intakeCancel, 'intake-list': intakeList,
+    attach: attachSection, 'attach-step': attachStep, 'attach-1': attachStepNodes[0], 'attach-2': attachStepNodes[1], 'attach-3': attachStepNodes[2],
+    'attach-path': attachPath, 'attach-check': attachCheck, 'attach-cancel': attachCancel, 'attach-refused-1': attachRefused1,
+    'attach-head': attachHead, 'attach-found': attachFound, 'attach-suite': attachSuite, 'attach-next': attachNext, 'attach-back-2': attachBack2,
+    'attach-refused-2': attachRefused2, 'attach-go': attachGo, 'attach-back-3': attachBack3, 'attach-refused-3': attachRefused3,
   };
 
   const sources: any[] = [];
@@ -433,9 +460,11 @@ function boardRig(): any {
   const heldPlans: any[] = [];
   const timers: Array<{ f: () => void; ms: number }> = [];
   const timeouts: Array<{ f: () => void; ms: number }> = [];
-  const state: { reply: unknown; reject: boolean; plan: unknown; intake: Record<string, unknown>; intakeReject: boolean } = {
+  const attachPosts: Array<{ url: string; init: any }> = [];
+  const state: { reply: unknown; reject: boolean; plan: unknown; intake: Record<string, unknown>; intakeReject: boolean; attach: Record<string, unknown>; attachReject: boolean } = {
     reply: null, reject: false, plan: { ok: true, body: '' },
     intake: { '/intake/list': { ok: true, repos: [], intakes: [] } }, intakeReject: false,
+    attach: {}, attachReject: false,
   };
   const page = pageHtml('tok');
   const m = /<script>\n([\s\S]*)\n<\/script>/.exec(page);
@@ -465,6 +494,11 @@ function boardRig(): any {
         const reply = args[0] in state.intake ? state.intake[args[0]] : { ok: true };
         return Promise.resolve({ json: () => Promise.resolve(reply) });
       }
+      if (String(args[0]).startsWith('/attach/')) {
+        attachPosts.push({ url: args[0], init: args[1] as any });
+        if (state.attachReject) return Promise.reject(new Error('down'));
+        return Promise.resolve({ json: () => Promise.resolve(state.attach[args[0]]) });
+      }
       posts.push({ url: args[0], init: args[1] as any });
       return state.reject ? Promise.reject(new Error('down')) : Promise.resolve({ json: () => Promise.resolve(state.reply) });
     },
@@ -474,6 +508,8 @@ function boardRig(): any {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
     newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
+    attachSection, attachStep, attachStepNodes, attachPath, attachCheck, attachCancel, attachRefused1, attachHead, attachFound,
+    attachSuite, attachNext, attachBack2, attachRefused2, attachGo, attachBack3, attachRefused3, attachPosts,
     run: context as any,
     clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
     submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
@@ -1382,4 +1418,242 @@ test('board look two', () => {
   assert.ok(count.includes('font-size: 12px'), count);
   assert.equal(page.some((l) => l.startsWith('.mark {')), false);
   assert.equal(page.some((l) => l.startsWith('.note, dd {')), false);
+});
+
+// A check reply for a repo with a remote, a test command from package.json and the three files to add.
+const ATTACH_CHECK = {
+  ok: true, root: 'C:\\r', branch: 'main', remote: 'https://example.com/r.git', suite: ['npm', 'test'], suiteText: 'npm test',
+  suiteFrom: 'package.json', adds: ['selfwind.config.json', '.gitignore', 'AGENTS.md'],
+};
+
+test('board attach chip', () => {
+  const alpha = { path: '/r/alpha', name: 'alpha', problem: null };
+  const beta = { path: '/r/beta', name: 'beta', problem: null };
+  const chip = '</nav><a href="#attach" class="add-repo" role="button" data-act="attach">+ Add repo</a></div>';
+  const views = [
+    boardHtml(data([alpha, beta], []), null),
+    boardHtml(data([alpha, beta], []), '/r/alpha'),
+    boardHtml(data([], []), null),
+    boardHtml(data([], [], null, 'bad list'), null),
+  ];
+  for (const html of views) {
+    assert.ok(html.includes('<div class="tabs"><nav class="repos" aria-label="Repos">'));
+    assert.ok(html.includes(chip));
+  }
+  assert.ok(views[0].includes('<nav class="repos" aria-label="Repos"><a href="/" aria-current="page">All repos</a>'));
+  assert.equal(views[0].includes('<button'), false);
+  assert.ok(views[3].includes('cannot read the repo list: bad list'));
+});
+
+test('board attach page', () => {
+  const page = pageHtml('tok');
+  const section = page.indexOf('<section id="attach" class="attach" aria-label="Add a repo" hidden>');
+  assert.ok(section > page.indexOf('<section id="intake"') && section < page.indexOf('<div class="view">'));
+  for (const part of [
+    '<h2 class="panel-title">Add a repo</h2>',
+    '<span id="attach-step" class="plan-label">step 1 of 3</span>',
+    '<div id="attach-1">',
+    '<label class="hint" for="attach-path">The folder of the repo on this PC</label>',
+    '<input id="attach-path" name="path" type="text">',
+    '<button type="button" id="attach-check" class="send">Check the repo</button>',
+    '<button type="button" id="attach-cancel" class="reply">Cancel</button>',
+    '<p id="attach-refused-1" class="refused" role="alert" hidden></p>',
+    '<div id="attach-2" hidden>',
+    '<p id="attach-head" class="hint">What Selfwind found, and what it will add:</p>',
+    '<ul id="attach-found" class="found"></ul>',
+    '<label class="hint" for="attach-suite">The test command, run as the suite</label>',
+    '<input id="attach-suite" name="suite" type="text">',
+    '<button type="button" id="attach-next" class="send">Next: read the board</button>',
+    '<button type="button" id="attach-back-2" class="reply">Back</button>',
+    '<p id="attach-refused-2" class="refused" role="alert" hidden></p>',
+    '<div id="attach-3" hidden>',
+    "<p class=\"hint\">Before the first goal, Selfwind reads the repo's open issues once and sorts them. This groom comes in a later version; for now the repo starts with an empty board.</p>",
+    '<div class="later">Open issues: later</div>',
+    '<div class="later">Duplicates: later</div>',
+    '<div class="later">Unclear: later</div>',
+    '<button type="button" id="attach-go" class="send">Attach repo</button>',
+    '<button type="button" id="attach-back-3" class="reply">Back</button>',
+    '<p id="attach-refused-3" class="refused" role="alert" hidden></p>',
+  ]) assert.ok(page.includes(part), part);
+  assert.ok(page.includes('.add-repo {'));
+  assert.ok(page.includes('.tag-none {'));
+});
+
+test('board attach script', async () => {
+  const r = boardRig();
+  const chip = fakeNode({ 'data-act': 'attach' });
+
+  // The chip click prevents the link, hides the intake form and shows step 1.
+  r.newGoal.listeners.click({});
+  assert.equal(r.intakeSection.hidden, false);
+  const click = fakeEvent(within({ 'a[data-act="attach"]': chip }));
+  r.handlers.click(click);
+  assert.equal(click.calls, 1);
+  assert.equal(r.intakeForm.hidden, true);
+  assert.equal(r.intakeSection.hidden, true);
+  assert.equal(r.attachSection.hidden, false);
+  assert.equal(r.attachStepNodes[0].hidden, false);
+  assert.equal(r.attachStepNodes[1].hidden, true);
+  assert.equal(r.attachStep.textContent, 'step 1 of 3');
+
+  // A refused check shows its reason in the step 1 line and stays on step 1.
+  r.attachPath.value = 'C:\\nope';
+  r.state.attach['/attach/check'] = { ok: false, reason: 'not a git repository: C:\\nope' };
+  r.attachCheck.listeners.click({});
+  await settle();
+  assert.equal(r.attachRefused1.textContent, 'not a git repository: C:\\nope');
+  assert.equal(r.attachRefused1.hidden, false);
+  assert.equal(r.attachStepNodes[0].hidden, false);
+
+  // An ok check posts the path with the token, shows step 2 with a none row for a null suite, and fills the suite field.
+  r.state.attach['/attach/check'] = { ...ATTACH_CHECK, suite: null, suiteText: '', suiteFrom: null, adds: ['AGENTS.md'] };
+  r.attachPath.value = 'C:\\r';
+  r.attachCheck.listeners.click({});
+  await settle();
+  const checks = r.attachPosts.filter((p: any) => p.url === '/attach/check');
+  assert.equal(checks.length, 2);
+  assert.equal(checks[1].init.method, 'POST');
+  assert.equal(checks[1].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(checks[1].init.body), { path: 'C:\\r' });
+  assert.equal(r.attachStepNodes[0].hidden, true);
+  assert.equal(r.attachStepNodes[1].hidden, false);
+  assert.equal(r.attachStep.textContent, 'step 2 of 3');
+  assert.equal(r.attachHead.textContent, 'What Selfwind found in C:\\r, and what it will add:');
+  assert.equal(r.attachFound.kids.length, 3);
+  assert.equal(r.attachFound.kids[1].kids[0].textContent, 'none');
+  assert.equal(r.attachFound.kids[1].kids[1].textContent, 'No test command found: type the one that runs your whole suite');
+  assert.equal(r.attachSuite.value, '');
+  r.state.attach['/attach/check'] = ATTACH_CHECK;
+  r.attachCheck.listeners.click({});
+  await settle();
+  assert.equal(r.attachSuite.value, 'npm test');
+
+  // Next shows step 3; Attach posts the path and the typed suite, and a refusal shows its reason.
+  r.attachNext.listeners.click({});
+  assert.equal(r.attachStepNodes[2].hidden, false);
+  assert.equal(r.attachStep.textContent, 'step 3 of 3');
+  r.attachSuite.value = 'npm run test:all';
+  r.state.attach['/attach/add'] = { ok: false, reason: 'the repo list was not written' };
+  r.attachGo.listeners.click({});
+  await settle();
+  const adds = r.attachPosts.filter((p: any) => p.url === '/attach/add');
+  assert.equal(adds.length, 1);
+  assert.equal(adds[0].init.method, 'POST');
+  assert.deepEqual(JSON.parse(adds[0].init.body), { path: 'C:\\r', suite: 'npm run test:all' });
+  assert.equal(r.attachRefused3.textContent, 'the repo list was not written');
+  assert.equal(r.attachRefused3.hidden, false);
+  assert.equal(r.run.location.href, undefined);
+
+  // An ok attach opens the repo's tab.
+  r.state.attach['/attach/add'] = { ok: true, root: 'C:\\r', branch: 'main', commit: 'abc1234', said: 'attached' };
+  r.attachGo.listeners.click({});
+  await settle();
+  assert.equal(r.run.location.href, '/?repo=' + encodeURIComponent('C:\\r'));
+});
+
+test('board attach steps', async () => {
+  const r = boardRig();
+  const chip = fakeNode({ 'data-act': 'attach' });
+  const openChip = () => r.handlers.click(fakeEvent(within({ 'a[data-act="attach"]': chip })));
+
+  // + New goal hides the panel.
+  openChip();
+  assert.equal(r.attachSection.hidden, false);
+  r.newGoal.listeners.click({});
+  assert.equal(r.attachSection.hidden, true);
+
+  // Cancel hides the panel and clears the path.
+  openChip();
+  r.attachPath.value = 'C:\\r';
+  r.attachCancel.listeners.click({});
+  assert.equal(r.attachSection.hidden, true);
+  assert.equal(r.attachPath.value, '');
+
+  // Back goes one step at a time, and the label names the step shown.
+  openChip();
+  r.state.attach['/attach/check'] = ATTACH_CHECK;
+  r.attachPath.value = 'C:\\r';
+  r.attachCheck.listeners.click({});
+  await settle();
+  r.attachNext.listeners.click({});
+  assert.equal(r.attachStep.textContent, 'step 3 of 3');
+  r.attachBack3.listeners.click({});
+  assert.equal(r.attachStepNodes[1].hidden, false);
+  assert.equal(r.attachStepNodes[2].hidden, true);
+  assert.equal(r.attachStep.textContent, 'step 2 of 3');
+  r.attachBack2.listeners.click({});
+  assert.equal(r.attachStepNodes[0].hidden, false);
+  assert.equal(r.attachStepNodes[1].hidden, true);
+  assert.equal(r.attachStep.textContent, 'step 1 of 3');
+
+  // A check whose fetch rejects says the daemon cannot be reached, in the step 1 line.
+  r.state.attachReject = true;
+  r.attachCheck.listeners.click({});
+  await settle();
+  assert.equal(r.attachRefused1.textContent, 'The board cannot reach the daemon.');
+  assert.equal(r.attachRefused1.hidden, false);
+
+  // An attach whose fetch rejects says so in the step 3 line.
+  r.state.attachReject = false;
+  r.attachCheck.listeners.click({});
+  await settle();
+  r.attachNext.listeners.click({});
+  r.state.attachReject = true;
+  r.attachGo.listeners.click({});
+  await settle();
+  assert.equal(r.attachRefused3.textContent, 'The board cannot reach the daemon.');
+  assert.equal(r.attachRefused3.hidden, false);
+});
+
+test('board attach rows', async () => {
+  const r = boardRig();
+  r.handlers.click(fakeEvent(within({ 'a[data-act="attach"]': fakeNode({ 'data-act': 'attach' }) })));
+
+  // No remote gives the no-remote row, and the suite row follows it.
+  r.state.attach['/attach/check'] = { ...ATTACH_CHECK, remote: null, adds: [] };
+  r.attachPath.value = 'C:\\r';
+  r.attachCheck.listeners.click({});
+  await settle();
+  assert.equal(r.attachFound.kids[0].kids[1].textContent, 'A git repository on branch main, with no remote');
+  assert.equal(r.attachFound.kids[1].kids[1].textContent, 'Test command from package.json: npm test, used as the suite');
+
+  // Nothing to add gives exactly one more row, a found row that says so.
+  assert.equal(r.attachFound.kids.length, 3);
+  assert.equal(r.attachFound.kids[2].kids[0].textContent, 'found');
+  assert.equal(r.attachFound.kids[2].kids[1].textContent, 'Everything Selfwind needs is already there: nothing to commit');
+
+  // Each file to add gets a row with its text.
+  r.state.attach['/attach/check'] = ATTACH_CHECK;
+  r.attachCheck.listeners.click({});
+  await settle();
+  assert.equal(r.attachFound.kids.length, 5);
+  assert.equal(r.attachFound.kids[2].kids[0].textContent, 'adds');
+  assert.equal(r.attachFound.kids[2].kids[1].textContent, 'selfwind.config.json with that suite');
+  assert.equal(r.attachFound.kids[3].kids[1].textContent, '.selfwind/ as a line in .gitignore');
+  assert.equal(r.attachFound.kids[4].kids[1].textContent, 'A Selfwind section in AGENTS.md');
+});
+
+test('board attach text', async () => {
+  const r = boardRig();
+  r.handlers.click(fakeEvent(within({ 'a[data-act="attach"]': fakeNode({ 'data-act': 'attach' }) })));
+
+  r.state.attach['/attach/check'] = { ok: false, reason: '<b>x</b>' };
+  r.attachPath.value = 'C:\\r';
+  r.attachCheck.listeners.click({});
+  await settle();
+  assert.equal(r.attachRefused1.textContent, '<b>x</b>');
+
+  r.state.attach['/attach/check'] = { ...ATTACH_CHECK, branch: '<i>y</i>', remote: null, suiteText: '<i>y</i>', adds: ['.gitignore'] };
+  r.attachCheck.listeners.click({});
+  await settle();
+  assert.equal(r.attachSuite.value, '<i>y</i>');
+  assert.equal(r.attachFound.kids[0].kids[1].textContent, 'A git repository on branch <i>y</i>, with no remote');
+  assert.equal(r.attachFound.kids[1].kids[1].textContent, 'Test command from package.json: <i>y</i>, used as the suite');
+
+  const nodes: any[] = [
+    r.attachSection, r.attachStep, ...r.attachStepNodes, r.attachPath, r.attachCheck, r.attachCancel, r.attachRefused1, r.attachHead,
+    r.attachFound, r.attachSuite, r.attachNext, r.attachBack2, r.attachRefused2, r.attachGo, r.attachBack3, r.attachRefused3,
+  ];
+  for (const row of r.attachFound.kids) nodes.push(row, ...row.kids);
+  for (const node of nodes) assert.equal(node.innerHTML, '');
 });
