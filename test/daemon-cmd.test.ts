@@ -14,6 +14,9 @@ import type { Session } from '../src/ledger.ts';
 import { claim, endpointName, knock } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
 import { writeRepos } from '../src/repos.ts';
+import { keepReading } from '../src/readings.ts';
+import { seatFile } from '../src/seats.ts';
+import { escapeHtml } from '../src/board.ts';
 import { statusOf } from '../src/status.ts';
 import { readQuestions, writeQuestions } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
@@ -841,5 +844,60 @@ test('board plan entry: through the daemon, GET /plan gives the ledger numbers a
     removeDir(home);
     removeDir(a);
     removeDir(unlisted);
+  }
+});
+
+test('board seats entry: through the real daemon, the board shows a seat as selfwind seats prints it, not read yet without a reading, and nothing inside a seat directory', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const empty = mkdtempSync(join(tmpdir(), 'selfwind-daemon-empty-'));
+  const alphaDir = join(home, '.selfwind', 'seats', 'alpha');
+  const betaDir = join(home, '.selfwind', 'seats', 'beta');
+  const a = makeRepo({ 'plans/0001-a.goal.txt': 'Goal A\n' });
+  let child: ChildProcess | null = null;
+  try {
+    for (const dir of [alphaDir, betaDir]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'marker.txt'), 'inside-the-seat\n');
+    }
+    writeFileSync(seatFile(home), JSON.stringify([
+      { name: 'alpha', harness: 'claude-code', dir: alphaDir },
+      { name: 'beta', harness: 'claude-code', dir: betaDir },
+    ]));
+    keepReading({ seat: 'alpha', at: Date.now() - 300000, five_hour: { used: 0.3, resetsAt: Date.now() - 60000 }, seven_day: { used: 0.42, resetsAt: Date.now() + 3 * 86400000 } }, home);
+    writeRepos([{ path: a, branch: 'other' }], home);
+
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+
+    const cli = await runCli(['seats'], empty, home);
+    assert.equal(cli.code, 0, cli.stderr);
+    const lines = cli.stdout.split(/\r?\n/);
+    const alphaLine = lines.find((l) => l.startsWith('alpha ')) ?? '';
+    const betaLine = lines.find((l) => l.startsWith('beta ')) ?? '';
+    const m = /week (\d+)% \(resets ([^)]+)\)/.exec(alphaLine);
+    assert.ok(m !== null, cli.stdout);
+    const P = m?.[1] ?? '';
+    const R = m?.[2] ?? '';
+    assert.ok(betaLine.includes('0 tokens in window'), cli.stdout);
+
+    const board = await (await fetch(new URL('board', url))).text();
+    assert.ok(board.includes(`<span class="pct">${P}%</span> of the week, resets ${R}`), board);
+    assert.ok(board.includes('5h reset since'), board);
+    const start = board.indexOf('data-seat="beta"');
+    assert.ok(start >= 0, board);
+    const betaRow = board.slice(start, board.indexOf('</section>', start));
+    assert.ok(betaRow.includes('not read yet'), betaRow);
+    assert.equal(betaRow.includes('aria-valuenow'), false, betaRow);
+    assert.equal(board.includes('inside-the-seat'), false);
+    assert.equal(board.includes(alphaDir), false);
+    assert.equal(board.includes(betaDir), false);
+    assert.equal(board.includes(escapeHtml(alphaDir)), false);
+    assert.equal(board.includes(escapeHtml(betaDir)), false);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(empty);
+    removeDir(a);
   }
 });
