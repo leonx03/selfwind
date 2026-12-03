@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import cp from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +40,25 @@ function opts(dir: string, mode: Mode, role: Role = 'reviewer', extra: Partial<O
     deadlineMs: 20000,
     ...extra,
   };
+}
+
+// Runs fn and gives its value with the pid of every child the adapter spawns meanwhile. The adapter's
+// named import follows the builtin module, so the wrapper is put in place for the run and taken out after.
+async function spawnLog<T>(fn: () => Promise<T>): Promise<{ value: T; pids: number[] }> {
+  const real = cp.spawn;
+  const pids: number[] = [];
+  cp.spawn = ((...args: unknown[]) => {
+    const child = (real as (...a: unknown[]) => ChildProcess)(...args);
+    if (child.pid !== undefined) pids.push(child.pid);
+    return child;
+  }) as typeof real;
+  syncBuiltinESMExports();
+  try {
+    return { value: await fn(), pids };
+  } finally {
+    cp.spawn = real;
+    syncBuiltinESMExports();
+  }
 }
 
 function recorded(dir: string): Recorded {
@@ -438,7 +460,7 @@ test('session abort: a signal that aborts while the session runs, or has aborted
       if (early) controller.abort();
       else setTimeout(() => controller.abort(), 500);
       const started = Date.now();
-      const r = await startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 20000, signal: controller.signal }));
+      const { value: r, pids } = await spawnLog(() => startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 20000, signal: controller.signal })));
       assert.ok(Date.now() - started < 6000, 'the promise waited past the abort');
       assert.equal(r.ok, false);
       assert.equal(r.text, 'aborted');
@@ -447,9 +469,15 @@ test('session abort: a signal that aborts while the session runs, or has aborted
       assert.equal(r.resetAt, null);
       assert.deepEqual(r.usage, usageSoFar(''));
       assert.deepEqual(r.usage, { in: 0, out: 0, cache_read: 0, cache_write: 0 });
-      if (!early) {
+      assert.equal(pids.length, 1, 'the session did not spawn exactly one harness');
+      assert.equal(await gone(pids[0]), true, 'the session is still alive');
+      if (early) {
+        // The harness is killed in the same step that starts it, before it reads its prompt, so it never writes
+        // its record and never starts its child.
+        assert.equal(existsSync(join(dir, 'out.json')), false, 'the harness ran although its signal had already aborted');
+      } else {
         const rec = recorded(dir);
-        assert.equal(await gone(rec.pid), true, 'the session is still alive');
+        assert.equal(rec.pid, pids[0], 'the record is not from the spawned harness');
         assert.equal(await gone(rec.child as number), true, 'the session child is still alive');
       }
     });
