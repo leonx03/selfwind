@@ -16,7 +16,6 @@ import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
 import { markOf, markText } from './priority.ts';
 import { KIND_LABEL, kindOf, whatLine } from './stop.ts';
-import type { Stop } from './stop.ts';
 import { branchName, git, gitAsync } from './tree.ts';
 
 export type Lane = 'Needs answer' | 'Ready' | 'Building';
@@ -208,7 +207,7 @@ function link(path: string, name: string, current: boolean): string {
 }
 
 // The answer controls of one open question: Follow advice, and Answer with its form.
-function answerControls(id: string): string {
+export function answerControls(id: string): string {
   const q = escapeHtml(id);
   return `<dd class="answer" data-question="${q}"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to ${q}"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>`;
 }
@@ -235,7 +234,7 @@ function badgeHtml(card: Card): string {
 }
 
 // A question's card part: its what line, with the first failing test's name in bold. The whole question is in the title when the line cuts it.
-export function questionHtml(q: { id: string; question: string; recommendation: string; stop?: Stop }): string {
+export function questionHtml(q: Question): string {
   let line = escapeHtml(whatLine(q));
   const first = q.stop?.tests[0];
   if (first !== undefined) {
