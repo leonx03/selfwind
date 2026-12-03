@@ -27,15 +27,16 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `src/board.ts` and `src/boardserver.ts`: every pinned line of plans 0033 to 0042 stays. These tasks only add lines. The one exception is the line in `boardHtml` that pushes `<nav class="repos" aria-label="Repos">…</nav>`, which no criterion pins.
   - `README.md`: `](docs/faq.md)` (`readme-short`, plan 0023), `waits for your yes and starts it as one goal, or as several` (`readme-intake-line`, plan 0032), `You answer its questions on the board or in the terminal, and a manual action still runs in the terminal.` (`readme-board-answers`, plan 0034), and the two `srcset="docs/img/…-dark.svg"` lines (plan 0022). Each stays exactly once.
 - What exists, read on 2026-12-03 with main at commit 554db02:
-  - `src/repos.ts`: `inspect(dir)` returns `{ root, branch }`, or `{ error: 'not a git repository: <dir>' }`, or `{ error: 'no branch is checked out in <root>' }`. Other exports: `readRepos(home)` (throws `cannot read …`), `writeRepos(repos, home)`, `addRepo(list, repo)` (gives `{ error: 'already on the list: <path> ships to <branch>' }` for a repo already on the list), and `sameRepo(a, b)`.
+  - `src/repos.ts`: `inspect(dir)` returns `{ root, branch }`, or `{ error: 'not a git repository: <dir>' }`, or `{ error: 'no branch is checked out in <root>' }`. A detached HEAD gives the second error. Other exports: `reposFile(home)` (`<home>/.selfwind/repos.json`), `readRepos(home)` (throws `cannot read <file>: …` when the file does not parse), `writeRepos(repos, home)` (writes `<file>.<pid>.tmp` and then renames it), `addRepo(list, repo)` (gives `{ error: 'already on the list: <path> ships to <branch>' }` for a repo already on the list), and `sameRepo(a, b)`.
   - `src/cmd/repos.ts`: `repos add [<path>...]` puts repos on the list with these functions and then calls `tellDaemon(os.homedir())`. It does not change.
   - `src/config.ts`: `CONFIG_FILE` is `selfwind.config.json`. `loadConfig(text)` returns `{ config, errors }`, and `suite` is `null` or a non-empty list of non-empty strings.
   - `src/tree.ts`: `git(cwd, args)` runs git without a shell. It throws an `Error` with git's stderr.
   - `src/boardserver.ts`: `startBoard(opts)`. A POST route goes through `guarded(handle, refresh)`, which checks the origin, the token, the JSON type, the body size and the parse. It sends 200 with the reply when `ok` is true and 409 otherwise, and on 200 it refreshes the open pages when `refresh` is true. The intake routes are registered the same way, from `opts.intake`.
-  - `src/cmd/daemon.ts` line 207 starts the board with `answer`, `intake` and `plan` handlers. `daemon?.wake()` makes the daemon look at once. Each round reads the list again with `readRepos(home)`.
-  - `src/board.ts`: `boardHtml` pushes the repo tabs as one `<nav class="repos" …>` line. `pageHtml(token)` holds the header, the `#intake` section, the `.view` with `#board` and `#plan`, and `SCRIPT`. The `#board` click handler reads `button[data-act]`. In `test/board.test.ts`, `boardRig()` runs `SCRIPT` against fake elements, and `getElementById` gives `null` for an id it does not know.
+  - `src/cmd/daemon.ts` line 207 starts the board with `answer`, `intake` and `plan` handlers. `daemon?.wake()` makes the daemon look at once. Each round reads the list again with `readRepos(home)`. An idle daemon waits `ROUND_MS` (300000 ms, `src/daemon.ts`) before its next round unless it is woken.
+  - `src/ship.ts` ships a done plan branch into the main branch with `git merge --no-ff`, so a main branch that moved on with other files still ships.
+  - `src/board.ts`: `boardHtml` pushes the repo tabs as one `<nav class="repos" …>` line. `pageHtml(token)` holds the header, the `#intake` section, the `.view` with `#board` and `#plan`, and `SCRIPT`. The `#board` click handler reads `button[data-act]`. In `test/board.test.ts`, `boardRig()` runs `SCRIPT` against fake elements, and `getElementById` gives `null` for an id it does not know. The rig's `document.createElement` gives a fake node. The existing test `board controls` asserts that `boardHtml` of a board without questions holds no `<button`.
   - `test/readme-top.test.ts`: the test `short readme` holds everything in `README.md` after line 21, line for line, in `REST`.
-  - `test/daemon-cmd.test.ts` has the helpers `makeRepo`, `homeDir`, `tempDir`, `removeDir`, `shipOnBranch`, `waitUntil`, `startDaemonCli`, `stopDaemon`, `boardUrl`, `tokenOf` and `unescapeHtml`, and the constant `OK_SUITE`.
+  - `test/daemon-cmd.test.ts` has the helpers `makeRepo`, `homeDir`, `tempDir`, `removeDir`, `shipOnBranch`, `waitUntil`, `startDaemonCli`, `stopDaemon`, `boardUrl`, `tokenOf` and `unescapeHtml`, and the constant `OK_SUITE`. `shipOnBranch(root, id, task)` commits a plan on the checked-out branch, makes the done branch `selfwind/<id>` and checks the first branch out again.
 
 ## Tasks
 
@@ -110,27 +111,54 @@ Rules of `attachRepo`:
 
 `wake` is never called on a refusal, and a refusal leaves the list and the repo as they were.
 
-Tests in the new file `test/attach.test.ts`:
+Tests in the new file `test/attach.test.ts`. A `wake` in a test is a counter.
 
 - `attach check found`: a repo with an `origin` remote and `package.json` `{"scripts":{"test":"node --test"}}`.
   - With `win32`, the suite is `['cmd','/c','npm','test']`, `suiteText` is `cmd /c npm test` and `suiteFrom` is `package.json`. With `linux`, the suite is `['npm','test']`.
   - `remote` is the remote's URL, `branch` is the branch, and `adds` is all three.
   - The default `no test specified` script gives a `null` suite.
-- `attach check refused`: a relative path, a path that does not exist, a plain folder, a repo already on the list, and a repo whose config is `{`.
-  - Each gives `ok: false` with the reason above. The plain folder's reason starts with `not a git repository: ` and contains `git init`.
-  - Nothing is written to the folder or the home.
-- `attach check kept`: a config with a suite, a `.gitignore` with `/.selfwind/`, and an `AGENTS.md` with `## Selfwind`.
-  - The suite comes from the config and `adds` is `[]`.
-- `attach add commit`: a repo with `README.md`, `.gitignore` `node_modules` (no final line break) and an `AGENTS.md` with one line.
+- `attach check refused`. Each case gives `ok: false` with the reason of the rules above:
+  - the bodies `null`, `{}`, `{ path: '' }` and `{ path: 3 }` to `checkRepo`, and `{ path: <repo>, suite: 3 }` to `attachRepo`: `the request names path, and suite as text`;
+  - a relative path, and a path that does not exist;
+  - a plain folder: the reason starts with `not a git repository: ` and contains `git init`. `attachRepo` on the same folder gives the same reason, and `wake` was not called;
+  - a repo with a detached HEAD (`git checkout -q --detach`): the reason is `no branch is checked out in <root>: check out the branch your changes land on, then try again.`;
+  - a home whose `.selfwind/repos.json` is `{`: the reason starts with `cannot read the repo list: cannot read `;
+  - a repo already on the list, and a repo whose config is `{`.
+  - Nothing is written to the folders, the repos or the home: each fixture's files and `git status --porcelain` are as before, and the broken `repos.json` still reads `{`.
+- `attach check kept`: a config with a suite, an `AGENTS.md` with `## Selfwind`, and a `.gitignore` that holds the line, tried once for each of `.selfwind/`, `.selfwind`, `/.selfwind/` and `  /.selfwind  `.
+  - The suite comes from the config, `suiteFrom` is `selfwind.config.json`, and `adds` is `[]` each time.
+  - A `.gitignore` whose only line is `.selfwind/x` gives `adds` `['.gitignore']`.
+- `attach check remote`:
+  - A repo with no remote gives `remote` `null`.
+  - A repo whose only remote is `upstream` gives that remote's URL.
+  - A repo with the remotes `aaa` and `origin` gives the URL of `origin`.
+- `attach check fallback`, with `linux`:
+  - A config `{"suite":null}` and `package.json` with `scripts.test` give `['npm','test']` from `package.json`, and `adds` holds `selfwind.config.json`.
+  - A `package.json` that is `{`, and one whose `scripts.test` is `""`, each give `suite` `null`, `suiteFrom` `null` and `suiteText` `''`.
+- `attach suite words`:
+  - `suiteWords('')` and `suiteWords('  \t ')` give `[]`.
+  - `suiteWords('a  "b c"  d')` gives `['a','b c','d']`, and `suiteText(['a','b c','d'])` gives `a "b c" d`.
+- `attach add commit`: a repo with `README.md`, a `.gitignore` of `node_modules` (no final line break) and an `AGENTS.md` of `# Repo` (no final line break).
   - After `attachRepo`, HEAD is one commit past the old HEAD. `git show --name-only --format= HEAD` lists exactly the three files, and `git status --porcelain` is empty.
-  - The config parses to `{ suite }`. `.gitignore` is `node_modules\n.selfwind/\n`, and `AGENTS.md` keeps its line and ends with `AGENTS_SECTION`.
-  - `readRepos(home)` holds the root with its branch, `wake` was called once, and `said` starts with `attached `.
-- `attach add typed suite`: the suite `"C:/Program Files/node.exe" -e 0` is written as `["C:/Program Files/node.exe","-e","0"]`.
-  - `suiteText` of that list gives the typed text back.
+  - The config parses to `{ suite }`. `.gitignore` is `node_modules\n.selfwind/\n`, and `AGENTS.md` is `# Repo\n\n` followed by `AGENTS_SECTION`.
+  - `readRepos(home)` holds the root with its branch, and `wake` was called once.
+  - `commit` is HEAD, and `said` is `attached <root>: ships to <branch>, committed <first 7 of HEAD>`.
+- `attach add typed suite`:
+  - The suite `"C:/Program Files/node.exe" -e 0` is written as `["C:/Program Files/node.exe","-e","0"]`. `suiteText` of that list gives the typed text back.
+  - In a second repo whose `package.json` has `scripts.test`, the typed suite `'   '` falls back to the found suite: the config's suite is `npmTest()`.
 - `attach add no suite`: a repo with no `package.json` and no suite typed.
   - The reason starts with `no test command: `. No file and no commit change, the list stays empty, and `wake` was not called.
-- `attach add commit fails`: a `pre-commit` hook in `.git/hooks` that exits 1.
-  - The reason starts with `the commit failed and nothing was changed: `. `AGENTS.md` and the config are absent again, `.gitignore` has its old text, `git status --porcelain` is empty, and the list is empty.
+- `attach add failed commit`: a `pre-commit` hook in `.git/hooks` that exits 1.
+  - The reason starts with `the commit failed and nothing was changed: `. `AGENTS.md` and the config are absent again, `.gitignore` has its old text, `git status --porcelain` is empty, the list is empty, and `wake` was not called.
+- `attach add files`: a repo with a config `{"suite":null,"keep":1}`, no `AGENTS.md`, and `package.json` with `scripts.test`.
+  - After `attachRepo` with the suite `node --test`, the config parses to `{ suite: ['node','--test'], keep: 1 }`.
+  - `AGENTS.md` is exactly `AGENTS_SECTION`.
+- `attach add unchanged`: a repo with a config with a suite, a `.gitignore` with `.selfwind/` and an `AGENTS.md` with `## Selfwind`, all committed.
+  - `attachRepo` gives `ok: true` with `commit` `null`, HEAD is as before, and `said` ends with `, nothing to commit`.
+  - `readRepos(home)` holds the root, and `wake` was called once.
+- `attach add list fails`: a fresh repo with `package.json` with `scripts.test`, and a home where a directory stands at `reposFile(home) + '.' + process.pid + '.tmp'`, so that `writeRepos` throws and `readRepos` does not.
+  - The reason starts with `the files are committed in <HEAD>, but the repo list was not written: ` and ends with `. Run selfwind repos add <root>.`
+  - HEAD is one commit past the old HEAD, and `wake` was not called.
 
 ### t2
 
@@ -160,7 +188,7 @@ Tests at the end of `test/boardserver.test.ts`, with the helpers already there (
 
 The text `, intake: intakes.handle,` stays as it is.
 
-One test at the end of `test/daemon-cmd.test.ts`: `board attach entry: through the real daemon, a plain folder is refused, a fresh repo is checked and attached in one commit, its tab appears and the daemon ships a plan in it`. Give it `{ timeout: 120000 }`. Steps:
+One test at the end of `test/daemon-cmd.test.ts`: `board attach entry: through the real daemon, a plain folder is refused, a fresh repo is checked and attached in one commit, its tab appears and the wake makes the daemon ship a plan in it`. Give it `{ timeout: 120000 }`. Steps:
 
 1. Make a fresh home and a `plain` folder. Make a repo with `makeRepo({ '.gitignore': 'node_modules/\n', 'package.json': '{"type":"module","scripts":{"test":"node --test"}}\n' })`. `root` is `inspect(repo).root`.
 2. `startDaemonCli(home, '0')`, then `boardUrl` and `tokenOf`. Post as the page does, with its origin and token.
@@ -169,20 +197,21 @@ One test at the end of `test/daemon-cmd.test.ts`: `board attach entry: through t
    - `branch` is the repo's branch.
    - `suite` is `['cmd','/c','npm','test']` on win32 and `['npm','test']` elsewhere.
    - `adds` deep-equals `['selfwind.config.json','.gitignore','AGENTS.md']`.
-5. Post `/attach/add` with `{ path: repo, suite: suiteText(OK_SUITE) }`: 200.
-   - `git rev-list --count <old head>..HEAD` is `1`.
-   - The sorted names of `git show --name-only --format= HEAD` are `.gitignore`, `AGENTS.md` and `selfwind.config.json`.
-   - The config's suite deep-equals `OK_SUITE`.
+5. `shipOnBranch(repo, 'a', 'a1')` while the repo is not yet on the list, then note the old head with `git rev-parse HEAD`.
+6. Post `/attach/add` with `{ path: repo, suite: suiteText(OK_SUITE) }`: 200. Read the attach commit from the reply's `commit`, never from HEAD, because the daemon may merge on top of it at once.
+   - `git rev-list --count <old head>..<commit>` is `1`.
+   - The sorted names of `git show --name-only --format= <commit>` are `.gitignore`, `AGENTS.md` and `selfwind.config.json`.
+   - The suite in `git show <commit>:selfwind.config.json` deep-equals `OK_SUITE`.
    - `readRepos(home)` holds one repo, and `sameRepo` matches it to `root`.
-6. Within 10 s, GET `/board` holds a tab whose `title` is that path, after `unescapeHtml`.
-7. `shipOnBranch(repo, 'a', 'a1')`, then `await tellDaemon(home)` from `src/signal.ts`. Within 60 s, the daemon's stdout holds a line that starts with `<listed path>: shipped a `.
-8. Stop the daemon and remove the home, the repo and the folder in `finally`.
+7. Within 10 s, GET `/board` holds a tab whose `title` is that path, after `unescapeHtml`.
+8. Do not call `tellDaemon`. Within 60 s, the daemon's stdout holds a line that starts with `<listed path>: shipped a `. Only the attach's wake can make that happen in time, because the idle daemon's next round is `ROUND_MS` (300 s) away.
+9. Stop the daemon and remove the home, the repo and the folder in `finally`.
 
 ### t4
 
 Read first: `DESIGN.md`, `design/project/Board.dc.html`.
 
-The chip. In `boardHtml`, the line that pushes the nav becomes one line that pushes `<div class="tabs">`, the same `<nav class="repos" aria-label="Repos">…</nav>`, then `<button type="button" class="add-repo" data-act="attach">+ Add repo</button>`, then `</div>`. It shows in every view, also when the list is empty or cannot be read. The nav text inside stays exactly as it is today.
+The chip. In `boardHtml`, the line that pushes the nav becomes one line that pushes `<div class="tabs">`, the same `<nav class="repos" aria-label="Repos">…</nav>`, then `<a href="#attach" class="add-repo" role="button" data-act="attach">+ Add repo</a>`, then `</div>`. The chip is an `<a>`, not a `<button>`, because the existing test `board controls` asserts that a board without questions holds no `<button`. It shows in every view, also when the list is empty or cannot be read. The nav text inside stays exactly as it is today.
 
 The panel. `pageHtml` gets `<section id="attach" class="attach" aria-label="Add a repo" hidden>` directly after the `#intake` section. It holds the title `Add a repo` (`panel-title`) and `<span id="attach-step" class="plan-label">step 1 of 3</span>`, then three steps:
 
@@ -204,7 +233,7 @@ The panel. `pageHtml` gets `<section id="attach" class="attach" aria-label="Add 
 
 The rows of step 2, from the check reply:
 
-- `found`: `A git repository on branch <branch>, with the remote <remote>`, or `…, with no remote`.
+- `found`: `A git repository on branch <branch>, with the remote <remote>`, or `A git repository on branch <branch>, with no remote` when `remote` is null.
 - `found`: `Test command from <suiteFrom>: <suiteText>, used as the suite`. When the suite is null, the tag is `none` and the text is `No test command found: type the one that runs your whole suite`.
 - `adds`, one per entry of `adds`:
   - `selfwind.config.json` gives `selfwind.config.json with that suite`;
@@ -212,11 +241,11 @@ The rows of step 2, from the check reply:
   - `AGENTS.md` gives `A Selfwind section in AGENTS.md`.
 - When `adds` is empty, one `found` row: `Everything Selfwind needs is already there: nothing to commit`.
 
-All text is set with `textContent`.
+All text is set with `textContent`. The rows are made with `document.createElement`, and no attach element is ever given `innerHTML`.
 
 The script:
 
-- A click on `button[data-act="attach"]` in `#board`:
+- A click on `a[data-act="attach"]` in `#board` (checked before the `button[data-act]` handler, with `preventDefault()`):
   - hides the intake form (and runs `showSection()`);
   - shows `#attach` at step 1 with the refused lines hidden.
 - `+ New goal` hides `#attach`. `Cancel` hides it and clears the path.
@@ -233,7 +262,7 @@ The script:
 CSS, with the tokens of `DESIGN.md`:
 
 - `.tabs`: flex, wrap, 8 px gap.
-- `.add-repo`: mono 13 px 600, transparent, yellow text, a 3 px dashed yellow border, round.
+- `.add-repo`: mono 13 px 600, transparent, yellow text, no underline, a 3 px dashed yellow border, round.
 - `.attach`: like `.intake`, with a sky shadow, 6 px.
 - `.attach input`: mono 14 px on night, a 3 px paper border, 10 px corners, max 520 px.
 - `.tag`: mono 12 px 600, night text, 6 px corners. Then `.tag-found` mint, `.tag-adds` yellow, `.tag-none` coral.
@@ -246,11 +275,11 @@ CSS, with the tokens of `DESIGN.md`:
 - Step 1 gets a refused line (`#FF8A65`, 600) under its buttons.
 - Step 3's boxes show `later` in place of `[later]`.
 
-Tests: `boardRig()` gains the attach elements (`attach`, `attach-1`, `attach-2`, `attach-3`, `attach-step`, `attach-path`, `attach-suite`, `attach-found`, the buttons and the refused lines) and a fake `fetch` for `/attach/`, recorded like the intake posts. No test body that exists changes. New tests at the end of `test/board.test.ts`:
+Tests: `boardRig()` gains the attach elements (`attach`, `attach-1`, `attach-2`, `attach-3`, `attach-step`, `attach-path`, `attach-suite`, `attach-found`, the buttons and the refused lines) and a fake `fetch` for `/attach/`, recorded like the intake posts, that a test can also make reject. No test body that exists changes. New tests at the end of `test/board.test.ts`:
 
 - `board attach chip`:
-  - `boardHtml` holds the `.tabs` div with the `+ Add repo` button right after `</nav>`, in the all view, in a filtered view and with an empty list.
-  - The nav string that the test `board lanes` checks still stands.
+  - `boardHtml` holds the `.tabs` div with the `+ Add repo` link right after `</nav>`, in the all view, in a filtered view, with an empty list, and with a list that cannot be read (`listError` set).
+  - The nav string that the test `board lanes` checks still stands, and a board without questions still holds no `<button`.
 - `board attach page`: `pageHtml` holds the section, hidden, the three steps with their texts and buttons, and `step 1 of 3`.
 - `board attach script`:
   - The chip click shows step 1 and hides the intake form.
@@ -258,6 +287,17 @@ Tests: `boardRig()` gains the attach elements (`attach`, `attach-1`, `attach-2`,
   - An ok check posts `{ path }` with the token, shows step 2 with its rows (a `none` row for a null suite) and the suite field filled.
   - Next shows step 3, and `#attach-step` says `step 3 of 3`.
   - Attach posts `{ path, suite }` with the typed suite. A refusal shows its reason, and an ok sets `location.href` to `/?repo=` plus the encoded root.
+- `board attach steps`:
+  - With `#attach` shown, a click on `+ New goal` hides it.
+  - `Cancel` hides `#attach` and clears `#attach-path`.
+  - From step 3, `Back` shows step 2 and `#attach-step` says `step 2 of 3`. `Back` again shows step 1 and `step 1 of 3`.
+  - A check whose fetch rejects shows `The board cannot reach the daemon.` in the step 1 refused line. An attach whose fetch rejects shows it in the step 3 refused line.
+- `board attach rows`:
+  - A check reply with `remote: null` gives the row `A git repository on branch <branch>, with no remote`.
+  - A check reply with `adds: []` gives exactly one row after the suite row: the tag `found` and `Everything Selfwind needs is already there: nothing to commit`.
+- `board attach text`:
+  - A refusal whose reason is `<b>x</b>`, and a check reply whose branch and `suiteText` hold `<i>y</i>`, show those texts unchanged in `textContent`.
+  - The `innerHTML` of every attach element and of every row node stays `''`.
 
 ### t5
 
@@ -303,7 +343,7 @@ One new test at the end of `test/readme-top.test.ts`: `readme add repo: the part
 1. c1 has three tasks. t1 and t2 run side by side. t3 waits for both, because it wires `checkRepo`/`attachRepo` into the new `attach` option of `startBoard`.
 2. c2 has two tasks, side by side. t4 talks to the routes of c1 only through their paths and replies, and t5 is text.
 3. For each checkpoint the driver does the rest in its fixed order: build the tasks in scratch worktrees, promote the files they own, prove the criteria, have a fresh reviewer with no write tools read the diff, run the `use` command, then commit.
-4. The `use` of c1 runs the real `selfwind daemon` and its board on a fresh home and a fresh repo. It refuses a plain folder, attaches the repo in one commit, finds its tab on `/board` and sees the daemon ship a plan there. The `use` of c2 runs the page script that the browser runs, against the rig of `test/board.test.ts`.
+4. The `use` of c1 runs the real `selfwind daemon` and its board on a fresh home and a fresh repo. It refuses a plain folder, attaches the repo in one commit, finds its tab on `/board` and sees the daemon, woken by the attach alone, ship a plan there. The `use` of c2 runs the page script that the browser runs, against the rig of `test/board.test.ts`.
 5. This plan names no manual action. The owner's check named in the goal is below, under hand over. Publishing the changed artboard to the canvas stays the human step that `DESIGN.md` describes.
 
 ## The proof
@@ -313,16 +353,26 @@ One new test at the end of `test/readme-top.test.ts`: `readme add repo: the part
   {"id":"attach-npm-windows","task":"t1","claim":"On Windows the test command found in package.json is run as cmd /c npm test, and as npm test elsewhere.","test":["node","--test","--test-name-pattern","attach check found","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Use npm test without cmd /c on Windows too.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"attach-refuses-plain","task":"t1","claim":"A folder that is not a git repo is refused with a reason that says to run git init or pick a repo.","test":["node","--test","--test-name-pattern","attach check refused","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Drop the hint about git init from the reason for a folder that is no git repo.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"attach-kept","task":"t1","claim":"An existing suite, .selfwind/ line and Selfwind section are found and not added again.","test":["node","--test","--test-name-pattern","attach check kept","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Ignore the suite of an existing selfwind.config.json.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"attach-remote","task":"t1","claim":"The remote is the URL of origin, else of the first remote, else null.","test":["node","--test","--test-name-pattern","attach check remote","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Give null as the remote when there is no remote named origin.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"attach-fallback","task":"t1","claim":"A config with a null suite falls back to scripts.test, and a package.json that does not parse or has an empty scripts.test gives no suite.","test":["node","--test","--test-name-pattern","attach check fallback","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Count an empty scripts.test as a test command.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"attach-suite-words","task":"t1","claim":"suiteWords gives no words for blank text and keeps a quoted word whole, and suiteText quotes it again.","test":["node","--test","--test-name-pattern","attach suite words","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Give one empty word for blank text.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"attach-one-commit","task":"t1","claim":"Attaching writes the three files in one commit and puts the repo on the list.","test":["node","--test","--test-name-pattern","attach add commit","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Commit only selfwind.config.json and leave the other two files uncommitted.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"attach-typed-suite","task":"t1","claim":"A typed suite with a quoted path that holds a space is written as its words.","test":["node","--test","--test-name-pattern","attach add typed suite","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Split the typed suite on every space, quotes or not.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"attach-no-suite","task":"t1","claim":"A repo with no test command found and none typed is refused, and nothing is written.","test":["node","--test","--test-name-pattern","attach add no suite","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Write the config with an empty suite when none is found or typed.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"attach-restores","task":"t1","claim":"A commit that fails leaves the repo and the list as they were.","test":["node","--test","--test-name-pattern","attach add commit fails","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Leave the written files in place when the commit fails.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"attach-restores","task":"t1","claim":"A commit that fails leaves the repo and the list as they were.","test":["node","--test","--test-name-pattern","attach add failed commit","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Leave the written files in place when the commit fails.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"attach-files","task":"t1","claim":"An existing config keeps its other keys when its suite is set.","test":["node","--test","--test-name-pattern","attach add files","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Write an existing config as the suite alone, dropping its other keys.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"attach-unchanged","task":"t1","claim":"A repo that already has all three needs no commit and is still put on the list.","test":["node","--test","--test-name-pattern","attach add unchanged","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Set commit to git rev-parse HEAD also when no file changed.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"attach-list-fails","task":"t1","claim":"When the list cannot be written after the commit, the reply names the commit and says to run selfwind repos add.","test":["node","--test","--test-name-pattern","attach add list fails","test/attach.test.ts"],"mutation":{"file":"src/attach.ts","intent":"Drop the hint to run selfwind repos add from the reason when the list was not written.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"server-attach-routes","task":"t2","claim":"The board server hands each attach route its own action and refreshes the pages after an add only.","test":["node","--test","--test-name-pattern","server attach routes","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Hand POST /attach/add to the handler as a check.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"server-attach-guard","task":"t2","claim":"A post to an attach route that does not come from the board page never reaches the handler.","test":["node","--test","--test-name-pattern","server attach guard","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Register POST /attach/add without the guard of the board page.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"daemon-attach-entry","task":"t3","claim":"Through the real daemon a fresh repo is attached from the board in one commit, its tab appears and the daemon ships a plan in it.","test":["node","--test","--test-name-pattern","board attach entry","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Start the board without the attach handler.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"daemon-attach-wake","task":"t3","claim":"An attach through the daemon's board wakes the daemon, so it builds in the new repo at once.","test":["node","--test","--test-name-pattern","board attach entry","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Pass attachRepo a wake that does nothing.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-attach-chip","task":"t4","claim":"The board shows a + Add repo chip right after the repo tabs in every view.","test":["node","--test","--test-name-pattern","board attach chip","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the + Add repo chip out of the tabs.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-attach-page","task":"t4","claim":"The page holds the hidden Add a repo panel with its three steps and their buttons.","test":["node","--test","--test-name-pattern","board attach page","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Call the step 3 button Done instead of Attach repo.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-attach-script","task":"t4","claim":"The page script checks the folder, shows what was found, posts the typed suite on Attach and opens the repo's tab.","test":["node","--test","--test-name-pattern","board attach script","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the typed suite out of the attach post.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-attach-steps","task":"t4","claim":"Back, Cancel and + New goal move the panel as the steps say, and the step label always names the step shown.","test":["node","--test","--test-name-pattern","board attach steps","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the text of #attach-step as it was when Back is clicked.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-attach-rows","task":"t4","claim":"Step 2 says when a repo has nothing to add.","test":["node","--test","--test-name-pattern","board attach rows","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave out the row for an empty adds list.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-attach-text","task":"t4","claim":"Text from the daemon's replies is shown as text, never as HTML.","test":["node","--test","--test-name-pattern","board attach text","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Set the reason in the step 1 refused line with innerHTML.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"readme-add-repo","task":"t5","claim":"The README has an Add a repo part in Use it on your repo that shows the chip and selfwind repos add <path>.","test":["node","--test","--test-name-pattern","readme add repo","test/readme-top.test.ts"],"mutation":{"file":"README.md","intent":"Drop selfwind repos add <path> from the By hand line.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
@@ -338,7 +388,7 @@ The reviewer gets each checkpoint's records and the diff, and answers:
 - Is the attach commit one commit holding only the files that changed, made with `--` pathspecs so that other staged work of the owner stays out of it?
 - Do the attach routes go through the page guard, with a refresh only after an add?
 - Does `src/repos.ts` stay unchanged, with the attach reusing `inspect`, `addRepo`, `readRepos` and `writeRepos`? Does `selfwind repos add` behave as before?
-- Does every pinned text of an older plan still stand exactly once, `, intake: intakes.handle,` included? Did any existing test change other than `boardRig()` and `REST`?
+- Does every pinned text of an older plan still stand exactly once, `, intake: intakes.handle,` included? Did any existing test change other than `boardRig()` and `REST`? Does `board controls` still pass unchanged?
 - Does the page set all reply text with `textContent`? Do the chip, the panel and `Board.dc.html` match each other and the tokens of `DESIGN.md`?
 - Is the README the lines of t5, with nothing else changed? Is anything secret-shaped in the diff?
 
