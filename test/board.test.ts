@@ -1950,11 +1950,13 @@ test('glance direction css: the view has its exact rules, and the page keeps its
 test('glance direction artboard: the Board artboard shows the direction view with a Cancel link, and keeps the bug branch', () => {
   const art = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
   const count = (s: string): number => art.split(s).length - 1;
-  const waiting = art.slice(art.indexOf('{{ curNeedsYes }}'), art.indexOf('{{ curIsBug }}'));
+  const waiting = art.slice(art.indexOf('{{ curNeedsYes }}'), art.indexOf('The evidence shows a fault, so no yes is needed.'));
   for (const part of ['waiting for your yes', EXAMPLE.title, '★ Board only', '>Cancel</button>']) assert.ok(waiting.includes(part), part);
   assert.equal(count('>No</button>'), 0);
   assert.equal(count('The evidence shows a fault, so no yes is needed.'), 1);
   assert.equal(count('Skip ahead'), 1);
+  assert.equal(count('{{ cur.text }}'), 1);
+  assert.ok(art.slice(art.indexOf('{{ cur.text }}') - 400, art.indexOf('{{ cur.text }}')).includes('{{ curIsBug }}'));
 });
 
 test('glance direction view: the In and Out rows carry their marks, the recommended option is marked, and Cancel is the dir-x link', async () => {
