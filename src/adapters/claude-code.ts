@@ -216,17 +216,23 @@ function kill(child: ChildProcess): void {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; parentEnv?: Record<string, string | undefined> }): Promise<SessionResult> {
+export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; parentEnv?: Record<string, string | undefined>; signal?: AbortSignal }): Promise<SessionResult> {
   const start = Date.now();
   return new Promise((resolve) => {
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let out = '';
     let err = '';
+    let child: ChildProcess | undefined;
+    const onAbort = (): void => {
+      if (child !== undefined) kill(child);
+      finish({ ...failed('aborted'), usage: usageSoFar(out) });
+    };
     const finish = (o: Outcome) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
       resolve({ ...o, wallMs: Date.now() - start });
     };
     const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, resetAt: null, usage: { ...NO_USAGE }, limits: null, turns: null });
@@ -244,7 +250,6 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       '--settings', settingsFor(opts.role, opts.seat.dir),
     ];
 
-    let child: ChildProcess;
     try {
       const env = cleanEnv(opts.parentEnv ?? process.env, opts.seat.dir ? { CLAUDE_CONFIG_DIR: opts.seat.dir } : {});
       child = spawn(cmd, args, {
@@ -272,5 +277,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       kill(child);
       finish({ ...failed((out + err).slice(-TAIL) || 'timed out'), timedOut: true, usage: usageSoFar(out) });
     }, Math.min(opts.deadlineMs, MAX_TIMER_MS));
+    opts.signal?.addEventListener('abort', onAbort);
+    if (opts.signal?.aborted) onAbort();
   });
 }

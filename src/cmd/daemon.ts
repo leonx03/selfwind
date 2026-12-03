@@ -13,6 +13,8 @@ import { boardAnswer } from '../boardanswer.ts';
 import { planPanel } from '../boardplan.ts';
 import type { BoardServer } from '../boardserver.ts';
 import { readRepos } from '../repos.ts';
+import { boardIntake, intakeFile, intakesIdle, readIntakes, recoverIntakes } from '../intake.ts';
+import type { IntakeAction, IntakeReply, IntakeStart } from '../intake.ts';
 import { BIN } from '../self.ts';
 import { git } from '../tree.ts';
 
@@ -37,6 +39,40 @@ export function boardPort(env: NodeJS.ProcessEnv = process.env): { port: number 
   if (text === '') return { port: BOARD_PORT };
   if (/^\d+$/.test(text) && Number(text) <= 65535) return { port: Number(text) };
   return { error: 'SELFWIND_BOARD_PORT must be a whole number from 0 to 65535' };
+}
+
+export interface IntakeServer { handle: (action: IntakeAction, body: unknown) => Promise<IntakeReply>; stop: () => Promise<void> }
+
+// The intake of the board: the records are settled at start, every request runs against them, and stop ends the sessions still running.
+export function intakeServer(home: string, opts: { wake: () => void; log: (line: string) => void; start?: IntakeStart }): IntakeServer {
+  const ctl = new AbortController();
+  try {
+    recoverIntakes(home);
+  } catch (e) {
+    opts.log(`intake records not read: ${(e as Error).message}`);
+  }
+  // A seat wait ends at the stop, and its timer is cleared there, so the timer does not keep the daemon alive.
+  const sleep = (ms: number): Promise<void> => new Promise<void>((done) => {
+    const timer = setTimeout(done, ms);
+    const end = (): void => { clearTimeout(timer); done(); };
+    if (ctl.signal.aborted) end();
+    else ctl.signal.addEventListener('abort', end, { once: true });
+  });
+  const deps = { wake: opts.wake, log: opts.log, signal: ctl.signal, sleep, ...(opts.start === undefined ? {} : { start: opts.start }) };
+  return {
+    handle: async (action, body) => {
+      try {
+        readIntakes(home);
+      } catch (e) {
+        return { ok: false, reason: `${intakeFile(home)} does not read: ${(e as Error).message}` };
+      }
+      return boardIntake(home, action, body, deps);
+    },
+    stop: async () => {
+      ctl.abort();
+      await intakesIdle();
+    },
+  };
 }
 
 // The folders the board watches: the .selfwind folder of the home, and the plans folder of each listed repo.
@@ -156,6 +192,7 @@ export async function main(args: string[]): Promise<number> {
   let daemon: Daemon | null = null;
   let held: Held | null = null;
   let board: BoardServer | null = null;
+  let stopIntakes = async (): Promise<void> => {};
   try {
     held = await claim(path, { info: () => `pid ${process.pid}`, onKnock: () => { daemon?.wake(); } });
     if (held === null) return running(await knock(path));
@@ -165,7 +202,9 @@ export async function main(args: string[]): Promise<number> {
       if ('error' in chosen) log(notStarted(chosen, BOARD_PORT));
       else {
         try {
-          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home), answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); }), plan: async (repo, id) => planPanel(home, repo, id) });
+          const intakes = intakeServer(home, { wake: () => { daemon?.wake(); }, log });
+          stopIntakes = intakes.stop;
+          board = await startBoard({ port: chosen.port, page: pageHtml, fragment: async (f) => boardHtml(await boardData(home), f), watched: () => boardDirs(home), answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); }), intake: intakes.handle, plan: async (repo, id) => planPanel(home, repo, id) });
           log(`board: ${board.url}`);
         } catch (e) {
           log(notStarted(e as Error, chosen.port));
@@ -182,6 +221,7 @@ export async function main(args: string[]): Promise<number> {
     process.stderr.write(`${(e as Error).message}\n`);
     return 1;
   } finally {
+    await stopIntakes();
     await board?.close();
     await held?.close();
   }

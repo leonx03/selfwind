@@ -345,7 +345,23 @@ function fakeNode(attrs: Record<string, string> = {}): any {
     setAttribute(name: string, value: string) { attrs[name] = value; },
     removeAttribute(name: string) { delete attrs[name]; },
     focus() { this.focusCalls += 1; },
+    listeners: {} as Record<string, (e: any) => void>,
+    addEventListener(type: string, f: (e: any) => void) { this.listeners[type] = f; },
   };
+}
+
+// An element the script makes: its children, and its text, which drops the children when set to ''.
+function domNode(): any {
+  const node: any = fakeNode();
+  let text = '';
+  node.kids = [];
+  node.appendChild = (c: any) => { node.kids.push(c); return c; };
+  Object.defineProperty(node, 'textContent', {
+    get: () => text,
+    set: (v: string) => { text = v; if (v === '') node.kids.length = 0; },
+    configurable: true,
+  });
+  return node;
 }
 
 // A fake event whose target finds the given ancestors by selector; it counts its preventDefault calls.
@@ -389,14 +405,34 @@ function boardRig(): any {
   offline.hidden = true;
   const said = fakeNode();
   said.hidden = true;
-  const elements: Record<string, unknown> = { board, offline, said, plan: panel, 'plan-body': planBody };
+  const newGoal = fakeNode();
+  const intakeSection = fakeNode();
+  intakeSection.hidden = true;
+  const intakeForm = fakeNode();
+  intakeForm.hidden = true;
+  const intakeSelect = domNode();
+  const intakeIdea = fakeNode();
+  const intakeRefused = fakeNode();
+  intakeRefused.hidden = true;
+  intakeForm.querySelector = (sel: string) => ({ select: intakeSelect, textarea: intakeIdea, '.refused': intakeRefused } as Record<string, unknown>)[sel] ?? null;
+  const intakeCancel = fakeNode();
+  const intakeList = domNode();
+  const elements: Record<string, unknown> = {
+    board, offline, said, plan: panel, 'plan-body': planBody,
+    'new-goal': newGoal, intake: intakeSection, 'intake-form': intakeForm, 'intake-cancel': intakeCancel, 'intake-list': intakeList,
+  };
 
   const sources: any[] = [];
   const posts: Array<{ url: string; init: any }> = [];
+  const intakePosts: Array<{ url: string; init: any }> = [];
   const plans: Array<{ url: string; count: number }> = [];
   const heldPlans: any[] = [];
   const timers: Array<{ f: () => void; ms: number }> = [];
-  const state: { reply: unknown; reject: boolean; plan: unknown } = { reply: null, reject: false, plan: { ok: true, body: '' } };
+  const timeouts: Array<{ f: () => void; ms: number }> = [];
+  const state: { reply: unknown; reject: boolean; plan: unknown; intake: Record<string, unknown>; intakeReject: boolean } = {
+    reply: null, reject: false, plan: { ok: true, body: '' },
+    intake: { '/intake/list': { ok: true, repos: [], intakes: [] } }, intakeReject: false,
+  };
   const page = pageHtml('tok');
   const m = /<script>\n([\s\S]*)\n<\/script>/.exec(page);
   assert.ok(m !== null);
@@ -404,11 +440,13 @@ function boardRig(): any {
     document: {
       getElementById: (id: string) => elements[id] ?? null,
       querySelector: (sel: string) => (sel === 'meta[name="selfwind-token"]' ? { getAttribute: (n: string) => (n === 'content' ? 'tok' : null) } : null),
+      createElement: (tag: string) => { const n = domNode(); n.tag = tag; return n; },
     },
     EventSource: function (this: any, url: string) { this.url = url; sources.push(this); },
     location: { search: '' },
     JSON,
     setInterval: (f: () => void, ms: number) => { timers.push({ f, ms }); },
+    setTimeout: (f: () => void, ms: number) => { timeouts.push({ f, ms }); },
     fetch: (...args: any[]) => {
       if (String(args[0]).startsWith('/plan')) {
         plans.push({ url: args[0], count: args.length });
@@ -416,6 +454,12 @@ function boardRig(): any {
         if (plan === 'reject') return Promise.reject(new Error('down'));
         if (plan === 'hold') return new Promise((resolve) => { heldPlans.push(resolve); });
         return Promise.resolve({ ok: plan.ok, text: () => Promise.resolve(plan.body) });
+      }
+      if (String(args[0]).startsWith('/intake/')) {
+        intakePosts.push({ url: args[0], init: args[1] as any });
+        if (state.intakeReject) return Promise.reject(new Error('down'));
+        const reply = args[0] in state.intake ? state.intake[args[0]] : { ok: true };
+        return Promise.resolve({ json: () => Promise.resolve(reply) });
       }
       posts.push({ url: args[0], init: args[1] as any });
       return state.reject ? Promise.reject(new Error('down')) : Promise.resolve({ json: () => Promise.resolve(state.reply) });
@@ -425,6 +469,8 @@ function boardRig(): any {
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
+    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
+    run: context as any,
     clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
     submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
   };
@@ -735,6 +781,243 @@ test('board select', async () => {
   const before = close.plans.length;
   close.timers[0].f();
   assert.equal(close.plans.length, before);
+});
+
+const RUNNING_LINE = 'The intake reads the repo. This takes minutes; you can close the page and come back.';
+
+// An intake record as the daemon lists it, with the fields of the record and the given changes.
+function intakeRec(over: Record<string, unknown>): any {
+  return { id: 'x', repo: 'C:\\r', idea: 'an idea', state: 'running', direction: null, answer: null, plans: [], error: null, at: 1, ...over };
+}
+
+test('board new goal', () => {
+  const page = pageHtml('tok');
+  assert.ok(page.includes('<p class="actions"><button type="button" id="new-goal" class="follow">+ New goal</button></p>'));
+
+  const said = page.indexOf('<div id="said" class="said" role="status" hidden></div>');
+  const section = page.indexOf('<section id="intake" class="intake" aria-label="New goal" hidden>');
+  const view = page.indexOf('<div class="view">');
+  assert.ok(said > 0 && section > said && view > section);
+  const form = page.indexOf('<form id="intake-form" hidden>');
+  assert.ok(form > section && form < view);
+  for (const part of [
+    '<select name="repo" aria-label="Repo"></select>',
+    '<textarea name="idea" aria-label="Your idea" rows="4"></textarea>',
+    '<button type="submit" class="send">Show the direction</button>',
+    '<button type="button" id="intake-cancel" class="reply">Cancel</button>',
+    '<p class="refused" role="alert" hidden></p>',
+    '<div id="intake-list"></div>',
+  ]) assert.ok(page.includes(part), part);
+  assert.ok(page.indexOf('<p class="refused" role="alert" hidden></p>') < page.indexOf('</form>'));
+  assert.ok(page.indexOf('<div id="intake-list"></div>') < page.indexOf('</section>'));
+
+  assert.ok(page.includes('.actions { margin: 0; }'));
+  assert.match(page, /\.intake \{ background: var\(--card\);[^}]*box-shadow: 5px 5px 0 var\(--yellow\);/);
+  assert.match(page, /\.direction \{[^}]*white-space: pre-wrap;[^}]*\}/);
+  assert.match(page, /\.direction \{[^}]*'IBM Plex Mono'[^}]*monospace/);
+  assert.equal((page.match(/https?:\/\//g) ?? []).length, 1);
+});
+
+test('board intake script', async () => {
+  const r = boardRig();
+  const posted = (url: string) => r.intakePosts.filter((p: any) => p.url === url);
+  const btn = (box: any, label: string) => box.kids.find((k: any) => k.tag === 'button' && k.textContent === label);
+
+  // The repo list fills the picker while the form is hidden.
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  assert.equal(r.intakeSelect.kids.length, 1);
+  assert.equal(r.intakeSelect.kids[0].value, 'C:\\r');
+  assert.equal(r.intakeSelect.kids[0].textContent, 'r');
+  assert.equal(r.intakeSection.hidden, true);
+
+  // + New goal shows the form and the section; Cancel hides the form, clears the idea and posts nothing.
+  r.newGoal.listeners.click({});
+  assert.equal(r.intakeForm.hidden, false);
+  assert.equal(r.intakeSection.hidden, false);
+  r.intakeIdea.value = 'a thing';
+  const before = r.intakePosts.length;
+  r.intakeCancel.listeners.click({});
+  assert.equal(r.intakeForm.hidden, true);
+  assert.equal(r.intakeIdea.value, '');
+  assert.equal(r.intakeSection.hidden, true);
+  assert.equal(r.intakePosts.length, before);
+
+  // Show the direction posts the repo and the idea with the token; a refusal shows its reason in the form.
+  r.newGoal.listeners.click({});
+  r.intakeSelect.value = 'C:\\r';
+  r.intakeIdea.value = 'a thing';
+  r.state.intake['/intake/new'] = { ok: false, reason: 'not a listed repo: x' };
+  const refusedSubmit = fakeEvent({});
+  r.intakeForm.listeners.submit(refusedSubmit);
+  await settle();
+  assert.equal(refusedSubmit.calls, 1);
+  const sent = posted('/intake/new')[0];
+  assert.equal(sent.init.method, 'POST');
+  assert.equal(sent.init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(sent.init.body), { repo: 'C:\\r', idea: 'a thing' });
+  assert.equal(r.intakeRefused.textContent, 'not a listed repo: x');
+  assert.equal(r.intakeRefused.hidden, false);
+  assert.equal(r.intakeForm.hidden, false);
+
+  // An accepted idea hides the form, clears it, and shows the running record.
+  r.state.intake['/intake/new'] = { ok: true, intake: intakeRec({ id: 'a1' }) };
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'a1', state: 'running' })] };
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  assert.equal(r.intakeForm.hidden, true);
+  assert.equal(r.intakeIdea.value, '');
+  assert.equal(r.intakeList.kids.length, 1);
+  assert.equal(r.intakeList.kids[0].getAttribute('data-intake'), 'a1');
+  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === RUNNING_LINE));
+
+  // A waiting direction: Yes, start it posts its id; Correct it opens a field whose Send posts the text.
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'waiting', direction: 'Goal: z\nIn: y' })] };
+  r.run.listIntakes();
+  await settle();
+  const wait = r.intakeList.kids[0];
+  assert.equal(wait.kids.find((k: any) => k.className === 'direction').textContent, 'Goal: z\nIn: y');
+  assert.ok(btn(wait, 'Yes, start it') && btn(wait, 'Correct it') && btn(wait, 'Cancel'));
+  r.state.intake['/intake/yes'] = { ok: true, intake: intakeRec({ id: 'b2', state: 'writing' }) };
+  btn(wait, 'Yes, start it').listeners.click({});
+  await settle();
+  assert.deepEqual(JSON.parse(posted('/intake/yes')[0].init.body), { id: 'b2' });
+
+  const correct = wait.kids.find((k: any) => k.className === 'correct');
+  assert.equal(correct.hidden, true);
+  btn(wait, 'Correct it').listeners.click({});
+  assert.equal(correct.hidden, false);
+  correct.kids.find((k: any) => k.tag === 'textarea').value = 'use the old API';
+  btn(correct, 'Send').listeners.click({});
+  await settle();
+  assert.deepEqual(JSON.parse(posted('/intake/yes')[1].init.body), { id: 'b2', correction: 'use the old API' });
+
+  // A refused yes shows its reason on its record; a network failure shows its own line.
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'waiting', direction: 'Goal: z' })] };
+  r.run.listIntakes();
+  await settle();
+  const again = r.intakeList.kids[0];
+  r.state.intake['/intake/yes'] = { ok: false, reason: 'the intake b2 does not wait for a yes' };
+  btn(again, 'Yes, start it').listeners.click({});
+  await settle();
+  const line = again.kids[again.kids.length - 1];
+  assert.equal(line.textContent, 'the intake b2 does not wait for a yes');
+  assert.equal(line.hidden, false);
+  r.state.intakeReject = true;
+  btn(again, 'Cancel').listeners.click({});
+  await settle();
+  assert.equal(line.textContent, 'The board cannot reach the daemon.');
+  r.state.intakeReject = false;
+  assert.deepEqual(JSON.parse(posted('/intake/cancel')[0].init.body), { id: 'b2' });
+
+  // Cancel on a waiting record posts its id; a started intake names its plans.
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'started', plans: ['0040-a', '0041-b'] })] };
+  r.run.listIntakes();
+  await settle();
+  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Started 0040-a, 0041-b: the new cards are in Ready.'));
+  const dismissBefore = posted('/intake/cancel').length;
+  btn(r.intakeList.kids[0], 'Dismiss').listeners.click({});
+  await settle();
+  const dismissed = posted('/intake/cancel');
+  assert.equal(dismissed.length, dismissBefore + 1);
+  assert.deepEqual(JSON.parse(dismissed[dismissed.length - 1].init.body), { id: 'b2' });
+
+  // A waiting intake's Cancel posts its id to cancel.
+  const repoOf = [{ path: 'C:\\r', name: 'r' }];
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'e5', state: 'waiting', direction: 'Goal: q' })] };
+  r.run.listIntakes();
+  await settle();
+  const cancelBefore = posted('/intake/cancel').length;
+  btn(r.intakeList.kids[0], 'Cancel').listeners.click({});
+  await settle();
+  const cancelled = posted('/intake/cancel');
+  assert.equal(cancelled.length, cancelBefore + 1);
+  assert.deepEqual(JSON.parse(cancelled[cancelled.length - 1].init.body), { id: 'e5' });
+
+  // While a correction is open, a list that arrives is kept; Cancel on the correction draws the newest one.
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'h8', state: 'waiting', direction: 'Goal: one' })] };
+  r.run.listIntakes();
+  await settle();
+  const open = r.intakeList.kids[0];
+  btn(open, 'Correct it').listeners.click({});
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'h8', state: 'waiting', direction: 'Goal: two' })] };
+  r.run.listIntakes();
+  await settle();
+  assert.equal(r.intakeList.kids[0], open);
+  assert.equal(open.kids.find((k: any) => k.className === 'direction').textContent, 'Goal: one');
+  const openCorrect = open.kids.find((k: any) => k.className === 'correct');
+  assert.equal(openCorrect.hidden, false);
+  btn(openCorrect, 'Cancel').listeners.click({});
+  assert.equal(r.intakeList.kids[0].kids.find((k: any) => k.className === 'direction').textContent, 'Goal: two');
+
+  // A writing intake shows its line; with the form shut, the section shows while a record exists and hides with none.
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'g7', state: 'writing' })] };
+  r.run.listIntakes();
+  await settle();
+  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Writing the goals…'));
+  assert.equal(r.intakeForm.hidden, true);
+  assert.equal(r.intakeSection.hidden, false);
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  assert.equal(r.intakeList.kids.length, 0);
+  assert.equal(r.intakeSection.hidden, true);
+});
+
+test('board intake poll', async () => {
+  const r = boardRig();
+  await settle();
+  assert.equal(r.intakePosts.length, 1);
+  assert.equal(r.intakePosts[0].url, '/intake/list');
+  assert.equal(r.timeouts.length, 1);
+  assert.equal(r.timeouts[0].ms, 5000);
+
+  r.timeouts[0].f();
+  await settle();
+  assert.equal(r.intakePosts.length, 2);
+  assert.equal(r.intakePosts[1].url, '/intake/list');
+  assert.equal(r.timeouts.length, 2);
+
+  // A failed list schedules the next run too.
+  r.state.intakeReject = true;
+  r.timeouts[1].f();
+  await settle();
+  assert.equal(r.timeouts.length, 3);
+  assert.equal(r.timeouts[2].ms, 5000);
+
+  assert.equal(r.timers.length, 1);
+  assert.equal(r.posts.length, 0);
+});
+
+test('board intake text', async () => {
+  const r = boardRig();
+  const hostile = '<img src=x onerror="alert(1)"><b>b</b>';
+  r.state.intake['/intake/list'] = {
+    ok: true,
+    repos: [{ path: 'C:\\r', name: '<i>r</i>' }],
+    intakes: [
+      intakeRec({ id: 'b2', state: 'waiting', direction: hostile, error: '<u>e</u>' }),
+      intakeRec({ id: 'c3', state: 'failed', error: '<s>f</s>' }),
+      intakeRec({ id: 'd4', state: 'started', plans: ['<em>p</em>'] }),
+    ],
+  };
+  r.run.listIntakes();
+  await settle();
+
+  const all: any[] = [];
+  const walk = (node: any) => { all.push(node); for (const k of node.kids) walk(k); };
+  for (const k of r.intakeList.kids) walk(k);
+  assert.ok(all.length > 0);
+  assert.equal(r.intakeList.innerHTML, '');
+  for (const node of all) assert.equal(node.innerHTML, '', node.textContent);
+
+  const pre = all.find((n) => n.className === 'direction');
+  assert.equal(pre.textContent, hostile);
+  assert.ok(all.some((n) => n.textContent === '<u>e</u>'));
+  assert.ok(all.some((n) => n.textContent === '<s>f</s>'));
+  assert.ok(all.some((n) => n.textContent === 'Started <em>p</em>: the new cards are in Ready.'));
+  assert.equal(r.intakeList.kids[0].kids[0].textContent, '<i>r</i>');
 });
 
 test('board seats rows', () => {

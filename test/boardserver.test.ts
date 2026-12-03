@@ -507,3 +507,116 @@ test('server plan: GET /plan hands repo and id to the plan handler and sends its
     await plain.close();
   }
 });
+
+function postTo(port: number, path: string, headers: Record<string, string>, body: string): Promise<Raw> {
+  return raw(port, 'POST', path, { ...headers, 'content-length': String(Buffer.byteLength(body)) }, body);
+}
+
+const INTAKE_ROUTES = ['list', 'new', 'yes', 'cancel'] as const;
+
+test('server intake routes: a post from the board page reaches the intake handler with its action and body, and refreshes the open pages on new, yes and cancel but not on list', async () => {
+  let text = 'before';
+  const calls: Array<[string, unknown]> = [];
+  let reply: { ok: boolean; [key: string]: unknown } = { ok: true, n: 1 };
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: (token) => token,
+    fragment: async () => text,
+    intake: async (action, body) => { calls.push([action, body]); return reply; },
+  });
+  const port = Number(new URL(board.url).port);
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'before');
+
+    text = 'after-list';
+    const list = await postTo(port, '/intake/list', good(port, board.token), '{"route":"list"}');
+    assert.equal(list.status, 200);
+    assert.deepEqual(JSON.parse(list.body), { ok: true, n: 1 });
+    assertAnswerHeaders(list);
+    assert.deepEqual(calls[0], ['list', { route: 'list' }]);
+    assert.equal(await s.next(1000), null);
+
+    text = 'after-new';
+    const created = await postTo(port, '/intake/new', good(port, board.token), '{"route":"new"}');
+    assert.equal(created.status, 200);
+    assert.deepEqual(calls[1], ['new', { route: 'new' }]);
+    assert.equal(await s.next(3000), 'after-new');
+
+    text = 'after-yes';
+    const yes = await postTo(port, '/intake/yes', good(port, board.token), '{"route":"yes"}');
+    assert.equal(yes.status, 200);
+    assert.deepEqual(calls[2], ['yes', { route: 'yes' }]);
+    assert.equal(await s.next(3000), 'after-yes');
+
+    text = 'after-cancel';
+    const cancelled = await postTo(port, '/intake/cancel', good(port, board.token), '{"route":"cancel"}');
+    assert.equal(cancelled.status, 200);
+    assert.deepEqual(calls[3], ['cancel', { route: 'cancel' }]);
+    assert.equal(await s.next(3000), 'after-cancel');
+
+    reply = { ok: false, reason: 'r' };
+    text = 'after-refused';
+    const refused = await postTo(port, '/intake/yes', good(port, board.token), '{}');
+    assert.equal(refused.status, 409);
+    assert.deepEqual(JSON.parse(refused.body), { ok: false, reason: 'r' });
+    assertAnswerHeaders(refused);
+    assert.equal(calls.length, 5);
+    assert.equal(await s.next(1000), null);
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+});
+
+test('server intake guard: a post to an intake route without the page token or origin, or with a body that is not small JSON, never reaches the intake handler', async () => {
+  let calls = 0;
+  const board = await startBoard({ port: 0, page: () => '', fragment: async () => '', intake: async () => { calls++; return { ok: true }; } });
+  const port = Number(new URL(board.url).port);
+  const t = board.token;
+  const wrong = t.slice(0, -1) + (t.endsWith('0') ? '1' : '0');
+  const forbidden = 'forbidden: the request does not come from the board page';
+  const cases: Array<{ name: string; headers: Record<string, string>; body?: string; status: number; reason: string }> = [
+    { name: 'no token', headers: (() => { const h = good(port, t); delete h['x-selfwind-token']; return h; })(), status: 403, reason: forbidden },
+    { name: 'wrong token of the right length', headers: good(port, wrong), status: 403, reason: forbidden },
+    { name: 'token tok', headers: good(port, 'tok'), status: 403, reason: forbidden },
+    { name: 'no origin', headers: (() => { const h = good(port, t); delete h.origin; return h; })(), status: 403, reason: forbidden },
+    { name: 'foreign origin', headers: good(port, t, { origin: 'http://evil.example' }), status: 403, reason: forbidden },
+    { name: 'text body type', headers: good(port, t, { 'content-type': 'text/plain' }), status: 415, reason: 'a request must be JSON' },
+    { name: 'too large body', headers: good(port, t), body: 'x'.repeat(MAX_BODY + 1), status: 413, reason: 'the request is too large' },
+    { name: 'body that is not JSON', headers: good(port, t), body: '{', status: 400, reason: 'the request is not JSON' },
+  ];
+  try {
+    for (const route of INTAKE_ROUTES) {
+      for (const c of cases) {
+        const r = await postTo(port, `/intake/${route}`, c.headers, c.body ?? '{}');
+        assert.equal(r.status, c.status, `${route}: ${c.name}`);
+        assert.deepEqual(JSON.parse(r.body), { ok: false, reason: c.reason }, `${route}: ${c.name}`);
+        assertAnswerHeaders(r);
+      }
+    }
+    assert.equal(calls, 0);
+    const ok = await postTo(port, '/intake/list', good(port, t), '{}');
+    assert.equal(ok.status, 200);
+    assert.equal(calls, 1);
+  } finally {
+    await board.close();
+  }
+});
+
+test('server intake method: a GET on an intake path gives 405 and never reaches the intake handler', async () => {
+  let calls = 0;
+  const board = await startBoard({ port: 0, page: () => '', fragment: async () => '', intake: async () => { calls++; return { ok: true }; } });
+  const port = Number(new URL(board.url).port);
+  try {
+    for (const route of INTAKE_ROUTES) {
+      const r = await raw(port, 'GET', `/intake/${route}`, { host: `127.0.0.1:${port}` });
+      assert.equal(r.status, 405, route);
+      assert.equal(r.body, 'method not allowed', route);
+      assert.equal(r.headers['cache-control'], 'no-store', route);
+    }
+    assert.equal(calls, 0);
+  } finally {
+    await board.close();
+  }
+});
