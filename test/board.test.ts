@@ -673,6 +673,19 @@ test('board select', async () => {
   assert.equal(stale.planBody.innerHTML, '');
   assert.equal(stale.planBody.textContent, 'Loading the plan…');
 
+  // Stale failure: A's request fails after B was selected, and its line does not show.
+  const failing = boardRig();
+  const f1 = cardA();
+  const f2 = cardB();
+  failing.cards.push(f1, f2);
+  failing.state.plan = 'hold';
+  failing.handlers.click(fakeEvent(within({ 'article.card': f1 })));
+  failing.handlers.click(fakeEvent(within({ 'article.card': f2 })));
+  failing.heldPlans[0](Promise.reject(new Error('down')));
+  await settle();
+  assert.equal(failing.planBody.textContent, 'Loading the plan…');
+  assert.equal(failing.planBody.innerHTML, '');
+
   // Push: the selected plan's new card is rung and fetched; an empty list closes the panel.
   const push = boardRig();
   const p1 = cardB();
