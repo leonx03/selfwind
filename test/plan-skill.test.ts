@@ -13,7 +13,7 @@ function read(): string {
 
 const AGREED = `---
 name: plan
-description: Takes an idea in together with the human who has it, before the planner plans it. Restates the intent, waits for one yes or one correction, writes one goal or splits an idea that is too big into several, and starts each goal for the queue. Use when a session takes an idea in with a human present. Never writes a plan or code.
+description: Takes an idea in together with the human who has it, before the planner plans it. Restates the intent, waits for one yes or one correction, writes one goal or splits an idea that is too big into several, and starts each goal for the queue. Takes a bug report in too, gathers its evidence and starts one bug goal, without a yes when the evidence is clear. Use when a session takes an idea or a bug in with a human present. Never writes a plan or code.
 ---
 # Plan session
 
@@ -40,6 +40,18 @@ Then stop and wait. Go on only after the human says yes.
 
 A correction is a yes to the corrected direction: change the direction by it and go on. A no ends the session with nothing started. Ask the human nothing else, in this step or a later one.
 
+### A bug
+
+The idea is a bug report when it reads \`bug #<number>\`, or when it tells of something that went wrong: a command that failed, a wrong result, a crash. Then gather the evidence in place of a direction, and change nothing:
+
+- **Happened**: what happened, from the report, and for \`bug #<number>\` from \`gh issue view <number>\`.
+- **Expected**: what should have happened.
+- **Log**: the lines of the output or the log that show it.
+- **Commit**: the commit it happened on, or \`git rev-parse --short HEAD\` when the report names none.
+- **Ledger**: the lines of \`.selfwind/ledger.jsonl\` about the plan or the time the report names, when there are any.
+
+When the evidence shows a fault, show it to the human and go on to step 2 without waiting for a yes. When the report is really a wish, something that works as it was built but should work otherwise, reply with a direction as above instead, and wait for the yes.
+
 ## 2. Goals
 
 Write one goal for the direction, or one for each part. A goal is one paragraph of plain text without a line break, a quote mark or a backtick, so that it reaches the start command as one argument. It says:
@@ -49,6 +61,8 @@ Write one goal for the direction, or one for each part. A goal is one paragraph 
 - how to tell that it works;
 - each open point, as \`Open point for the planner: <the point>.\`;
 - for a later part, which earlier part it builds on.
+
+A bug goal is one goal. It starts with \`Bug: \`, says in one sentence what goes wrong, and then gives each part of the evidence as \`<part>: <what you found>.\`, in your own words and without the quote marks of a log line.
 
 ## 3. Start
 
@@ -108,4 +122,34 @@ test('plan skill intent: the direction has six parts and no questions, and the s
 
 test('plan skill text: the file is the agreed text, line for line', () => {
   assert.equal(read(), AGREED);
+});
+
+test('plan skill bug: a bug report gathers five parts of evidence, goes on without a yes when the evidence shows a fault, and becomes one goal that starts with Bug:', () => {
+  const lines = read().split('\n');
+  const waitAt = lines.indexOf('Then stop and wait. Go on only after the human says yes.');
+  const bugAt = lines.indexOf('### A bug');
+  const goalsAt = lines.indexOf('## 2. Goals');
+  const startAt = lines.indexOf('## 3. Start');
+  assert.equal(lines.filter((line) => line === '### A bug').length, 1, '### A bug stands once');
+  assert.ok(waitAt >= 0 && bugAt > waitAt, '### A bug stands after the wait line');
+  assert.ok(goalsAt > bugAt, '### A bug stands before ## 2. Goals');
+  const between = lines.slice(bugAt + 1, goalsAt);
+  const evidence = ['- **Happened**:', '- **Expected**:', '- **Log**:', '- **Commit**:', '- **Ledger**:'];
+  let at = 0;
+  for (const prefix of evidence) {
+    const found = between.findIndex((line, i) => i >= at && line.startsWith(prefix));
+    assert.ok(found >= 0, `${prefix} is in the bug section, in order`);
+    at = found + 1;
+  }
+  const fault =
+    'When the evidence shows a fault, show it to the human and go on to step 2 without waiting for a yes.';
+  assert.ok(
+    between.some((line) => line.startsWith('When the evidence shows a fault') && line.includes(fault)),
+    'the line that starts with When the evidence shows a fault holds that sentence exactly',
+  );
+  const goalPart = lines.slice(goalsAt + 1, startAt);
+  assert.ok(
+    goalPart.some((line) => line.startsWith('A bug goal is one goal. It starts with `Bug: `,')),
+    'a bug goal is one goal that starts with Bug:',
+  );
 });

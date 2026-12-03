@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { startSession } from '../adapters/claude-code.ts';
 import type { SessionResult } from '../adapters/claude-code.ts';
 import { actionQuestion, planActions } from '../actions.ts';
-import { addQuestions, approvals, checkNewPlan, goalFile, markUsed, openQuestions, parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions } from '../align.ts';
+import { addQuestions, approvals, bugGoalErrors, checkNewPlan, goalFile, markUsed, openQuestions, parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions } from '../align.ts';
 import type { Asked, Question } from '../align.ts';
 import { fence, leadBrief } from '../brief.ts';
 import { modelsOf, readConfig } from '../config.ts';
@@ -187,6 +187,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
       continue;
     }
     const errors = checkNewPlan(got.text);
+    errors.push(...bugGoalErrors(goal, got.text));
     if (errors.length > 0) {
       note = errors.join('\n');
       continue;

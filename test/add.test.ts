@@ -384,3 +384,23 @@ test('selfwind with no arguments lists the summary of add', () => {
     assert.ok(r.stderr.includes(summary));
   });
 });
+
+test('bug add: the add command refuses a bug plan without the criterion reproduce and adds one with it', () => {
+  const bad = planOne().replace('# Plan p1', '# Bug: p1');
+  const r1 = 'a bug plan needs the criterion reproduce: a test that fails on main because of the bug';
+  assert.deepEqual(checkNewPlan(bad), [r1]);
+  inRepo({}, (root) => {
+    draft(root, DRAFT, bad);
+    const refused = cli(root, ['add', DRAFT]);
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stderr, `${r1}\n`);
+    assert.ok(!existsSync(join(root, 'plans/0001-a.md')));
+
+    const good = bad.replace('"id": "t1-run"', '"id": "reproduce"');
+    draft(root, DRAFT, good);
+    const added = cli(root, ['add', DRAFT]);
+    assert.equal(added.status, 0, added.stderr);
+    assert.ok(added.stdout.startsWith('added 0001-a: 1 checkpoints, 1 tasks, 1 criteria'));
+    assert.ok(existsSync(join(root, 'plans/0001-a.md')));
+  });
+});

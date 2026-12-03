@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
-import { approvals, checkNewPlan, goalFile, parkAnswers, questionsFile, readQuestions } from '../src/align.ts';
+import { approvals, bugGoalErrors, checkNewPlan, goalFile, parkAnswers, questionsFile, readQuestions } from '../src/align.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
@@ -1332,5 +1332,49 @@ test('planner in turn: a planner of more than one pair plans a goal once on each
     const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
     assert.equal(result.state === 'parked' ? result.questions[0].id : result.state, 'no-plan');
     assert.deepEqual(leadPairs(h), ['p0/low', 'p1/high', 'p2/max']);
+  });
+});
+
+// A bug plan: the title carries the bug mark and the one criterion is named reproduce.
+function bugOne(): string {
+  return planOne().replace('# Plan p1', '# Bug: p1').replace('"id": "t1-run"', '"id": "reproduce"');
+}
+
+// A builder for bugOne: it builds and pins reproduce correctly.
+function bugBuild(c: Call): SessionResult {
+  writeBuild(c.cwd, c.task, moduleSource(1));
+  return reply(json([{ id: 'reproduce', find: 'return 1;', replace: 'return 2;' }]));
+}
+
+test('bug goal plan: the plan of a bug goal without the bug mark goes back to the lead with the error, and a bug plan with reproduce ships', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne(), bugOne()], bugBuild);
+    const { plan, result } = await startAndCarry({ root, goal: 'Bug: run returns two', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.equal(leadCalls(h).length, 2);
+    assert.equal(checkNewPlan(planOne()).length, 0);
+    assert.ok(leadCalls(h)[1].prompt.includes('## Last attempt'));
+    assert.ok(leadCalls(h)[1].prompt.includes(bugGoalErrors('Bug: x', planOne()).join('\n')));
+    assert.equal(git(root, ['show', `HEAD:plans/${plan}.md`]).split('\n')[0], '# Bug: p1');
+  });
+});
+
+test('bug rewrite: a rewrite after a failed review that drops the bug mark is not taken', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/0001-bug.md': bugOne() }, async (root) => {
+    const r = bugOne().replace('# Bug: p1', '# Plan p1').replace('Test goal.', 'Rewritten goal.');
+    const h = failingPlanReview(harness([r, r], bugBuild), ['t1: a rule has no test.']);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-bug', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    inOrder(lines, ['plan fix level 0', 'plan fix level 1', 'plan review: no rewrite, building as it is']);
+    assert.equal(git(root, ['log', '--format=%s']).split('\n').includes('selfwind: plan 0001-bug after review'), false);
+    assert.equal(git(root, ['show', 'HEAD:plans/0001-bug.md']).split('\n')[0], '# Bug: p1');
+    assert.equal(builderCalls(h)[0].prompt.includes('Rewritten goal.'), false);
+    const onDisk = readFileSync(join(root, 'plans', '0001-bug.md'), 'utf8');
+    assert.equal(onDisk.split('\n')[0], '# Bug: p1');
+    assert.equal(onDisk.includes('Rewritten goal.'), false);
+    assert.equal(git(root, ['log', '--all', '-p']).includes('Rewritten goal.'), false);
   });
 });

@@ -45,3 +45,31 @@ test('lead open point: the lead skill says that an open point of the goal is set
   assert.ok(start >= 0 && at > start && (next < 0 || at < next), 'the line stands in the section Start');
   assert.ok(lines[at - 1]?.startsWith('3. Ask a question only when'), 'the line before it is the third step');
 });
+
+test('lead bug goal: the lead skill says that a bug goal is planned from its cause, with a reproducing test in the first task, or asked about', () => {
+  const lines = skill.replace(/\r\n/g, '\n').split('\n');
+  const heading = '## A bug goal';
+  const intro = 'A goal that starts with `Bug: ` is a bug goal. Its plan is a bug plan: the title line starts with `# Bug: `, and the plan check holds it to the criterion `reproduce`.';
+  const steps = [
+    '1. Find the cause first. Read the evidence in the goal and the code it leads to, until you can name the line that goes wrong and why.',
+    '2. The first task of the first checkpoint adds a test that fails on the current main because of the bug, and makes the smallest fix. Its criterion `reproduce` runs that test, which is a file the task owns, and its mutation undoes the fix in another file, so that the test is red again.',
+    '3. When you cannot make the bug show in a test, ask one question about it instead of a plan, with your recommendation.',
+  ];
+  for (const line of [heading, intro, ...steps]) {
+    assert.equal(lines.filter((l) => l === line).length, 1, `the line stands in the file exactly once: ${line}`);
+  }
+  const start = lines.indexOf('## Start');
+  const at = lines.indexOf(heading);
+  assert.ok(start >= 0 && at > start, 'the heading stands after ## Start');
+  assert.equal(lines.findIndex((l, i) => i > start && l.startsWith('## ')), at, 'the heading is the first ## heading after ## Start');
+  const reply = lines.indexOf('## Reply with questions');
+  assert.equal(lines.findIndex((l, i) => i > at && l.startsWith('## ')), reply, 'the next ## heading after the heading is ## Reply with questions');
+  const body = lines.slice(at + 1, reply);
+  const i1 = body.indexOf(intro);
+  const i2 = body.indexOf(steps[0]);
+  const i3 = body.indexOf(steps[1]);
+  const i4 = body.indexOf(steps[2]);
+  assert.ok(i1 >= 0 && i1 < i2 && i2 < i3 && i3 < i4, 'the intro and the three steps stand in order between the headings');
+  assert.equal(lines[reply - 1], '', 'the line before ## Reply with questions is empty');
+  assert.equal(lines[reply - 2], steps[2], 'the line before that is the third numbered line');
+});

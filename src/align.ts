@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { checkActions, planActions } from './actions.ts';
 import type { Action } from './actions.ts';
 import { loadPlan } from './plan.ts';
+import type { Plan } from './plan.ts';
 
 export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number; action?: Action }
 export interface Asked { id: string; question: string; recommendation: string; action?: Action }
@@ -275,6 +276,7 @@ export function checkNewPlan(text: string): string[] {
     }
   }
   for (const e of planActions(text).errors) errors.push(`actions: ${e}`);
+  if (isBugPlan(text)) errors.push(...bugPlanErrors(plan));
   const limitErrors: string[] = [];
   if (plan.checkpoints.length > MAX_CHECKPOINTS) {
     limitErrors.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);
@@ -283,4 +285,37 @@ export function checkNewPlan(text: string): string[] {
     limitErrors.push(`a new plan has ${plan.tasks.length} tasks; the limit is ${MAX_TASKS}`);
   }
   return [...errors, ...limitErrors];
+}
+
+const BUG_TITLE_ERROR = 'a bug goal needs a bug plan: its title line starts with # Bug:';
+const BUG_REPRODUCE_ERROR = 'a bug plan needs the criterion reproduce: a test that fails on main because of the bug';
+const REPRODUCE_FIRST_ERROR = 'reproduce: the bug is reproduced in the first task of the first checkpoint';
+const REPRODUCE_OWNS_ERROR = 'reproduce: its test names no file that its task owns';
+const REPRODUCE_MUTATION_ERROR = 'reproduce: its mutation changes a file its test names, not the fix';
+
+export function isBugGoal(goal: string): boolean {
+  return goal.trimStart().startsWith('Bug: ');
+}
+
+export function isBugPlan(text: string): boolean {
+  const line = text.replace(/\r\n/g, '\n').split('\n').find((l) => l.startsWith('# '));
+  return line !== undefined && line.startsWith('# Bug: ');
+}
+
+export function bugGoalErrors(goal: string, text: string): string[] {
+  return isBugGoal(goal) && !isBugPlan(text) ? [BUG_TITLE_ERROR] : [];
+}
+
+// The rules of a bug plan; the plan has read.
+function bugPlanErrors(plan: Plan): string[] {
+  const crit = plan.criteria.find((c) => c.id === 'reproduce');
+  if (crit === undefined) return [BUG_REPRODUCE_ERROR];
+  const errors: string[] = [];
+  const firstCp = plan.checkpoints[0]?.id;
+  const first = plan.tasks.find((t) => t.checkpoint === firstCp);
+  if (first === undefined || crit.task !== first.id) errors.push(REPRODUCE_FIRST_ERROR);
+  const owner = plan.tasks.find((t) => t.id === crit.task);
+  if (owner === undefined || !crit.test.some((s) => owner.owns.includes(s))) errors.push(REPRODUCE_OWNS_ERROR);
+  if (crit.test.includes(crit.mutation.file)) errors.push(REPRODUCE_MUTATION_ERROR);
+  return errors;
 }

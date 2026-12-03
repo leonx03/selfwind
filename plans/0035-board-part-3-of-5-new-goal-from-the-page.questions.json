@@ -1,0 +1,18 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0035-board-part-3-of-5-new-goal-from-the-page stopped: reverted 0035-board-part-3-of-5-new-goal-from-the-page face7d9 on main, pushed",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Suite is green at face7d9 on a rerun (1025 pass, 0 fail); the red after the merge was likely a flaky test or the running daemon's board server next to the suite. Build it again.",
+    "asked_at": 1796255610327,
+    "answered_at": 1796286625346
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0035-board-part-3-of-5-new-goal-from-the-page stopped: no goal for 0035-board-part-3-of-5-new-goal-from-the-page",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "The revert took the goal file away; it is back in plans/ from the draft. Plan and build it again.",
+    "asked_at": 1796286626601,
+    "answered_at": 1796286655284
+  }
+]
