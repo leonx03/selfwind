@@ -143,6 +143,8 @@ test('limit run builder: a build limited for its model runs at once on the next 
     assert.ok(limitsOf(root).some((l) => l.model === 'haiku'));
     assert.ok(logs.includes('c1 limit haiku: next model sonnet'));
     assert.ok(!logs.some((line) => line.includes('step-up')));
+    // The review level comes from the task levels in the run state: the task kept level 0 through the move.
+    assert.ok(logs.includes('c1 review level 0'));
     const { plan } = loadPlan(git(root, ['show', `selfwind/p1:${PLAN}`]));
     assert.match(plan?.checkpoints[0].evidence ?? '', /Levels: t1 sonnet\/high, reviewer sonnet\/high\.$/);
   });
