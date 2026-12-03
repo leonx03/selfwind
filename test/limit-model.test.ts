@@ -129,6 +129,11 @@ test('limit scope: a model limit is told from a seat limit by the event, the mes
   assert.equal(modelLimit("You've hit your Fable limit", rejected('seven_day'), null, NOW), false);
   assert.equal(modelLimit("You've hit your session limit", { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day_opus' } }, null, NOW), false);
   assert.equal(modelLimit("You've hit your Fable limit", 'x', null, NOW), true);
+  // A rejected event of another kind, or a seven_day_ with no name, does not decide: the message and the reading do.
+  assert.equal(modelLimit("You've hit your Fable limit", rejected('org'), null, NOW), true);
+  assert.equal(modelLimit("You've hit your session limit", rejected('org'), null, NOW), false);
+  assert.equal(modelLimit("You've hit your session limit", rejected('seven_day_'), null, NOW), false);
+  assert.equal(modelLimit("You've hit your limit", rejected('org'), ROOM, NOW), true);
   // Then the message names the window.
   assert.equal(modelLimit("You've hit your Fable limit · resets 3:45pm", null, null, NOW), true);
   for (const word of ['session', 'weekly', 'usage', 'daily']) {
