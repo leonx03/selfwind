@@ -73,3 +73,17 @@ test('lead bug goal: the lead skill says that a bug goal is planned from its cau
   assert.equal(lines[reply - 1], '', 'the line before ## Reply with questions is empty');
   assert.equal(lines[reply - 2], steps[2], 'the line before that is the third numbered line');
 });
+
+test('lead design: the plan rules of the lead skill say that only a task that changes a screen names DESIGN.md and its artboard, in its own section, and owns the artboard', () => {
+  const lines = skill.replace(/\r\n/g, '\n').split('\n');
+  const line = 'When the repo has a `DESIGN.md` at its root, a task that changes how a screen looks names `DESIGN.md` and the artboard that `DESIGN.md` lists for that screen in a line `Read first: ` at the top of its `### <task id>` section, and owns that artboard too, so the design and the code change in one commit. Only such a task names them: the plan\'s Read first reaches every brief, so `DESIGN.md` never stands there.';
+  assert.equal(lines.filter((l) => l === line).length, 1, 'the line stands in the file exactly once');
+  const at = lines.indexOf(line);
+  const rules = lines.indexOf('## Plan rules');
+  const next = lines.findIndex((l, i) => i > rules && l.startsWith('## '));
+  assert.ok(rules >= 0 && at > rules && (next < 0 || at < next), 'the line stands in Plan rules');
+  assert.equal(lines[at - 1], '', 'the line before it is empty');
+  assert.ok(lines[at - 2]?.startsWith('A plan that changes a line a criterion of an older plan pins'), 'the line two before it is the replaced rule');
+  assert.equal(lines[at + 1], '', 'the line after it is empty');
+  assert.ok(lines[at + 2]?.startsWith('On a re-plan'), 'the line two after it is the re-plan rule');
+});

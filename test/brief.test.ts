@@ -163,6 +163,20 @@ test('builder scope: a heading-like line in a fenced block of a task is not a he
   });
 });
 
+test('design read first: the builder brief of a task whose section names DESIGN.md carries it, and the brief of a task that touches no screen does not', () => {
+  const design = '`DESIGN.md`, `design/project/Board.dc.html`';
+  const body = ['### t13', '', `Read first: ${design}`, '', 'Task thirteen body.', '', '### t14', '', 'Task fourteen body.'];
+  withPlan(planText({ tasksBody: body }), (text) => {
+    const board = builderBrief(text, 't13');
+    assert.ok(board.includes(`## Your task\n\n### t13\n\nRead first: ${design}\n\nTask thirteen body.`));
+    assert.ok(board.includes('## Read first\n\nRead this.\n\n## How it runs'));
+    const plain = builderBrief(text, 't14');
+    assert.ok(!plain.includes('DESIGN.md'));
+    assert.ok(!plain.includes('Board.dc.html'));
+    assert.ok(plain.includes('## Read first\n\nRead this.\n\n## How it runs'));
+  });
+});
+
 test('builder scope: a task id line outside Tasks is not the task section', () => {
   const fixture = planText({
     tasks: [...tasks, stray],

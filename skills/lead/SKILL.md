@@ -67,6 +67,8 @@ Plan the smallest change that reaches the goal. Reuse what the repo already has,
 
 A plan that changes a line a criterion of an older plan pins names that criterion under Pinned lines in Read first. The task that changes the line owns the older plan file too and adds `- <criterion id>, replaced by <plan id>: <the new rule in one sentence>` to `## Replaced`, the last section of that file, so one commit holds both.
 
+When the repo has a `DESIGN.md` at its root, a task that changes how a screen looks names `DESIGN.md` and the artboard that `DESIGN.md` lists for that screen in a line `Read first: ` at the top of its `### <task id>` section, and owns that artboard too, so the design and the code change in one commit. Only such a task names them: the plan's Read first reaches every brief, so `DESIGN.md` never stands there.
+
 On a re-plan, change only what the failed proof shows is wrong. A `done` checkpoint and a `passed` criterion stay exactly as they are. Reply with the whole corrected plan file, as above.
 
 ## Before you reply
