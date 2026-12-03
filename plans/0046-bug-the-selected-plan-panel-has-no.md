@@ -38,7 +38,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 
 ```json
 [
-  {"id":"c1","title":"The selected plan panel spaces its parts","delivers":"With a card selected, the board shows the repo path and plan id, the state, the metric boxes, the plans/<id>.md line, the checkpoint list and the plan text 12px apart, like the other panels.","use":["node","--test","--test-name-pattern","board plan body spacing","test/boardplanspacing.test.ts"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The selected plan panel spaces its parts","delivers":"With a card selected, the board shows the repo path and plan id, the state, the metric boxes, the plans/<id>.md line, the checkpoint list and the plan text 12px apart, like the other panels.","use":["node","--test","--test-name-pattern","board plan body spacing","test/boardplanspacing.test.ts"],"status":"done","commit":"164773a5f3adde3966306ddf8f403f1b86ddb90e","evidence":"2026-12-03T17:08:20.208Z: 1 of 1 criteria proved. Tokens 367225, wall clock 69 s, human touches 0. Levels: t1 haiku/high, reviewer sonnet/medium."}
 ]
 ```
 
@@ -50,7 +50,7 @@ One checkpoint, one task. The builder of `t1` writes the failing test first, see
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"The element that holds the selected plan's parts is a flex column with a 12px gap.","test":["node","--test","--test-name-pattern","board plan body spacing","test/boardplanspacing.test.ts"],"mutation":{"file":"src/board.ts","intent":"Change gap: 12px to gap: 0 in the #plan-body rule, which takes the spacing away again.","find":"#plan-body { display: flex; flex-direction: column; gap: 12px; }","replace":"#plan-body { display: flex; flex-direction: column; gap: 0; }"},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"The element that holds the selected plan's parts is a flex column with a 12px gap.","test":["node","--test","--test-name-pattern","board plan body spacing","test/boardplanspacing.test.ts"],"mutation":{"file":"src/board.ts","intent":"Change gap: 12px to gap: 0 in the #plan-body rule, which takes the spacing away again.","find":"#plan-body { display: flex; flex-direction: column; gap: 12px; }","replace":"#plan-body { display: flex; flex-direction: column; gap: 0; }"},"status":"passed","evidence":"2026-12-03T17:08:16.743Z test 145 ms, changed run exit 1"}
 ]
 ```
 
