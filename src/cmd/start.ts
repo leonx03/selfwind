@@ -26,6 +26,8 @@ export const summary = 'start "<goal>": write a goal down for the queue';
 const USAGE = 'usage: selfwind start "<goal>"';
 const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
 const SLUG_MAX = 40;
+const SLUG_WORDS = 4;
+const FILLER = new Set(['a', 'an', 'the', 'of', 'from', 'to', 'for', 'in', 'on', 'at', 'by', 'with', 'and', 'or', 'is', 'are', 'was', 'be', 'has', 'have', 'it', 'its', 'this', 'that', 'today', 'when', 'as', 'into', 'so', 'then']);
 const NO_PLAN: Asked = {
   id: 'no-plan',
   question: 'No lead wrote a plan that passes the check for this goal. What should change about the goal?',
@@ -73,9 +75,14 @@ function resolveDeps(root: string, d: Deps): Resolved {
 }
 
 function slugOf(goal: string): string {
+  let text = goal.replace(/\s+/g, ' ').trim();
+  const bug = text.startsWith('Bug: ');
+  if (bug) text = text.slice('Bug: '.length);
+  const cuts = [text.indexOf(': '), text.indexOf('. ')].filter((i) => i >= 0);
+  if (cuts.length > 0) text = text.slice(0, Math.min(...cuts));
+  const words = text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== '' && !FILLER.has(w));
   let slug = '';
-  for (const word of goal.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (word === '') continue;
+  for (const word of (bug ? ['bug', ...words] : words).slice(0, SLUG_WORDS)) {
     const next = slug === '' ? word : `${slug}-${word}`;
     if (next.length <= SLUG_MAX) {
       slug = next;

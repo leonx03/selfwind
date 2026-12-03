@@ -354,7 +354,7 @@ test('gate answer: an answer in words approves nothing, an accepted gate questio
 
 test('planIdFor starts at 0001 when there is no plans directory', async () => {
   await withDir(async (dir) => {
-    assert.equal(planIdFor(dir, 'Add a version command that prints the version from package.json'), '0001-add-a-version-command-that-prints-the');
+    assert.equal(planIdFor(dir, 'Add a version command that prints the version from package.json'), '0001-add-version-command-prints');
     assert.equal(planIdFor(dir, '!!!'), '0001-plan');
   });
 });
@@ -370,7 +370,67 @@ test('planIdFor is one more than the highest number in plans, whatever the name 
 test('planIdFor cuts the slug at 40 characters and takes the first word of a long goal', async () => {
   await withDir(async (dir) => {
     assert.equal(planIdFor(dir, 'a'.repeat(50)), `0001-${'a'.repeat(40)}`);
-    assert.equal(planIdFor(dir, '  Fix: the BUG!  '), '0001-fix-the-bug');
+    assert.equal(planIdFor(dir, '  Fix: the BUG!  '), '0001-fix');
+  });
+});
+
+test('short id words: a slug holds at most 4 meaningful words', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Publish selfwind to npm and pypi when a tag is pushed'), '0001-publish-selfwind-npm-pypi');
+    assert.equal(planIdFor(dir, 'Give the planner a deadline of its own'), '0001-give-planner-deadline-own');
+  });
+});
+
+test('short id filler: filler words never stand in a slug', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Attach a repo from the board. Today a plan id is long'), '0001-attach-repo-board');
+    assert.equal(planIdFor(dir, 'The a of'), '0001-plan');
+  });
+});
+
+test('short id sentence: the slug comes from the first sentence only', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Short plan names. Today a plan id is the number'), '0001-short-plan-names');
+    assert.equal(planIdFor(dir, 'Board part 3 of 5: new goal from the page'), '0001-board-part-3-5');
+  });
+});
+
+test('short id first cut: the cut is at whichever of a colon or a full stop comes first', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Rename the flag. Reason: old'), '0001-rename-flag');
+    assert.equal(planIdFor(dir, 'Board part 3: new goal. More'), '0001-board-part-3');
+  });
+});
+
+test('short id squeeze: a line break counts as a space before the cut', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Add a cache.\nKeep it warm'), '0001-add-cache');
+  });
+});
+
+test('short id length: a slug stays within 40 characters', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Internationalization accessibility documentation configuration'), '0001-internationalization-accessibility');
+  });
+});
+
+test('short id bug: a bug goal\'s slug starts with bug', async () => {
+  await withDir(async (dir) => {
+    assert.equal(planIdFor(dir, 'Bug: the selected plan panel has no gap'), '0001-bug-selected-plan-panel');
+    assert.equal(planIdFor(dir, 'Bug: the'), '0001-bug');
+  });
+});
+
+test('short id entry: the start command gives a new plan a short id', async () => {
+  await withDir(async (dir) => {
+    await withHome(async (home) => {
+      mkdirSync(join(home, '.selfwind'), { recursive: true });
+      writeFileSync(join(home, '.selfwind', 'seats.json'), '{');
+      const r = cliAt(dir, home, ['start', 'Publish selfwind to npm and pypi when a tag is pushed']);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, 'plan 0001-publish-selfwind-npm-pypi\nready 0001-publish-selfwind-npm-pypi: selfwind queue carries it on\n');
+      assert.equal(existsSync(join(dir, 'plans/0001-publish-selfwind-npm-pypi.goal.txt')), true);
+    });
   });
 });
 
@@ -843,10 +903,10 @@ test('start records: the goal is written down, the plan id is logged and nothing
     writeFileSync(join(dir, 'selfwind.config.json'), '{');
     const lines: string[] = [];
     const r = await startGoal({ root: dir, goal: '  Add a thing  ', log: (line) => { lines.push(line); } });
-    assert.deepEqual(r, { plan: '0001-add-a-thing' });
-    assert.equal(readFileSync(join(dir, 'plans/0001-add-a-thing.goal.txt'), 'utf8'), 'Add a thing\n');
-    assert.deepEqual(lines, ['plan 0001-add-a-thing']);
-    assert.deepEqual(readdirSync(join(dir, 'plans')), ['0001-add-a-thing.goal.txt']);
+    assert.deepEqual(r, { plan: '0001-add-thing' });
+    assert.equal(readFileSync(join(dir, 'plans/0001-add-thing.goal.txt'), 'utf8'), 'Add a thing\n');
+    assert.deepEqual(lines, ['plan 0001-add-thing']);
+    assert.deepEqual(readdirSync(join(dir, 'plans')), ['0001-add-thing.goal.txt']);
     assert.equal(existsSync(join(dir, '.selfwind')), false);
   });
 });
@@ -858,8 +918,8 @@ test('the start command writes the goal down, prints two lines and exits 0', asy
       writeFileSync(join(home, '.selfwind', 'seats.json'), '{');
       const r = cliAt(dir, home, ['start', 'Add a thing']);
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, 'plan 0001-add-a-thing\nready 0001-add-a-thing: selfwind queue carries it on\n');
-      assert.equal(existsSync(join(dir, 'plans/0001-add-a-thing.goal.txt')), true);
+      assert.equal(r.stdout, 'plan 0001-add-thing\nready 0001-add-thing: selfwind queue carries it on\n');
+      assert.equal(existsSync(join(dir, 'plans/0001-add-thing.goal.txt')), true);
       assert.equal(existsSync(join(dir, '.selfwind')), false);
     });
   });
@@ -886,8 +946,8 @@ test('start tells the daemon: the goal is written down and the daemon is knocked
       try {
         const r = await spawnStart(['start', 'Add a thing'], dir, home);
         assert.equal(r.code, 0, r.stderr);
-        assert.equal(r.stdout, 'plan 0001-add-a-thing\nready 0001-add-a-thing: the daemon carries it on\n');
-        assert.equal(existsSync(join(dir, 'plans/0001-add-a-thing.goal.txt')), true);
+        assert.equal(r.stdout, 'plan 0001-add-thing\nready 0001-add-thing: the daemon carries it on\n');
+        assert.equal(existsSync(join(dir, 'plans/0001-add-thing.goal.txt')), true);
         assert.equal(knocks, 1);
       } finally {
         await holder.close();
@@ -905,7 +965,7 @@ test('start unlisted: a daemon that does not know this directory is said', async
       try {
         const r = await spawnStart(['start', 'Add a thing'], dir, home);
         assert.equal(r.code, 0, r.stderr);
-        assert.equal(r.stdout.split('\n')[1], 'ready 0001-add-a-thing: a daemon runs, but this repo is not on its list: selfwind repos add');
+        assert.equal(r.stdout.split('\n')[1], 'ready 0001-add-thing: a daemon runs, but this repo is not on its list: selfwind repos add');
         assert.equal(knocks, 1);
       } finally {
         await holder.close();
