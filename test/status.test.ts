@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -497,5 +497,32 @@ test('selfwind with no arguments lists the new summary of status', () => {
   } finally {
     drop(home);
     drop(other);
+  }
+});
+
+test('priority status: selfwind status lists the high bug first and prints the bug mark and the priority', () => {
+  const dir = makeRepo();
+  const home = scratch('selfwind-priority-home-');
+  try {
+    const ids: string[] = [];
+    for (const g of ['Add a feature.', 'Bug: run returns two. Priority: high.', 'Bug: run prints nothing.']) {
+      const r = runSync(['start', g], dir, home);
+      assert.equal(r.status, 0, r.stderr);
+      const first = r.stdout.split('\n')[0];
+      assert.ok(first.startsWith('plan '), r.stdout);
+      ids.push(first.slice('plan '.length));
+    }
+    const [feature, high, bug] = ids;
+    const s = runSync(['status'], dir, home);
+    assert.equal(s.status, 0, s.stderr);
+    assert.equal(s.stdout, [
+      `${'Ready'.padEnd(12)} ${high} [bug, high] (no plan yet)`,
+      `${'Ready'.padEnd(12)} ${feature} (no plan yet)`,
+      `${'Ready'.padEnd(12)} ${bug} [bug] (no plan yet)`,
+    ].join('\n') + '\n');
+    assert.equal(readFileSync(join(dir, 'plans', `${high}.priority`), 'utf8'), 'high\n');
+  } finally {
+    drop(home);
+    drop(dir);
   }
 });

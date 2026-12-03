@@ -4,6 +4,7 @@ import { loadQuestions, openQuestions, questionsFile } from './align.ts';
 import type { Question } from './align.ts';
 import { loadPlan } from './plan.ts';
 import type { Plan } from './plan.ts';
+import { bugsFirst } from './priority.ts';
 import { branchName, git } from './tree.ts';
 
 export type BoardState = 'Ready' | 'Building' | 'Needs answer' | 'Shipped';
@@ -86,5 +87,5 @@ function statusOne(root: string, id: string): PlanStatus {
 }
 
 export function statusOf(root: string): PlanStatus[] {
-  return planIds(root).map((id) => statusOne(root, id));
+  return bugsFirst(root, planIds(root).map((id) => statusOne(root, id)));
 }

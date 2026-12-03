@@ -9,6 +9,7 @@ import { fence, leadBrief } from '../brief.ts';
 import { modelsOf, readConfig } from '../config.ts';
 import type { Config } from '../config.ts';
 import { append, ledgerFile, read, summary as ledgerSummary } from '../ledger.ts';
+import { isHighGoal, priorityFile } from '../priority.ts';
 import { loadPlan } from '../plan.ts';
 import { buildBegun, reviewPlan } from '../planreview.ts';
 import { runPlan, skillBody } from '../run.ts';
@@ -132,6 +133,7 @@ function accept(root: string, planId: string, text: string, log: (line: string) 
   rmSync(join(root, goalFile(planId)), { force: true });
   const paths = [planFile];
   if (existsSync(join(root, questionsFile(planId)))) paths.push(questionsFile(planId));
+  if (existsSync(join(root, priorityFile(planId)))) paths.push(priorityFile(planId));
   git(root, ['add', '--', ...paths]);
   git(root, ['commit', '-q', '-m', `selfwind: plan ${planId}`, '--', ...paths]);
   log(`planned ${planId}: ${plan.checkpoints.length} checkpoints, ${plan.tasks.length} tasks, ${plan.criteria.length} criteria`);
@@ -274,6 +276,7 @@ export async function startGoal(opts: { root: string; goal: string; log?: (line:
   const planId = planIdFor(opts.root, goal);
   mkdirSync(join(opts.root, 'plans'), { recursive: true });
   writeFileSync(join(opts.root, goalFile(planId)), `${goal}\n`);
+  if (isHighGoal(goal)) writeFileSync(join(opts.root, priorityFile(planId)), 'high\n');
   (opts.log ?? (() => {}))(`plan ${planId}`);
   return { plan: planId };
 }

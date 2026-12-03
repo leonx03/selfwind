@@ -14,12 +14,13 @@ import { age, clock } from './readings.ts';
 import type { Reading, Window as Usage } from './readings.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
+import { markOf, markText } from './priority.ts';
 import { branchName, git } from './tree.ts';
 
 export type Lane = 'Needs answer' | 'Ready' | 'Building';
 export const LANES: readonly Lane[] = ['Needs answer', 'Ready', 'Building'];
 export interface Progress { done: number; total: number }
-export interface Card { repo: string; id: string; state: Lane; title: string; note: string; questions: Question[]; progress: Progress | null; now: boolean }
+export interface Card { repo: string; id: string; state: Lane; title: string; note: string; questions: Question[]; progress: Progress | null; now: boolean; mark?: string }
 export interface BoardRepo { path: string; name: string; problem: string | null }
 export interface BoardData { builder: string | null; listError: string | null; repos: BoardRepo[]; cards: Card[]; seats?: SeatsView }
 
@@ -89,6 +90,7 @@ export function cardsOf(view: RepoView, builder: string | null): Card[] {
       questions: p.questions,
       progress: p.state === 'Building' ? progressOf(repo, p.id) : null,
       now: m !== null && sameRepo(m[1], repo) && m[2] === p.id,
+      mark: markText(markOf(repo, p.id)),
     };
   });
 }
@@ -167,6 +169,7 @@ function cardHtml(card: Card, chip: number): string {
   const parts: string[] = [];
   parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span></p>`);
   parts.push(`<h3 class="title">${escapeHtml(card.title)}</h3>`);
+  if (card.mark !== undefined && card.mark !== '') parts.push(`<p class="mark">${escapeHtml(card.mark)}</p>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
   if (card.state === 'Needs answer') {
     const items = card.questions.map((q) => `<dt>${escapeHtml(q.id)}: ${escapeHtml(q.question)}</dt><dd><span class="rec">Recommendation:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
@@ -259,6 +262,7 @@ const CSS = [
   '.chip-4 { background: #FF8A65; }',
   '.id { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }',
   '.title { font-size: 16px; font-weight: 800; line-height: 1.2; margin: 0; }',
+  '.mark { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 800; color: var(--coral); margin: 0; }',
   '.note, dd { color: var(--muted); }',
   'dt { font-size: 14px; }',
   'dd { font-size: 13px; margin: 0; }',

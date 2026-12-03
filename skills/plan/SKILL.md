@@ -51,6 +51,8 @@ Write one goal for the direction, or one for each part. A goal is one paragraph 
 
 A bug goal is one goal. It starts with `Bug: `, says in one sentence what goes wrong, and then gives each part of the evidence as `<part>: <what you found>.`, in your own words and without the quote marks of a log line.
 
+When the bug stops the line, so that no plan can ship until it is fixed, end its goal with the sentence `Priority: high.` The queue then takes it before every feature.
+
 ## 3. Start
 
 Run the start command of the session brief once for each goal, in build order, with the goal as its one argument. Each run prints the id of a plan, and the queue takes the goals in that order.
