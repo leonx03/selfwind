@@ -175,7 +175,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
       r = await d.start({ prompt, cwd: root, model: runModel, effort: runEffort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: d.config.deadlines.plan });
       const u = r.usage;
       append(ledger, {
-        kind: 'session', at, plan: planId, checkpoint: '', task: '', role: 'lead', seat: seat.name, model: runModel, effort: runEffort,
+        kind: 'session', at, plan: planId, checkpoint: '', task: '', role: 'planner', seat: seat.name, model: runModel, effort: runEffort,
         in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       });
       if (!r.limited) break;
