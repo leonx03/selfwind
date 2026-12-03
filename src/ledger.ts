@@ -55,7 +55,15 @@ export interface Released {
   plan: string;
 }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released;
+export interface Flaky {
+  kind: 'flaky';
+  at: number;
+  plan: string;
+  where: string;
+  tests: string;
+}
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky;
 
 type Field = 'str' | 'num' | 'outcome';
 
@@ -72,6 +80,7 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   shipped: { at: 'num', plan: 'str', started_at: 'num' },
   review: { at: 'num', plan: 'str', checkpoint: 'str', reasons: 'str' },
   released: { at: 'num', plan: 'str' },
+  flaky: { at: 'num', plan: 'str', where: 'str', tests: 'str' },
 };
 
 export function ledgerFile(root: string): string {
@@ -82,7 +91,7 @@ export function valid(value: unknown): value is Entry {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
   const kind = rec.kind;
-  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'released') return false;
+  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'released') return false;
   const fields = SCHEMA[kind];
   for (const name of Object.keys(fields)) {
     const want = fields[name];

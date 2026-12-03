@@ -1,8 +1,10 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
+import { failingTests } from './failing.ts';
+import { append, ledgerFile } from './ledger.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import { safePath } from './paths.ts';
 import { run } from './proof.ts';
@@ -13,7 +15,7 @@ export interface HealOpts { root: string; config?: Config; now?: () => number; l
 export type HealResult =
   | { state: 'green'; main: string }
   | { state: 'no-suite' }
-  | { state: 'reverted'; main: string; merge: string; plan: string; pushed: boolean; output: string }
+  | { state: 'reverted'; main: string; merge: string; plan: string; pushed: boolean; output: string; log: string; tests: string[] }
   | { state: 'red'; main: string; detail: string; output: string };
 export interface ReleaseOpts { root: string; config?: Config; approved?: string[]; now?: () => number; log?: (line: string) => void }
 export type ReleaseResult =
@@ -107,6 +109,22 @@ export function revertShip(root: string, why: string, now: number): { merge: str
   return { merge: ship.merge, plan: ship.plan, pushed };
 }
 
+// One run of the suite on the commit `sha`, in a fresh detached worktree at `dir` that is gone when the run ends.
+async function runAt(root: string, dir: string, sha: string, suite: string[], timeoutMs: number): Promise<Run> {
+  dropScratch(root, dir);
+  try {
+    git(root, ['worktree', 'add', '--detach', dir, sha]);
+    return await run(suite, { cwd: dir, env: cleanEnv(process.env), timeoutMs });
+  } finally {
+    dropScratch(root, dir);
+  }
+}
+
+// The output as a whole line or lines, so the next line of the log starts on its own line.
+function whole(text: string): string {
+  return text === '' || text.endsWith('\n') ? text : `${text}\n`;
+}
+
 export async function heal(opts: HealOpts): Promise<HealResult> {
   const { root } = opts;
   const main = mainOf(root);
@@ -115,23 +133,30 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
   const now = opts.now ?? Date.now;
   if (config.suite === null) return { state: 'no-suite' };
 
+  const sha = git(root, ['rev-parse', `refs/heads/${main}`]).trim();
+  const short = sha.slice(0, 7);
   const dir = join(root, '.selfwind', 'heal');
-  let result: Run;
   log(`heal ${main} suite`);
-  dropScratch(root, dir);
-  try {
-    git(root, ['worktree', 'add', '--detach', dir, main]);
-    result = await run(config.suite, { cwd: dir, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
-  } finally {
-    dropScratch(root, dir);
+  const first = await runAt(root, dir, sha, config.suite, config.deadlines.suite);
+  if (first.code === 0) return { state: 'green', main };
+
+  const second = await runAt(root, dir, sha, config.suite, config.deadlines.suite);
+  const logRel = `.selfwind/heal-${short}.log`;
+  mkdirSync(join(root, '.selfwind'), { recursive: true });
+  writeFileSync(join(root, logRel), `# run 1 exit ${first.code}\n${whole(first.output)}# run 2 exit ${second.code}\n${whole(second.output)}`);
+  const tests = [...new Set([...failingTests(first.output), ...failingTests(second.output)])];
+
+  if (second.code === 0) {
+    log(`heal ${main} flaky: ${tests.length > 0 ? tests.join('; ') : 'no test named'}`);
+    append(ledgerFile(root), { kind: 'flaky', at: now(), plan: lastShip(root)?.plan ?? '', where: 'heal', tests: tests.join('; ') });
+    return { state: 'green', main };
   }
 
-  if (result.code === 0) return { state: 'green', main };
-  const detail = `the suite is red on ${main}: ${result.output}`;
+  const detail = `the suite is red twice on ${main}, output in ${logRel}: ${second.output}`;
   log(`heal ${main} revert`);
   const rv = revertShip(root, detail, now());
-  if ('error' in rv) return { state: 'red', main, detail: rv.error, output: result.output };
-  return { state: 'reverted', main, merge: rv.merge, plan: rv.plan, pushed: rv.pushed, output: result.output };
+  if ('error' in rv) return { state: 'red', main, detail: rv.error, output: second.output };
+  return { state: 'reverted', main, merge: rv.merge, plan: rv.plan, pushed: rv.pushed, output: second.output, log: logRel, tests };
 }
 
 export async function release(opts: ReleaseOpts): Promise<ReleaseResult> {
