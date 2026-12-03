@@ -233,7 +233,8 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string)
     return { state: 'shipped' };
   }
   if (seen.requeued) {
-    if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
+    const open = openQuestions(readQuestions(root, planId));
+    if (open.length > 0) return parkedState(root, planId, d.log);
     return { state: 'requeued' };
   }
   if (seen.question !== null) {
