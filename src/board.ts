@@ -7,7 +7,7 @@ import type { Question } from './align.ts';
 import { endpointName, knock } from './endpoint.ts';
 import { seatsData } from './boardseats.ts';
 import type { SeatLine, SeatsView } from './boardseats.ts';
-import { viewRepo } from './overview.ts';
+import { viewRepo, viewRepoAsync } from './overview.ts';
 import type { RepoView } from './overview.ts';
 import { loadPlan } from './plan.ts';
 import { age, clock } from './readings.ts';
@@ -15,7 +15,7 @@ import type { Window as Usage } from './readings.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
 import { markOf, markText } from './priority.ts';
-import { branchName, git } from './tree.ts';
+import { branchName, git, gitAsync } from './tree.ts';
 
 export type Lane = 'Needs answer' | 'Ready' | 'Building';
 export const LANES: readonly Lane[] = ['Needs answer', 'Ready', 'Building'];
@@ -25,6 +25,10 @@ export interface BoardRepo { path: string; name: string; problem: string | null 
 export interface BoardData { builder: string | null; listError: string | null; repos: BoardRepo[]; cards: Card[]; seats?: SeatsView }
 
 const CHIPS = 5;
+// How long the board waits for the builder to give its line. A busy builder gives none in time, and the board keeps its last line.
+const BOARD_KNOCK_MS = 300;
+// The last line each home's builder gave, so a busy builder keeps its line on the board.
+const lastLines = new Map<string, string>();
 const TITLE_MAX = 80;
 const BUILDER = /^(.+) (\S+) pid \d+$/;
 const LANE_HEAD: Record<Lane, string> = { 'Needs answer': 'head-needs', Ready: 'head-ready', Building: 'head-building' };
@@ -66,14 +70,8 @@ export function titleOf(root: string, id: string): string {
   return id;
 }
 
-// The checkpoints of the plan file on the plan's branch: how many are done, and how many there are.
-export function progressOf(root: string, id: string): Progress | null {
-  let text: string;
-  try {
-    text = git(root, ['show', `${branchName(id)}:plans/${id}.md`]);
-  } catch {
-    return null;
-  }
+// The progress that a plan file gives: how many checkpoints are done, and how many there are.
+export function progressFrom(text: string): Progress | null {
   try {
     const { plan, errors } = loadPlan(text);
     if (plan === null || errors.length > 0) return null;
@@ -83,8 +81,30 @@ export function progressOf(root: string, id: string): Progress | null {
   }
 }
 
+// The checkpoints of the plan file on the plan's branch: how many are done, and how many there are.
+export function progressOf(root: string, id: string): Progress | null {
+  let text: string;
+  try {
+    text = git(root, ['show', `${branchName(id)}:plans/${id}.md`]);
+  } catch {
+    return null;
+  }
+  return progressFrom(text);
+}
+
+// The same progress, read without blocking the event loop.
+export async function progressOfAsync(root: string, id: string): Promise<Progress | null> {
+  let text: string;
+  try {
+    text = await gitAsync(root, ['show', `${branchName(id)}:plans/${id}.md`]);
+  } catch {
+    return null;
+  }
+  return progressFrom(text);
+}
+
 // One card per plan of a repo. A card is `now` when the builder's line names its repo and plan.
-export function cardsOf(view: RepoView, builder: string | null): Card[] {
+export function cardsOf(view: RepoView, builder: string | null, withProgress: boolean = true): Card[] {
   const m = builder === null ? null : BUILDER.exec(builder);
   return view.plans.map((p) => {
     const repo = view.repo.path;
@@ -97,31 +117,49 @@ export function cardsOf(view: RepoView, builder: string | null): Card[] {
       title: titleOf(repo, p.id),
       note: p.note,
       questions: p.questions,
-      progress: state === 'Building' ? progressOf(repo, p.id) : null,
+      progress: withProgress && state === 'Building' ? progressOf(repo, p.id) : null,
       now,
       mark: markText(markOf(repo, p.id)),
     };
   });
 }
 
+// The builder's line as the board shows it: a line is kept under the home, an empty line is the line kept before, and nobody holds nothing.
+function keepLine(home: string, line: string | null): string | null {
+  if (line === null) {
+    lastLines.delete(home);
+    return null;
+  }
+  if (line !== '') {
+    lastLines.set(home, line);
+    return line;
+  }
+  return lastLines.get(home) ?? '';
+}
+
 // What the board shows, read from the home: the list, each repo, and the builder. It never knocks the daemon.
 export async function boardData(home: string = os.homedir()): Promise<BoardData> {
   const now = Date.now();
-  const builder = await knock(endpointName(home, 'worker'));
+  const knocking = knock(endpointName(home, 'worker'), BOARD_KNOCK_MS);
   let repos: Repo[];
   try {
     repos = readRepos(home);
   } catch (e) {
+    const builder = keepLine(home, await knocking);
     return { builder, listError: (e as Error).message, repos: [], cards: [], seats: seatsData(home, [], now) };
   }
-  const views = repos.map(viewRepo);
+  const [line, views] = await Promise.all([knocking, Promise.all(repos.map((r) => viewRepoAsync(r)))]);
+  const builder = keepLine(home, line);
   const boardRepos: BoardRepo[] = views.map((v) => {
     let problem: string | null = null;
     if (v.error !== null) problem = `cannot read: ${v.error}`;
     else if (v.branch !== v.repo.branch) problem = `on ${v.branch}, ships to ${v.repo.branch}: the daemon skips this repo`;
     return { path: v.repo.path, name: basename(v.repo.path), problem };
   });
-  const cards = views.flatMap((v) => cardsOf(v, builder));
+  const cards = views.flatMap((v) => cardsOf(v, builder, false));
+  await Promise.all(cards.map(async (c) => {
+    if (c.state === 'Building') c.progress = await progressOfAsync(c.repo, c.id);
+  }));
   return { builder, listError: null, repos: boardRepos, cards, seats: seatsData(home, repos.map((r) => r.path), now) };
 }
 
@@ -179,10 +217,17 @@ function markChip(mark: string | undefined): string {
   return ` <span class="chip chip-bug">${escapeHtml(mark).replace(/, /g, ' · ')}</span>`;
 }
 
+// The number of a plan id as the board shows it: `0044-x` gives `#44`, a leading zero drops. Null when the id has no leading number.
+export function numberOf(id: string): string | null {
+  const m = /^(\d+)-/.exec(id);
+  return m === null ? null : `#${Number(m[1])}`;
+}
+
 function cardHtml(card: Card, chip: number): string {
   const parts: string[] = [];
-  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span>${markChip(card.mark)}</p>`);
-  parts.push(`<h3 class="title">${escapeHtml(card.title)}</h3>`);
+  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span>${markChip(card.mark)}</p>`);
+  const num = numberOf(card.id);
+  parts.push(`<h3 class="title">${num === null ? '' : `<span class="plan-no">${num}</span> `}${escapeHtml(card.title)}</h3>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
   if (card.state === 'Needs answer') {
     const items = card.questions.map((q) => `<dt>${escapeHtml(q.question)}</dt><dd><span class="rec">Advice:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
@@ -264,6 +309,19 @@ const CSS = [
   '.plan-meta { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }',
   '.plan-label { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }',
   '#plan-close { align-self: flex-start; }',
+  '#plan-body { display: flex; flex-direction: column; gap: 12px; }',
+  '.reply-box { display: flex; flex-direction: column; gap: 8px; border-top: 3px solid var(--text); padding-top: 12px; }',
+  '.replies-title { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; margin: 0; }',
+  '.reply-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }',
+  '.reply-item { border: 3px solid var(--text); border-radius: 10px; padding: 10px; }',
+  '.reply-item[data-read="no"] { border-style: dashed; }',
+  '.reply-meta { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }',
+  '.reply-text { white-space: pre-wrap; font-size: 14px; margin: 4px 0 0; }',
+  '.thumbs, .images, .reply-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }',
+  '.thumb { position: relative; display: block; flex: none; width: 64px; height: 64px; margin: 0; padding: 0; border: 3px solid var(--text); border-radius: 10px; overflow: hidden; }',
+  '.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }',
+  '.thumb-remove { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; padding: 0; border: 2px solid var(--text); border-radius: 999px; background: var(--yellow); color: var(--ground); font-weight: 800; font-size: 13px; line-height: 1; cursor: pointer; }',
+  '.images a.thumb, .reply-images a.thumb { width: 96px; height: 96px; }',
   '.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 0; }',
   '.num { border: 3px solid var(--text); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }',
   '.num dt { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }',
@@ -275,7 +333,9 @@ const CSS = [
   '.md { font-size: 14px; }',
   '.md code { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; }',
   '.md pre { background: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow: auto; max-height: 16em; }',
-  '.chip { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--ground); border-radius: 6px; padding: 2px 7px; }',
+  '.chip { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--ground); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }',
+  '.meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; }',
+  '.plan-no { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--muted); }',
   '.chip-0 { background: #FFD166; }',
   '.chip-1 { background: #B9A8FF; }',
   '.chip-2 { background: #7BE495; }',
@@ -327,6 +387,49 @@ const CSS = [
   '.tag-adds { background: var(--yellow); }',
   '.tag-none { background: var(--coral); }',
   '.later { border: 3px dashed var(--muted); border-radius: 10px; padding: 10px; font-size: 13px; color: var(--muted); }',
+  '.intake-dir { gap: 18px; }',
+  '.dir-labels { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }',
+  '.dir-state { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--yellow); border: 2px solid var(--yellow); border-radius: 999px; padding: 1px 9px; margin-left: auto; }',
+  '.chip-plans { background: var(--sky); }',
+  '.dir-title { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 800; font-size: 22px; line-height: 1.2; margin: 0; }',
+  '.dir-idea { font-size: 13px; font-style: italic; color: var(--muted); border-left: 4px solid var(--muted); padding-left: 10px; margin: 0; }',
+  '.dir-summary { font-family: \'Rubik\', system-ui, sans-serif; font-size: 16px; line-height: 1.5; max-width: 760px; margin: 0; }',
+  '.dir-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }',
+  '.dir-head { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0; }',
+  '.dir-ba { display: grid; grid-template-columns: 1fr 40px 1fr; gap: 12px; align-items: center; }',
+  '.dir-box { background: var(--ground); border: 2px solid var(--text); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }',
+  '.dir-before { border-color: var(--coral); }',
+  '.dir-after { border-color: var(--green); }',
+  '.dir-lab { font-size: 12px; font-weight: 600; }',
+  '.dir-before .dir-lab { color: var(--coral); }',
+  '.dir-after .dir-lab { color: var(--green); }',
+  '.dir-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; }',
+  '.dir-lane { display: flex; flex-direction: column; gap: 5px; min-width: 0; }',
+  '.dir-ln { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 10px; color: var(--muted); }',
+  '.mini { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; background: var(--card); border: 2px solid var(--text); border-radius: 6px; padding: 4px 6px; overflow-wrap: anywhere; }',
+  '.mini-run { border-color: var(--sky); color: var(--sky); }',
+  '.mini-wrong { border-color: var(--coral); color: var(--coral); }',
+  '.dir-arrow { font-size: 26px; color: var(--yellow); text-align: center; }',
+  '.dir-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }',
+  '.dir-in, .dir-out { font-size: 13px; border-collapse: collapse; width: 100%; }',
+  '.dir-in td, .dir-out td { padding: 7px 8px; border-bottom: 1px solid #4a4580; line-height: 1.4; vertical-align: top; }',
+  '.dir-in td:first-child, .dir-out td:first-child { width: 22px; font-weight: 800; }',
+  '.dir-in td:first-child { color: var(--green); }',
+  '.dir-out td:first-child { color: var(--muted); }',
+  '.dir-check { background: var(--ground); border: 2px solid var(--green); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }',
+  ".dir-check > div::before { content: '☐ '; color: var(--green); }",
+  '.dir-q { background: var(--ground); border: 2px solid var(--yellow); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }',
+  '.dir-q > p { font-size: 14px; font-weight: 600; line-height: 1.4; margin: 0; }',
+  '.dir-opts { display: flex; flex-wrap: wrap; gap: 6px; }',
+  '.opt { font-family: inherit; font-size: 12px; background: transparent; color: var(--muted); border: 2px solid var(--muted); border-radius: 999px; padding: 3px 10px; cursor: pointer; }',
+  '.opt-rec { border-color: var(--yellow); color: var(--yellow); }',
+  '.opt[aria-pressed="true"] { background: var(--yellow); color: var(--ground); border-color: var(--yellow); }',
+  '.dir-refs { display: flex; flex-wrap: wrap; gap: 6px; }',
+  '.intake code { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; background: var(--ground); color: var(--sky); padding: 1px 5px; border-radius: 4px; }',
+  '.dir-parts { margin: 0; padding-left: 20px; font-size: 13px; }',
+  '.dir-btns { display: flex; flex-wrap: wrap; gap: 10px; }',
+  '.dir-x { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 600; font-size: 13px; background: transparent; color: var(--muted); border: none; text-decoration: underline; cursor: pointer; padding: 9px 4px; }',
+  '@media (max-width: 640px) { .dir-cols, .dir-ba { grid-template-columns: 1fr; } .dir-arrow { transform: rotate(90deg); } }',
   '.said { background: var(--card); border: 3px solid var(--green); border-radius: 10px; padding: 12px 18px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; white-space: pre-line; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
   '.offline { background: var(--coral); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 12px 18px; font-weight: 800; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
   '[hidden] { display: none !important; }',
@@ -344,6 +447,12 @@ const SCRIPT = [
   "var pill = document.getElementById('pill');",
   "var pillText = document.getElementById('pill-text');",
   "var planClose = document.getElementById('plan-close');",
+  "var replyForm = document.getElementById('reply-form');",
+  "var replyText = document.getElementById('reply-text');",
+  "var replySend = replyForm.querySelector('.send');",
+  "var replyRefused = replyForm.querySelector('.refused');",
+  "var replyThumbs = document.getElementById('reply-thumbs');",
+  "var replyImages = imageBox(replyText, replyThumbs, replyRefused);",
   "var PICK = 'Pick a card to see its plan here.';",
   "var intakeSection = document.getElementById('intake');",
   "var intakeForm = document.getElementById('intake-form');",
@@ -352,10 +461,13 @@ const SCRIPT = [
   "var intakeRefused = intakeForm.querySelector('.refused');",
   "var intakeCancel = document.getElementById('intake-cancel');",
   "var intakeList = document.getElementById('intake-list');",
+  "var intakeThumbs = document.getElementById('intake-thumbs');",
+  "var intakeImages = imageBox(intakeIdea, intakeThumbs, intakeRefused);",
   'var repoList = [];',
   'var shownCount = 0;',
   'var correcting = null;',
   'var heldIntakes = null;',
+  'var picks = {};',
   'var chosen = null;',
   'var pick = null;',
   "var token = document.querySelector('meta[name=\"selfwind-token\"]').getAttribute('content');",
@@ -397,11 +509,15 @@ const SCRIPT = [
   '  closePanel();',
   '}',
   'function select(card) {',
+  "  replyImages.clear();",
   "  if (chosen !== null) chosen.removeAttribute('aria-current');",
   "  card.setAttribute('aria-current', 'true');",
   '  chosen = card;',
   "  pick = { repo: card.getAttribute('data-repo'), id: card.getAttribute('data-id') };",
   '  planClose.hidden = false;',
+  '  replyForm.hidden = false;',
+  "  replyText.value = '';",
+  '  replyRefused.hidden = true;',
   "  planBody.textContent = 'Loading the plan…';",
   '  load();',
   '}',
@@ -424,8 +540,94 @@ const SCRIPT = [
   '  chosen = null;',
   '  pick = null;',
   '  planClose.hidden = true;',
+  '  replyForm.hidden = true;',
+  "  replyText.value = '';",
+  "  replyImages.clear();",
   '  planBody.textContent = PICK;',
   '}',
+  "function imageBox(area, thumbs, refused) {",
+  "  var TYPES = { 'image/png': true, 'image/jpeg': true, 'image/webp': true };",
+  "  var MAX_BYTES = 5 * 1024 * 1024;",
+  "  var MAX_COUNT = 5;",
+  "  var list = [];",
+  "  var pending = 0;",
+  "  function draw() {",
+  "    thumbs.textContent = '';",
+  "    thumbs.hidden = list.length === 0;",
+  "    for (var i = 0; i < list.length; i++) thumbs.appendChild(thumb(list[i], i + 1));",
+  "  }",
+  "  function thumb(item, n) {",
+  "    var fig = document.createElement('figure');",
+  "    fig.className = 'thumb';",
+  "    var img = document.createElement('img');",
+  "    img.src = item.url;",
+  "    img.alt = 'Image ' + n;",
+  "    var remove = document.createElement('button');",
+  "    remove.type = 'button';",
+  "    remove.className = 'thumb-remove';",
+  "    remove.setAttribute('aria-label', 'Remove image ' + n);",
+  "    remove.textContent = '\\u00d7';",
+  "    remove.addEventListener('click', function () {",
+  "      list.splice(list.indexOf(item), 1);",
+  "      draw();",
+  "    });",
+  "    fig.appendChild(img);",
+  "    fig.appendChild(remove);",
+  "    return fig;",
+  "  }",
+  "  function refuse(line) {",
+  "    refused.textContent = line;",
+  "    refused.hidden = false;",
+  "  }",
+  "  function take(file) {",
+  "    if (TYPES[file.type] !== true) return refuse('Only png, jpeg or webp images.');",
+  "    if (file.size > MAX_BYTES) return refuse('An image is at most 5 MB.');",
+  "    if (list.length + pending >= MAX_COUNT) return refuse('At most 5 images per message.');",
+  "    pending += 1;",
+  "    var reader = new FileReader();",
+  "    reader.onload = function () {",
+  "      var url = reader.result;",
+  "      pending -= 1;",
+  "      list.push({ type: file.type, data: url.slice(url.indexOf(',') + 1), url: url });",
+  "      draw();",
+  "    };",
+  "    reader.readAsDataURL(file);",
+  "  }",
+  "  area.addEventListener('paste', function (e) {",
+  "    var items = e.clipboardData ? e.clipboardData.items : [];",
+  "    var picked = [];",
+  "    for (var i = 0; i < items.length; i++) {",
+  "      var f = items[i].kind === 'file' && items[i].type.indexOf('image/') === 0 ? items[i].getAsFile() : null;",
+  "      if (f) picked.push(f);",
+  "    }",
+  "    if (picked.length === 0) return;",
+  "    e.preventDefault();",
+  "    for (var j = 0; j < picked.length; j++) take(picked[j]);",
+  "  });",
+  "  area.addEventListener('dragover', function (e) {",
+  "    var types = e.dataTransfer ? e.dataTransfer.types : [];",
+  "    for (var i = 0; i < types.length; i++) {",
+  "      if (types[i] === 'Files') {",
+  "        e.preventDefault();",
+  "        return;",
+  "      }",
+  "    }",
+  "  });",
+  "  area.addEventListener('drop', function (e) {",
+  "    e.preventDefault();",
+  "    var files = e.dataTransfer.files;",
+  "    for (var i = 0; i < files.length; i++) take(files[i]);",
+  "  });",
+  "  return {",
+  "    images: function () {",
+  "      return list.map(function (x) { return { type: x.type, data: x.data }; });",
+  "    },",
+  "    clear: function () {",
+  "      list = [];",
+  "      draw();",
+  "    },",
+  "  };",
+  "}",
   'function setButtons(dd, on) {',
   "  var buttons = dd.querySelectorAll('button');",
   '  for (var i = 0; i < buttons.length; i++) buttons[i].disabled = !on;',
@@ -481,6 +683,35 @@ const SCRIPT = [
   "  var card = e.target.closest('article.card');",
   "  post(dd, card, { text: dd.querySelector('textarea').value });",
   '});',
+  "replyForm.addEventListener('submit', function (e) {",
+  '  e.preventDefault();',
+  '  e.stopPropagation();',
+  '  if (pick === null) return;',
+  '  var asked = pick;',
+  '  replySend.disabled = true;',
+  "  var images = replyImages.images();",
+  '  replyRefused.hidden = true;',
+  "  postJson('/reply', {",
+  "    repo: asked.repo, plan: asked.id, text: replyText.value, images: images.length > 0 ? images : undefined,",
+  "  })",
+  '    .then(function (reply) {',
+  '      replySend.disabled = false;',
+  '      if (reply.ok) {',
+  '        said.textContent = reply.said;',
+  '        said.hidden = false;',
+  "        replyText.value = '';",
+  "        replyImages.clear();",
+  '        if (pick === asked) load(true);',
+  '      } else {',
+  '        replyRefused.textContent = reply.reason;',
+  '        replyRefused.hidden = false;',
+  '      }',
+  '    }, function () {',
+  '      replySend.disabled = false;',
+  "      replyRefused.textContent = 'The board cannot reach the daemon.';",
+  '      replyRefused.hidden = false;',
+  '    });',
+  '});',
   "board.addEventListener('keydown', function (e) {",
   "  if (e.key === 'Enter' && e.target.closest('article.card') === e.target) {",
   '    e.preventDefault();',
@@ -503,6 +734,7 @@ const SCRIPT = [
   '  return b;',
   '}',
   "function plain(v) { return v === null || v === undefined ? '' : String(v); }",
+  "function shortName(id) { var m = /^(\\d+)-/.exec(id); return m === null ? id : '#' + Number(m[1]); }",
   'function nameOf(path) {',
   '  for (var i = 0; i < repoList.length; i++) if (repoList[i].path === path) return repoList[i].name;',
   '  return path;',
@@ -533,32 +765,207 @@ const SCRIPT = [
   '    refused.hidden = false;',
   '  });',
   '}',
+  "function viewOf(text) {",
+  "  if (typeof text !== 'string' || text.charAt(0) !== '{') return null;",
+  '  var v;',
+  '  try { v = JSON.parse(text); } catch (e) { return null; }',
+  "  if (!isObj(v) || typeof v.title !== 'string' || typeof v.summary !== 'string') return null;",
+  '  return v;',
+  '}',
+  "function isObj(v) { return v !== null && typeof v === 'object'; }",
+  "function isPic(v) { return isObj(v) && Array.isArray(v.lanes); }",
+  "function count(v) { return typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0; }",
+  'function cutIdea(text) {',
+  '  if (text.length <= 120) return text;',
+  '  var head = text.slice(0, 120);',
+  "  var at = head.lastIndexOf(' ');",
+  "  return (at < 0 ? head : head.slice(0, at)) + '…';",
+  '}',
+  'function inline(parent, text) {',
+  "  var parts = plain(text).split('`');",
+  '  if (parts.length % 2 === 0) {',
+  '    var last = parts.pop();',
+  "    parts[parts.length - 1] += '`' + last;",
+  '  }',
+  '  for (var i = 0; i < parts.length; i++) {',
+  "    if (parts[i] === '') continue;",
+  "    parent.appendChild(i % 2 === 0 ? el('span', '', parts[i]) : el('code', '', parts[i]));",
+  '  }',
+  '  return parent;',
+  '}',
+  'function sectionOf(head) {',
+  "  var sec = el('div', 'dir-sec');",
+  "  sec.appendChild(el('p', 'dir-head', head));",
+  '  return sec;',
+  '}',
+  'function miniOf(card) {',
+  "  var cls = card.state === 'run' ? 'mini mini-run' : (card.state === 'wrong' ? 'mini mini-wrong' : 'mini');",
+  '  var text = plain(card.text);',
+  '  var pr = card.progress;',
+  '  if (isObj(pr)) {',
+  '    var done = count(pr.done);',
+  '    var total = count(pr.total);',
+  "    text += ' ' + '▰'.repeat(done) + '▱'.repeat(Math.max(0, total - done)) + ' ' + done + '/' + total;",
+  '  }',
+  "  return el('span', cls, text);",
+  '}',
+  'function picture(pic, cls) {',
+  "  var box = el('div', 'dir-box ' + cls);",
+  "  box.appendChild(el('span', 'dir-lab', plain(pic.label)));",
+  "  var lanes = el('div', 'dir-lanes');",
+  '  for (var i = 0; i < pic.lanes.length; i++) {',
+  '    var lane = pic.lanes[i];',
+  '    if (!isObj(lane)) continue;',
+  "    var col = el('div', 'dir-lane');",
+  "    col.appendChild(el('span', 'dir-ln', plain(lane.name)));",
+  '    var cards = Array.isArray(lane.cards) ? lane.cards : [];',
+  '    for (var j = 0; j < cards.length; j++) if (isObj(cards[j])) col.appendChild(miniOf(cards[j]));',
+  '    lanes.appendChild(col);',
+  '  }',
+  '  box.appendChild(lanes);',
+  '  return box;',
+  '}',
+  'function tableSec(head, cls, mark, items) {',
+  '  var sec = sectionOf(head);',
+  "  var table = el('table', cls);",
+  '  for (var i = 0; i < items.length; i++) {',
+  "    var row = el('tr');",
+  "    row.appendChild(el('td', '', mark));",
+  "    row.appendChild(inline(el('td'), items[i]));",
+  '    table.appendChild(row);',
+  '  }',
+  '  sec.appendChild(table);',
+  '  return sec;',
+  '}',
+  'function choicesOf(id) {',
+  '  var pk = picks[id] || {};',
+  '  var list = [];',
+  '  for (var k in pk) list.push({ point: Number(k), option: pk[k] });',
+  '  list.sort(function (a, b) { return a.point - b.point; });',
+  '  return list;',
+  '}',
+  'function withChoices(body, id) {',
+  '  var list = choicesOf(id);',
+  '  if (list.length > 0) body.choices = list;',
+  '  return body;',
+  '}',
+  'function forget(id) {',
+  '  return function () { delete picks[id]; };',
+  '}',
+  'function pickOption(pk, pi, group, o) {',
+  '  return function () {',
+  '    if (pk[pi] === o) delete pk[pi];',
+  '    else pk[pi] = o;',
+  "    for (var j = 0; j < group.length; j++) group[j].setAttribute('aria-pressed', String(pk[pi] === j));",
+  '  };',
+  '}',
+  'function optsOf(id, pi, point) {',
+  "  var row = el('div', 'dir-opts');",
+  '  var pk = picks[id] || (picks[id] = {});',
+  '  var options = Array.isArray(point.options) ? point.options : [];',
+  '  var group = [];',
+  '  for (var o = 0; o < options.length; o++) {',
+  '    var top = point.recommended === o;',
+  "    var b = button((top ? '★ ' : '') + plain(options[o]), top ? 'opt opt-rec' : 'opt', pickOption(pk, pi, group, o));",
+  "    b.setAttribute('data-point', String(pi));",
+  "    b.setAttribute('data-option', String(o));",
+  "    b.setAttribute('aria-pressed', String(pk[pi] === o));",
+  '    group.push(b);',
+  '    row.appendChild(b);',
+  '  }',
+  '  return row;',
+  '}',
+  'function drawView(box, rec, view) {',
+  "  var labels = isObj(view.labels) ? view.labels : {};",
+  "  var row = el('div', 'dir-labels');",
+  "  row.appendChild(el('span', 'chip chip-0', nameOf(rec.repo)));",
+  "  if (labels.bug === true) row.appendChild(el('span', 'chip chip-bug', 'bug'));",
+  "  if (typeof labels.plans === 'number') row.appendChild(el('span', 'chip chip-plans', labels.plans + (labels.plans === 1 ? ' plan' : ' plans')));",
+  "  row.appendChild(el('span', 'dir-state', 'waiting for your yes'));",
+  '  box.appendChild(row);',
+  "  box.appendChild(el('h3', 'dir-title', view.title));",
+  "  var idea = typeof view.idea === 'string' ? view.idea : plain(rec.idea);",
+  "  box.appendChild(el('p', 'dir-idea', 'Your idea: “' + cutIdea(idea) + '”'));",
+  "  box.appendChild(el('p', 'dir-summary', view.summary));",
+  '  var ba = view.beforeAfter;',
+  '  if (isObj(ba) && isPic(ba.before) && isPic(ba.after)) {',
+  "    var what = sectionOf('What changes');",
+  "    var grid = el('div', 'dir-ba');",
+  "    grid.appendChild(picture(ba.before, 'dir-before'));",
+  "    grid.appendChild(el('div', 'dir-arrow', '→'));",
+  "    grid.appendChild(picture(ba.after, 'dir-after'));",
+  '    what.appendChild(grid);',
+  '    box.appendChild(what);',
+  '  }',
+  '  var ins = Array.isArray(view.in);',
+  '  var outs = Array.isArray(view.out);',
+  '  if (ins || outs) {',
+  "    var cols = el('div', 'dir-cols');",
+  "    if (ins) cols.appendChild(tableSec('In', 'dir-in', '✓', view.in));",
+  "    if (outs) cols.appendChild(tableSec('Out', 'dir-out', '–', view.out));",
+  '    box.appendChild(cols);',
+  '  }',
+  '  if (Array.isArray(view.doneWhen)) {',
+  "    var done = sectionOf('Done when');",
+  "    var check = el('div', 'dir-check');",
+  '    for (var d = 0; d < view.doneWhen.length; d++) check.appendChild(inline(el(\'div\'), view.doneWhen[d]));',
+  '    done.appendChild(check);',
+  '    box.appendChild(done);',
+  '  }',
+  '  if (Array.isArray(view.openPoints)) {',
+  "    var ask = sectionOf('Open points · the planner decides, unless you pick');",
+  '    for (var p = 0; p < view.openPoints.length; p++) {',
+  '      var point = view.openPoints[p];',
+  '      if (!isObj(point)) continue;',
+  "      var q = el('div', 'dir-q');",
+  "      q.appendChild(inline(el('p'), point.question));",
+  '      q.appendChild(optsOf(rec.id, p, point));',
+  '      ask.appendChild(q);',
+  '    }',
+  '    box.appendChild(ask);',
+  '  }',
+  '  if (Array.isArray(view.evidence)) {',
+  "    var refs = sectionOf('Evidence');",
+  "    var list = el('div', 'dir-refs');",
+  '    for (var e = 0; e < view.evidence.length; e++) list.appendChild(el(\'code\', \'\', plain(view.evidence[e])));',
+  '    refs.appendChild(list);',
+  '    box.appendChild(refs);',
+  '  }',
+  '  if (Array.isArray(view.parts)) {',
+  "    var parts = sectionOf('Parts');",
+  "    var ol = el('ol', 'dir-parts');",
+  '    for (var k = 0; k < view.parts.length; k++) ol.appendChild(el(\'li\', \'\', plain(view.parts[k])));',
+  '    parts.appendChild(ol);',
+  '    box.appendChild(parts);',
+  '  }',
+  '}',
   'function recordOf(rec) {',
   "  var box = el('div', 'intake');",
   "  box.setAttribute('data-intake', rec.id);",
   "  var refused = el('p', 'refused');",
   "  refused.setAttribute('role', 'alert');",
   '  refused.hidden = true;',
-  "  box.appendChild(el('span', 'chip chip-0', nameOf(rec.repo)));",
-  "  box.appendChild(el('p', 'intake-idea', plain(rec.idea)));",
+  "  var view = rec.state === 'waiting' ? viewOf(rec.direction) : null;",
+  "  if (view !== null) box.className = 'intake intake-dir';",
+  '  if (view === null) {',
+  "    box.appendChild(el('span', 'chip chip-0', nameOf(rec.repo)));",
+  "    box.appendChild(el('p', 'intake-idea', plain(rec.idea)));",
+  '  }',
   "  if (rec.state === 'running') {",
   "    box.appendChild(el('p', 'progress', 'The intake reads the repo. This takes minutes; you can close the page and come back.'));",
   '  }',
   "  if (rec.state === 'waiting') {",
-  "    var pre = el('pre', 'direction');",
-  '    pre.textContent = plain(rec.direction);',
-  '    box.appendChild(pre);',
-  "    if (rec.error !== null) box.appendChild(el('p', 'refused', plain(rec.error)));",
   "    var correct = el('div', 'correct');",
   '    correct.hidden = true;',
   "    var area = el('textarea');",
   "    area.setAttribute('aria-label', 'Your correction');",
   '    correct.appendChild(area);',
   "    correct.appendChild(button('Send', 'send', function () {",
-  "      intakeAct('/intake/yes', { id: rec.id, correction: area.value }, refused, function () {",
+  "      intakeAct('/intake/yes', withChoices({ id: rec.id, correction: area.value }, rec.id), refused, function () {",
   '        correcting = null;',
   '        correct.hidden = true;',
   "        area.value = '';",
+  '        delete picks[rec.id];',
   '      });',
   '    }));',
   "    correct.appendChild(button('Cancel', 'reply', function () {",
@@ -567,18 +974,36 @@ const SCRIPT = [
   '      correcting = null;',
   '      if (heldIntakes !== null) drawIntakes(heldIntakes);',
   '    }));',
-  "    box.appendChild(button('Yes, start it', 'follow', function () { intakeAct('/intake/yes', { id: rec.id }, refused, null); }));",
-  "    box.appendChild(button('Correct it', 'reply', function () {",
+  "    var yes = button('Yes, start it', 'follow', function () { intakeAct('/intake/yes', withChoices({ id: rec.id }, rec.id), refused, forget(rec.id)); });",
+  "    var fix = button('Correct it', 'reply', function () {",
   '      correct.hidden = false;',
   '      correcting = rec.id;',
   '      area.focus();',
-  '    }));',
-  "    box.appendChild(button('Cancel', 'reply', function () { intakeAct('/intake/cancel', { id: rec.id }, refused, null); }));",
-  '    box.appendChild(correct);',
+  '    });',
+  "    var stop = button('Cancel', view === null ? 'reply' : 'dir-x', function () { intakeAct('/intake/cancel', { id: rec.id }, refused, null); });",
+  '    if (view === null) {',
+  "      var pre = el('pre', 'direction');",
+  '      pre.textContent = plain(rec.direction);',
+  '      box.appendChild(pre);',
+  "      if (rec.error !== null) box.appendChild(el('p', 'refused', plain(rec.error)));",
+  '      box.appendChild(yes);',
+  '      box.appendChild(fix);',
+  '      box.appendChild(stop);',
+  '      box.appendChild(correct);',
+  '    } else {',
+  '      drawView(box, rec, view);',
+  "      if (rec.error !== null) box.appendChild(el('p', 'refused', plain(rec.error)));",
+  '      box.appendChild(correct);',
+  "      var row = el('div', 'dir-btns');",
+  '      row.appendChild(yes);',
+  '      row.appendChild(fix);',
+  '      row.appendChild(stop);',
+  '      box.appendChild(row);',
+  '    }',
   '  }',
   "  if (rec.state === 'writing') box.appendChild(el('p', 'progress', 'Writing the goals…'));",
   "  if (rec.state === 'started') {",
-  "    box.appendChild(el('p', 'progress', 'Started ' + rec.plans.join(', ') + ': the new cards are in Ready.'));",
+  "    box.appendChild(el('p', 'progress', 'Started ' + rec.plans.map(shortName).join(', ') + ': the new cards are in Ready.'));",
   "    box.appendChild(button('Dismiss', 'reply', function () { intakeAct('/intake/cancel', { id: rec.id }, refused, null); }));",
   '  }',
   "  if (rec.state === 'failed') {",
@@ -621,13 +1046,15 @@ const SCRIPT = [
   "intakeCancel.addEventListener('click', function () {",
   '  intakeForm.hidden = true;',
   "  intakeIdea.value = '';",
+  '  intakeImages.clear();',
   '  intakeRefused.hidden = true;',
   '  showSection();',
   '});',
   "intakeForm.addEventListener('submit', function (e) {",
   '  e.preventDefault();',
   '  intakeRefused.hidden = true;',
-  "  postJson('/intake/new', { repo: intakeSelect.value, idea: intakeIdea.value }).then(function (reply) {",
+  "  var images = intakeImages.images();",
+  "  postJson('/intake/new', { repo: intakeSelect.value, idea: intakeIdea.value, images: images.length > 0 ? images : undefined }).then(function (reply) {",
   '    if (reply.ok !== true) {',
   '      intakeRefused.textContent = reply.reason;',
   '      intakeRefused.hidden = false;',
@@ -635,6 +1062,7 @@ const SCRIPT = [
   '    }',
   '    intakeForm.hidden = true;',
   "    intakeIdea.value = '';",
+  '    intakeImages.clear();',
   '    intakeRefused.hidden = true;',
   '    showSection();',
   '    intakes();',
@@ -761,7 +1189,7 @@ export function pageHtml(token: string): string {
     '<section id="intake" class="intake" aria-label="New goal" hidden>',
     '<form id="intake-form" hidden><h2 class="panel-title">New goal</h2><label class="hint" for="intake-idea">Your idea or the bug, in a few words.</label>',
     '<select name="repo" aria-label="Repo"></select>',
-    '<textarea id="intake-idea" name="idea" rows="4"></textarea>',
+    '<textarea id="intake-idea" name="idea" rows="4"></textarea><div id="intake-thumbs" class="thumbs" hidden></div>',
     '<button type="submit" class="send">Show the direction</button> <button type="button" id="intake-cancel" class="reply">Cancel</button>',
     '<p class="refused" role="alert" hidden></p>',
     '</form>',
@@ -795,7 +1223,7 @@ export function pageHtml(token: string): string {
     '</section>',
     '<div class="view">',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
-    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>',
+    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><div id="reply-thumbs" class="thumbs" hidden></div><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>',
     '</div>',
     '</div>',
     '<script>',

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addRepo, inspect, loadRepos, readRepos, removeRepo, reposFile, sameRepo, writeRepos } from '../src/repos.ts';
+import { addRepo, inspect, inspectAsync, loadRepos, readRepos, removeRepo, reposFile, sameRepo, writeRepos } from '../src/repos.ts';
 import type { Repo } from '../src/repos.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 
@@ -471,5 +471,22 @@ test('selfwind with no arguments lists the summary of repos', () => {
     assert.ok(r.stderr.includes(SUMMARY), r.stderr);
   } finally {
     removeDir(home);
+  }
+});
+
+test('inspect async: gives what inspect gives in every case', async () => {
+  const root = makeRepo('trunk');
+  const detached = makeRepo('trunk');
+  const plain = mkdtempSync(join(tmpdir(), 'selfwind-repos-plain-'));
+  try {
+    mkdirSync(join(root, 'src'), { recursive: true });
+    git(detached, ['checkout', '-q', '--detach']);
+    for (const dir of [root, join(root, 'src'), detached, plain, join(plain, 'no-such-dir')]) {
+      assert.deepEqual(await inspectAsync(dir), inspect(dir));
+    }
+    const got = await inspectAsync(detached);
+    assert.ok('error' in got && got.error.startsWith('no branch is checked out in '));
+  } finally {
+    for (const dir of [root, detached, plain]) removeDir(dir);
   }
 });

@@ -18,14 +18,18 @@ export interface BoardOptions {
   debounceMs?: number;
   tickMs?: number;
   answer?: (body: unknown) => Promise<AnswerReply>;
+  reply?: (body: unknown) => Promise<AnswerReply>;
   intake?: (action: IntakeRoute, body: unknown) => Promise<AnswerReply>;
   attach?: (action: AttachRoute, body: unknown) => Promise<AnswerReply>;
   plan?: (repo: string | null, id: string | null) => Promise<PlanReply>;
+  attachment?: (repo: string | null, id: string | null, name: string | null) => Promise<{ status: number; type: string; body: Buffer | string }>;
 }
 export interface BoardServer { url: string; token: string; changed(): void; close(): Promise<void> }
 
 export const TOKEN_HEADER = 'x-selfwind-token';
 export const MAX_BODY = 65536;
+export const MAX_IMAGE_BODY = 36 * 1024 * 1024;
+const IMAGE_PATHS = ['/reply', '/intake/new'];
 
 interface Stream { res: ServerResponse; filter: string | null; last: string | null }
 type Handler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<void>;
@@ -49,6 +53,9 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
     let timer: NodeJS.Timeout | null = null;
     let tick: NodeJS.Timeout | null = null;
     let closing: Promise<void> | null = null;
+    let running = false;
+    let again = false;
+    const inflight = new Map<string | null, Promise<string>>();
     const token = randomBytes(32).toString('hex');
 
     const push = (s: Stream, text: string): void => {
@@ -80,29 +87,48 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       }
     };
 
+    const fragmentOf = (filter: string | null): Promise<string> => {
+      const known = inflight.get(filter);
+      if (known) return known;
+      const p = (async () => opts.fragment(filter))();
+      inflight.set(filter, p);
+      const drop = (): void => { if (inflight.get(filter) === p) inflight.delete(filter); };
+      p.then(drop, drop);
+      return p;
+    };
+
     const refresh = async (): Promise<void> => {
-      syncWatchers();
-      if (streams.size === 0) return;
-      const texts = new Map<string | null, string | undefined>();
-      for (const s of [...streams]) {
-        if (!texts.has(s.filter)) {
-          try { texts.set(s.filter, await opts.fragment(s.filter)); } catch { texts.set(s.filter, undefined); }
+      running = true;
+      try {
+        syncWatchers();
+        if (streams.size === 0) return;
+        const texts = new Map<string | null, string | undefined>();
+        for (const s of [...streams]) {
+          if (!texts.has(s.filter)) {
+            try { texts.set(s.filter, await fragmentOf(s.filter)); } catch { texts.set(s.filter, undefined); }
+          }
+          const text = texts.get(s.filter);
+          if (!streams.has(s)) continue;
+          if (text !== undefined) push(s, text);
         }
-        const text = texts.get(s.filter);
-        if (!streams.has(s)) continue;
-        if (text !== undefined) push(s, text);
+      } finally {
+        running = false;
+        if (again) { again = false; changed(); }
       }
     };
 
     const changed = (): void => {
-      if (timer || closing) return;
+      inflight.clear();
+      if (closing) return;
+      if (running) { again = true; return; }
+      if (timer) return;
       timer = setTimeout(() => { timer = null; void refresh(); }, debounceMs);
     };
 
     const routes = new Map<string, Handler>();
     routes.set('GET /', async (_req, res) => { send(res, 200, HTML, opts.page(token)); });
     routes.set('GET /board', async (_req, res, url) => {
-      send(res, 200, HTML, await opts.fragment(url.searchParams.get('repo')));
+      send(res, 200, HTML, await fragmentOf(url.searchParams.get('repo')));
     });
     routes.set('GET /events', async (req, res, url) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -111,7 +137,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       streams.add(s);
       req.on('close', () => { streams.delete(s); });
       res.on('close', () => { streams.delete(s); });
-      try { push(s, await opts.fragment(s.filter)); } catch { /* the next refresh tries again */ }
+      try { push(s, await fragmentOf(s.filter)); } catch { /* the next refresh tries again */ }
     });
 
     const plan = opts.plan;
@@ -122,8 +148,17 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       });
     }
 
+    const attachment = opts.attachment;
+    if (attachment) {
+      routes.set('GET /attachment', async (_req, res, url) => {
+        const r = await attachment(url.searchParams.get('repo'), url.searchParams.get('id'), url.searchParams.get('name'));
+        res.writeHead(r.status, { 'Content-Type': r.type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.end(r.body);
+      });
+    }
+
     // The guard of the board page: origin, token, JSON type, body size and parse, then the handler.
-    const guarded = (handle: (body: unknown) => Promise<AnswerReply>, refresh: boolean): Handler => async (req, res) => {
+    const guarded = (handle: (body: unknown) => Promise<AnswerReply>, refresh: boolean): Handler => async (req, res, url) => {
       const refuse = (status: number, reason: string): void => { send(res, status, JSON_TYPE, JSON.stringify({ ok: false, reason })); };
       const got = req.headers[TOKEN_HEADER];
       const given = Buffer.from(typeof got === 'string' ? got : '');
@@ -134,13 +169,14 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       }
       const media = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
       if (media !== 'application/json') { refuse(415, 'a request must be JSON'); return; }
+      const limit = IMAGE_PATHS.includes(url.pathname) ? MAX_IMAGE_BODY : MAX_BODY;
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of req as AsyncIterable<Buffer>) {
         size += chunk.length;
-        if (size <= MAX_BODY) chunks.push(chunk);
+        if (size <= limit) chunks.push(chunk);
       }
-      if (size > MAX_BODY) { refuse(413, 'the request is too large'); return; }
+      if (size > limit) { refuse(413, 'the request is too large'); return; }
       let body: unknown;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { refuse(400, 'the request is not JSON'); return; }
       const reply = await handle(body);
@@ -156,6 +192,9 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
 
     const answer = opts.answer;
     if (answer) routes.set('POST /answer', guarded(answer, true));
+
+    const reply = opts.reply;
+    if (reply) routes.set('POST /reply', guarded(reply, true));
 
     const intake = opts.intake;
     if (intake) {
@@ -213,6 +252,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
             if (timer) clearTimeout(timer);
             if (tick) clearInterval(tick);
             timer = null;
+            again = false;
             for (const w of watchers.values()) { try { w.close(); } catch { /* already closed */ } }
             watchers.clear();
             const ended = [...streams].map((s) => new Promise<void>((r) => { s.res.end(() => r()); }));

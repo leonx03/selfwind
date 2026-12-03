@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSession } from './adapters/claude-code.ts';
 import { actionQuestion } from './actions.ts';
+import { attachmentsDir } from './attachments.ts';
 import { addQuestions, readQuestions, writeQuestions } from './align.ts';
 import type { Role, SessionResult } from './adapters/claude-code.ts';
 import { builderBrief, fence, reviewerBrief } from './brief.ts';
@@ -20,8 +21,9 @@ import { filesSection, readFiles } from './planreview.ts';
 import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
+import { markRepliesUsed, readReplies, unusedReplies, writeReplies } from './replies.ts';
 import { scanDiff } from './scan.ts';
-import { loadSeats, pickSeat, readingFields, seatFile } from './seats.ts';
+import { limitLine, loadSeats, pickModel, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
 import { BIN } from './self.ts';
 import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
@@ -29,8 +31,14 @@ import { parseActions, parsePins, parseSkipped, parseVerdict } from './verdict.t
 
 export type Start = (opts: {
   prompt: string; cwd: string; model: string; effort: string; role: Role;
-  seat: { name: string; dir: string | null }; deadlineMs: number;
+  seat: { name: string; dir: string | null }; deadlineMs: number; read?: string[];
 }) => Promise<SessionResult>;
+
+// The attachments folder of a plan, as the one folder a session of that plan may read, when it exists.
+function attachmentsRead(root: string, planId: string): string[] | undefined {
+  const dir = attachmentsDir(root, planId);
+  return existsSync(dir) ? [dir] : undefined;
+}
 
 export interface RunOpts {
   root: string; planFile: string; start?: Start; seats?: Seat[]; config?: Config;
@@ -44,7 +52,6 @@ export type RunResult =
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
-const HOUR_MS = 60 * 60 * 1000;
 const PROVE_SLACK_MS = 60000;
 
 // The role's SKILL.md without its front matter: the text after the second `---` line.
@@ -134,9 +141,12 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
 
   // Sessions running now, so that sessions started together spread over seats.
   let pending: SeatEvent[] = [];
-  const pick = (): { seat: Seat } | { waitUntil: number } => {
-    const picked = pickSeat(seats, [...read(ledger), ...pending], now(), config.window_ms);
-    if ('seat' in picked) pending.push({ kind: 'session', at: now(), seat: picked.seat.name, in: 1 });
+  // The first level from `from` with a free seat for its model. A level past `from` is a move on a limit of its model, and is logged.
+  const pick = (models: [string, string][], from: number): { seat: Seat; level: number } | { waitUntil: number } => {
+    const picked = pickModel(seats, [...read(ledger), ...pending], now(), config.window_ms, models, from);
+    if (!('seat' in picked)) return picked;
+    if (picked.level !== from) log(`${currentCp} limit ${models[from][0]}: next model ${models[picked.level][0]}`);
+    pending.push({ kind: 'session', at: now(), seat: picked.seat.name, in: 1 });
     return picked;
   };
 
@@ -148,7 +158,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
       ...readingFields(r.limits),
     });
-    if (r.limited) append(ledger, { kind: 'limit', at: now(), seat: seat.name, until: r.resetAt ?? now() + HOUR_MS });
+    if (r.limited) append(ledger, limitLine(seat.name, model, r, now()));
   };
 
   // Notes of failures for this checkpoint, scratch directories and builder replies of the tasks in flight.
@@ -159,6 +169,8 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   };
   const scratch = new Map<string, { dir: string; base: string }>();
   const replies = new Map<string, string>();
+  // The builder pair of each task's last build that ended ok, which the checkpoint's evidence names.
+  const builtWith = new Map<string, [string, string]>();
   // What the builder of each task said it skipped, as the reply of its last promoted build has it.
   const skipped = new Map<string, string[]>();
   const replansBy = new Map<string, number>();
@@ -178,22 +190,24 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const text = planText();
     const launches: { id: string; seat: Seat; level: number; dir: string; prompt: string }[] = [];
     for (const t of move.tasks) {
-      const picked = pick();
+      const picked = pick(builders, t.level);
       if (!('seat' in picked)) { st.seatsFreeAt = picked.waitUntil; break; }
       const sc = makeScratch(root, planId, t.id);
       scratch.set(t.id, sc);
       const note = notes.get(t.id);
       const prompt = `${skillBody('builder')}\n\n${builderBrief(text, t.id)}\n${pinsSection(planFile, t.id)}`
         + (note === undefined ? '' : `\n## Last attempt\n\n${fence(note)}`);
-      launches.push({ id: t.id, seat: picked.seat, level: t.level, dir: sc.dir, prompt });
+      launches.push({ id: t.id, seat: picked.seat, level: picked.level, dir: sc.dir, prompt });
     }
     if (launches.length === 0) { pending = []; return; }
     const results = await Promise.all(launches.map(async (l) => {
       const at = now();
       const [model, effort] = builders[l.level];
+      const folder = attachmentsRead(root, planId);
       const r = await start({
         prompt: l.prompt, cwd: l.dir, model, effort, role: 'builder',
         seat: { name: l.seat.name, dir: l.seat.dir }, deadlineMs: move.deadlineMs,
+        read: folder,
       });
       return { l, at, r, model, effort };
     }));
@@ -208,6 +222,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       } else if (outcome === 'ok') {
         task.phase = 'built';
         replies.set(l.id, r.text);
+        builtWith.set(l.id, [model, effort]);
       } else {
         task.phase = 'failed';
         addNote(l.id, `the build session ended with ${outcome}`);
@@ -284,7 +299,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
 
   const reviewStep = async (level: number, deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     st.seatsFreeAt = null;
-    const picked = pick();
+    const picked = pick(reviewers, level);
     if (!('seat' in picked)) { st.seatsFreeAt = picked.waitUntil; return; }
     const plan = loadCurrent();
     const idx = plan.checkpoints.findIndex((c) => c.id === cp.id);
@@ -300,15 +315,16 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const shown = filesSection(files, 'The files the diff names, as they stand after the build.', 'Not there any more');
     log(`review of ${cp.id}: files shown ${files.shown.length}, not there ${files.fresh.length}, not shown ${files.left.length}`);
     const said = plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => ({ task: t.id, lines: skipped.get(t.id) ?? [] }));
-    const [model, effort] = reviewers[level];
+    const [model, effort] = reviewers[picked.level];
     const at = now();
     const r = await start({
       prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff, said)}\n${shown}`,
       cwd: work, model, effort, role: 'reviewer', seat: { name: picked.seat.name, dir: picked.seat.dir }, deadlineMs,
+      read: attachmentsRead(root, planId),
     });
     pending = [];
     record(cp.id, '', 'reviewer', picked.seat, model, effort, at, r);
-    reviewLevel = level;
+    reviewLevel = picked.level;
     const outcome = outcomeOf(r);
     if (outcome === 'limited') return;
     const verdict = outcome === 'ok'
@@ -358,7 +374,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const touches = ledgerSummary(read(ledger), planId).touches;
     const levels = tasks.map((t) => {
       const level = st.tasks.find((x) => x.id === t.id)?.level ?? 0;
-      const [m, e] = builders[level];
+      const [m, e] = builtWith.get(t.id) ?? builders[level];
       return `${t.id} ${m}/${e}`;
     });
     const [rm, re] = reviewers[reviewLevel];
@@ -391,7 +407,10 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   };
 
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
-  const replan = async (st: State, cp: Checkpoint, answered?: { question: string; answer: string }): Promise<'restart' | void> => {
+  const replan = async (
+    st: State, cp: Checkpoint, answered?: { question: string; answer: string },
+    replies: { text: string; at: number }[] = [],
+  ): Promise<'restart' | void> => {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
     const text = planText();
@@ -399,17 +418,18 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const top = leads.length - 1;
     for (let level = 0; level <= top; level++) {
       for (;;) {
-        const picked = pick();
+        const picked = pick(leads, level);
         if (!('seat' in picked)) {
           await sleep(Math.max(0, picked.waitUntil - now()));
           continue;
         }
-        const [model, effort] = leads[level];
+        const [model, effort] = leads[picked.level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
+          read: attachmentsRead(root, planId),
         });
         pending = [];
         record(cp.id, '', 'lead', picked.seat, model, effort, at, r);
@@ -459,11 +479,29 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     currentCp = cp.id;
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
     const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0);
+    // The replies unread at the start of this checkpoint. Only the first `all.length` replies are marked read after the lead saw them.
+    const all = readReplies(root, planId);
+    const waiting = unusedReplies(all);
+    const markWaiting = (): void => {
+      if (waiting.length > 0) writeReplies(root, planId, markRepliesUsed(readReplies(root, planId), all.length, now()));
+    };
+    const addReplyNotes = (list: { text: string }[]): void => {
+      for (const task of tasks) for (const r of list) addNote(task.id, `the owner replied: ${r.text}`);
+    };
     if (opts.answered !== undefined && !answerUsed) {
       answerUsed = true;
       log(`${cp.id} re-plan answer`);
-      if ((await replan(st, cp, opts.answered)) === 'restart') continue;
+      const outcome = await replan(st, cp, opts.answered, waiting);
+      markWaiting();
+      if (outcome === 'restart') continue;
       for (const t of tasks) addNote(t.id, `the owner answered: ${opts.answered.answer}`);
+      addReplyNotes(waiting);
+    } else if (waiting.length > 0) {
+      log(`${cp.id} re-plan replies`);
+      const outcome = await replan(st, cp, undefined, waiting);
+      markWaiting();
+      if (outcome === 'restart') continue;
+      addReplyNotes(waiting);
     }
     let step: Step = 'continue';
     while (step === 'continue') {

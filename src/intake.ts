@@ -8,19 +8,22 @@ import { fileURLToPath } from 'node:url';
 import { startSession } from './adapters/claude-code.ts';
 import type { SessionResult } from './adapters/claude-code.ts';
 import { startGoal } from './cmd/start.ts';
+import { attachmentsDir, listImages, readImages, saveImages, withImages } from './attachments.ts';
 import { bodyOf } from './cmd/plan.ts';
 import { fence } from './brief.ts';
+import { choicesOf, directionOf, DIRECTION_SHAPE } from './direction.ts';
+import type { Choice } from './direction.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { append, ledgerFile, read } from './ledger.ts';
 import type { Start } from './run.ts';
 import { readRepos, sameRepo } from './repos.ts';
-import { loadSeats, pickSeat, seatFile } from './seats.ts';
+import { limitLine, loadSeats, pickModel, seatFile } from './seats.ts';
 import type { Seat } from './seats.ts';
 
 export type IntakeAction = 'list' | 'new' | 'yes' | 'cancel';
 export type IntakeState = 'running' | 'waiting' | 'writing' | 'started' | 'failed';
-export interface Intake { id: string; repo: string; idea: string; state: IntakeState; direction: string | null; answer: string | null; plans: string[]; error: string | null; at: number }
+export interface Intake { id: string; repo: string; idea: string; state: IntakeState; direction: string | null; answer: string | null; choices?: Choice[]; plans: string[]; error: string | null; at: number }
 export interface IntakeRepo { path: string; name: string }
 export type IntakeReply =
   | { ok: true; repos: IntakeRepo[]; intakes: Intake[] }
@@ -35,17 +38,24 @@ export const MAX_IDEA = 8000;
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_GOALS = 9;
-const HOUR_MS = 60 * 60 * 1000;
 const STATES: readonly string[] = ['running', 'waiting', 'writing', 'started', 'failed'];
 const BOARD_FIRST = [
-  'This session runs for the board, not in a terminal. It replaces step 3 and the rule about a human who is not there: there is no start command, and no command is run.',
-  'Do step 1 only, and reply with the direction under its six heads (Goal, In, Out, Works when, Parts, Open points) and nothing else.',
+  'This session runs for the board, not in a terminal. It replaces step 3 and the rule about a human who is not there: there is no start command, no command is run, and no file is written.',
+  'Do step 1 only.',
+  'Write the direction in English, whatever language the idea is in.',
+  'Reply with the direction as one fenced block with the info word json, and nothing else.',
   'The owner answers with a yes, a correction or a cancel, and a later session gets that answer.',
+  'A line `Image: <path>` in the idea names a screenshot of the owner: read that file with Read.',
+  '## Direction shape',
+  '',
+  ...DIRECTION_SHAPE,
 ];
 const BOARD_GOALS = [
   "Step 1 is done. Change the direction by the owner's correction when there is one, and go on with step 2.",
   'Reply with one fenced block with the info word json, holding the goals as a list of strings in build order, and nothing else.',
   'Run no command: Selfwind writes each goal down.',
+  'Leave the `Image: ` lines out of the goals: Selfwind adds the images of the idea to each goal.',
+  "Put each of the owner's choices into its goal as `Owner choice: <the question> <the option>.`, and each open point the owner did not pick as `Open point for the planner: <the point>.`",
 ];
 
 const running = new Set<Promise<void>>();
@@ -78,6 +88,12 @@ function writeRaw(home: string, list: unknown[]): void {
   renameSync(tmp, file);
 }
 
+function isChoice(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const c = value as Record<string, unknown>;
+  return typeof c.question === 'string' && typeof c.option === 'string';
+}
+
 function isIntake(value: unknown): value is Intake {
   if (typeof value !== 'object' || value === null) return false;
   const r = value as Record<string, unknown>;
@@ -85,6 +101,7 @@ function isIntake(value: unknown): value is Intake {
     && typeof r.state === 'string' && STATES.includes(r.state)
     && (r.direction === null || typeof r.direction === 'string')
     && (r.answer === null || typeof r.answer === 'string')
+    && (r.choices === undefined || (Array.isArray(r.choices) && r.choices.every(isChoice)))
     && (r.error === null || typeof r.error === 'string')
     && Array.isArray(r.plans) && r.plans.every((p) => typeof p === 'string')
     && typeof r.at === 'number';
@@ -144,7 +161,7 @@ export function boardOpening(root: string, idea: string): string {
   return `${skillText()}\n\n${[...briefOf(root, idea), '## On the board', '', ...BOARD_FIRST].join('\n')}\n`;
 }
 
-export function goalsPrompt(root: string, idea: string, direction: string, answer: string | null): string {
+export function goalsPrompt(root: string, idea: string, direction: string, answer: string | null, choices: Choice[] = []): string {
   const owner = answer === null ? 'Yes.' : `A correction, which is a yes to the corrected direction:\n\n${fence(answer)}`;
   const parts = [
     ...briefOf(root, idea),
@@ -156,6 +173,7 @@ export function goalsPrompt(root: string, idea: string, direction: string, answe
     '',
     owner,
     '',
+    ...(choices.length > 0 ? ["## The owner's choices", '', ...choices.map((c) => `- ${c.question} Picked: ${c.option}`), ''] : []),
     '## On the board',
     '',
     ...BOARD_GOALS,
@@ -233,17 +251,18 @@ function waitFor(d: IntakeResolved, ms: number): Promise<void> {
 // One intake session on a free seat, as carry runs a plan session. 'aborted' when the signal ends it first.
 async function runSession(root: string, id: string, prompt: string, d: IntakeResolved): Promise<SessionResult | 'aborted'> {
   const config = configOf(root);
-  const [model, effort] = modelsOf(config, 'intake')[0];
+  const models = modelsOf(config, 'intake');
   const ledger = ledgerFile(root);
   for (;;) {
     if (d.signal?.aborted) return 'aborted';
-    let picked = pickSeat(d.seats, read(ledger), d.now(), config.window_ms);
+    let picked = pickModel(d.seats, read(ledger), d.now(), config.window_ms, models, 0);
     while (!('seat' in picked)) {
       await waitFor(d, Math.max(0, picked.waitUntil - d.now()));
       if (d.signal?.aborted) return 'aborted';
-      picked = pickSeat(d.seats, read(ledger), d.now(), config.window_ms);
+      picked = pickModel(d.seats, read(ledger), d.now(), config.window_ms, models, 0);
     }
     const seat = picked.seat;
+    const [model, effort] = models[picked.level];
     const at = d.now();
     const r = await d.start({ prompt, cwd: root, model, effort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: config.deadlines.plan, signal: d.signal });
     const u = r.usage;
@@ -252,7 +271,7 @@ async function runSession(root: string, id: string, prompt: string, d: IntakeRes
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
     });
     if (!r.limited) return r;
-    append(ledger, { kind: 'limit', at: d.now(), seat: seat.name, until: r.resetAt ?? d.now() + HOUR_MS });
+    append(ledger, limitLine(seat.name, model, r, d.now()));
   }
 }
 
@@ -269,23 +288,41 @@ function settle(home: string, root: string, id: string, fields: Partial<Intake>,
   return next;
 }
 
+// The direction of an idea: one session, and one more when its reply does not pass the check.
 async function direction(home: string, root: string, id: string, idea: string, d: IntakeResolved): Promise<void> {
-  const r = await runSession(root, id, boardOpening(root, idea), d);
-  if (r === 'aborted' || d.signal?.aborted) return;
-  if (!r.ok) {
-    settle(home, root, id, { state: 'failed', error: `the intake session ended with ${outcomeOf(r)}` }, d);
+  const prompt = boardOpening(root, idea);
+  const first = await runSession(root, id, prompt, d);
+  if (first === 'aborted' || d.signal?.aborted) return;
+  if (!first.ok) {
+    settle(home, root, id, { state: 'failed', error: `the intake session ended with ${outcomeOf(first)}` }, d);
     return;
   }
-  const text = r.text.trim();
-  if (text === '') {
-    settle(home, root, id, { state: 'failed', error: 'the intake session gave no direction' }, d);
-    return;
+  let got = directionOf(first.text);
+  if ('error' in got) {
+    const again = await runSession(root, id, `${prompt}\n## Your last reply\n\nIt did not pass the check: ${got.error}\n\nReply again with the whole direction in one fenced block with the info word json, and nothing else.\n`, d);
+    if (again === 'aborted' || d.signal?.aborted) return;
+    if (!again.ok) {
+      settle(home, root, id, { state: 'failed', error: `the intake session ended with ${outcomeOf(again)}` }, d);
+      return;
+    }
+    got = directionOf(again.text);
+    if ('error' in got) {
+      settle(home, root, id, { state: 'failed', error: `the direction does not pass the check: ${got.error}` }, d);
+      return;
+    }
   }
-  settle(home, root, id, { state: 'waiting', direction: text, error: null }, d);
+  settle(home, root, id, { state: 'waiting', direction: JSON.stringify(got.direction), error: null }, d);
+}
+
+// The full paths of the images an intake kept under its folder.
+function intakeImages(rec: Intake): string[] {
+  const id = `intake-${rec.id}`;
+  const dir = attachmentsDir(rec.repo, id);
+  return listImages(rec.repo, id).map((name) => join(dir, name));
 }
 
 async function goals(home: string, root: string, rec: Intake, d: IntakeResolved): Promise<void> {
-  const prompt = goalsPrompt(root, rec.idea, rec.direction ?? '', rec.answer);
+  const prompt = goalsPrompt(root, rec.idea, rec.direction ?? '', rec.answer, rec.choices ?? []);
   const r = await runSession(root, rec.id, prompt, d);
   if (r === 'aborted' || d.signal?.aborted) return;
   if (readIntakes(home).every((x) => x.id !== rec.id)) {
@@ -302,9 +339,10 @@ async function goals(home: string, root: string, rec: Intake, d: IntakeResolved)
     return;
   }
   const plans: string[] = [];
+  const images = intakeImages(rec);
   for (const goal of got.goals) {
     try {
-      plans.push((await startGoal({ root, goal })).plan);
+      plans.push((await startGoal({ root, goal, images })).plan);
     } catch (e) {
       settle(home, root, rec.id, { state: 'failed', error: (e as Error).message, plans }, d);
       return;
@@ -345,6 +383,23 @@ function strings(body: unknown, required: string[], optional: string[] = []): Re
   return out;
 }
 
+// Takes the picks out of a yes, so that the rest is checked alone.
+function withoutChoices(body: unknown): { rest: unknown; picks: unknown } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { rest: body, picks: undefined };
+  const { choices, ...rest } = body as Record<string, unknown>;
+  return { rest, picks: choices };
+}
+
+// The owner's picks as choices of the stored direction. No picks give an empty list.
+function choicesFor(rec: Intake, picks: unknown): Choice[] {
+  if (picks === undefined || (Array.isArray(picks) && picks.length === 0)) return [];
+  const got = directionOf(rec.direction ?? '');
+  if ('error' in got || !got.direction.openPoints?.length) throw new Refusal('the direction has no open points');
+  const picked = choicesOf(got.direction, picks);
+  if ('error' in picked) throw new Refusal(picked.error);
+  return picked.choices;
+}
+
 function textOf(text: string, label: string): string {
   const trimmed = text.trim();
   if (trimmed === '') throw new Refusal(`the ${label} is empty`);
@@ -364,14 +419,20 @@ export async function boardIntake(home: string, action: IntakeAction, body: unkn
       };
     }
     if (action === 'new') {
-      const f = strings(body, ['repo', 'idea']);
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new Refusal('the body is not a JSON object');
+      const { images: rawImages, ...rest } = body as Record<string, unknown>;
+      const f = strings(rest, ['repo', 'idea']);
+      const images = readImages(rawImages);
       const d = intakeDeps(home, deps);
-      const idea = textOf(f.idea, 'idea');
+      const typed = textOf(f.idea, 'idea');
       const listed = readRepos(home).find((r) => sameRepo(r.path, f.repo));
       if (listed === undefined) throw new Refusal(`not a listed repo: ${f.repo}`);
       configOf(listed.path);
+      const id = randomBytes(6).toString('hex');
+      const paths = images.length > 0 ? saveImages(listed.path, `intake-${id}`, 'idea', images) : [];
+      const idea = withImages(typed, paths);
       const rec: Intake = {
-        id: randomBytes(6).toString('hex'), repo: listed.path, idea, state: 'running',
+        id, repo: listed.path, idea, state: 'running',
         direction: null, answer: null, plans: [], error: null, at: d.now(),
       };
       mutate(home, (list) => { list.push(rec); });
@@ -379,13 +440,15 @@ export async function boardIntake(home: string, action: IntakeAction, body: unkn
       return { ok: true, intake: rec };
     }
     if (action === 'yes') {
-      const f = strings(body, ['id'], ['correction']);
+      const { rest, picks } = withoutChoices(body);
+      const f = strings(rest, ['id'], ['correction']);
       const d = intakeDeps(home, deps);
       const rec = readIntakes(home).find((x) => x.id === f.id);
       if (rec === undefined) throw new Refusal(`no intake ${f.id}`);
       if (rec.state !== 'waiting') throw new Refusal(`the intake ${f.id} does not wait for a yes`);
       const answer = f.correction === undefined ? null : textOf(f.correction, 'correction');
-      const next = patchRecord(home, rec.id, { state: 'writing', answer, error: null });
+      const choices = choicesFor(rec, picks);
+      const next = patchRecord(home, rec.id, { state: 'writing', answer, choices, error: null });
       if (next === null) throw new Refusal(`no intake ${f.id}`);
       background(d, rec.repo, rec.id, () => goals(home, rec.repo, next, d));
       return { ok: true, intake: next };

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
-import { startBoard, MAX_BODY } from '../src/boardserver.ts';
+import { startBoard, MAX_BODY, MAX_IMAGE_BODY } from '../src/boardserver.ts';
 import type { BoardServer, PlanReply } from '../src/boardserver.ts';
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -589,7 +589,8 @@ test('server intake guard: a post to an intake route without the page token or o
   try {
     for (const route of INTAKE_ROUTES) {
       for (const c of cases) {
-        const r = await postTo(port, `/intake/${route}`, c.headers, c.body ?? '{}');
+        const body = route === 'new' && c.name === 'too large body' ? 'x'.repeat(MAX_IMAGE_BODY + 1) : c.body ?? '{}';
+        const r = await postTo(port, `/intake/${route}`, c.headers, body);
         assert.equal(r.status, c.status, `${route}: ${c.name}`);
         assert.deepEqual(JSON.parse(r.body), { ok: false, reason: c.reason }, `${route}: ${c.name}`);
         assertAnswerHeaders(r);
@@ -664,6 +665,43 @@ test('server attach routes: each attach route reaches the handler with its actio
   }
 });
 
+test('server one refresh: changes during a refresh never run beside it, and the last text reaches the stream', async () => {
+  let text = 'v0';
+  let now = 0;
+  let peak = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async (f) => {
+      now++;
+      peak = Math.max(peak, now);
+      const t = text;
+      try { await pause(300); return `${t}|${f}`; } finally { now--; }
+    },
+  });
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events?repo=x`);
+    assert.equal(await s.next(3000), 'v0|x');
+    for (let i = 1; i <= 20; i++) {
+      text = `v${i}`;
+      board.changed();
+      await pause(50);
+    }
+    await pause(1500);
+    assert.equal(peak, 1);
+    let last: string | null = null;
+    for (;;) {
+      const ev = await s.next(300);
+      if (ev === null) break;
+      last = ev;
+    }
+    assert.equal(last, 'v20|x');
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+});
+
 test('server attach guard: a post to an attach route without the page token or origin, or with a body that is not JSON, never reaches the attach handler; GET gives 405; without attach both paths give 404', async () => {
   let calls = 0;
   const board = await startBoard({ port: 0, page: () => '', fragment: async () => '', attach: async () => { calls++; return { ok: true }; } });
@@ -705,5 +743,178 @@ test('server attach guard: a post to an attach route without the page token or o
     }
   } finally {
     await plain.close();
+  }
+});
+
+test('server shared fragment: two board requests for one filter at once share one call, and another filter gets its own', async () => {
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, page: () => '',
+    fragment: async (f) => { calls++; await pause(300); return `f:${f}`; },
+  });
+  try {
+    const [x, y] = await Promise.all([fetch(`${board.url}board?repo=a`), fetch(`${board.url}board?repo=a`)]);
+    const bx = await x.text();
+    const by = await y.text();
+    assert.equal(calls, 1);
+    assert.equal(bx, 'f:a');
+    assert.equal(by, bx);
+    await Promise.all([
+      fetch(`${board.url}board?repo=a`).then((r) => r.text()),
+      fetch(`${board.url}board?repo=b`).then((r) => r.text()),
+    ]);
+    assert.equal(calls, 3);
+  } finally {
+    await board.close();
+  }
+});
+
+test('server shared stream: a first push and a refresh share the call in flight for their filter with the board requests', async () => {
+  let text = 'one';
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async (f) => { calls++; const t = text; await pause(300); return `${t}|${f}`; },
+  });
+  let a: Opened | undefined;
+  let b: Opened | undefined;
+  try {
+    const [sa, sb, body] = await Promise.all([
+      openStream(`${board.url}events?repo=a`),
+      openStream(`${board.url}events?repo=a`),
+      fetch(`${board.url}board?repo=a`).then((r) => r.text()),
+    ]);
+    a = sa;
+    b = sb;
+    assert.equal(calls, 1);
+    assert.equal(await a.next(3000), 'one|a');
+    assert.equal(await b.next(3000), 'one|a');
+    assert.equal(body, 'one|a');
+
+    text = 'two';
+    const before = calls;
+    board.changed();
+    await pause(150);
+    const fresh = await fetch(`${board.url}board?repo=a`).then((r) => r.text());
+    assert.equal(fresh, 'two|a');
+    assert.equal(calls, before + 1);
+    assert.equal(await a.next(3000), 'two|a');
+    assert.equal(await b.next(3000), 'two|a');
+  } finally {
+    a?.abort();
+    b?.abort();
+    await board.close();
+  }
+});
+
+test('server change fresh: a board request after a change never gets a fragment started before it', async () => {
+  let text = 'old';
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 10000, page: () => '',
+    fragment: async (f) => { calls++; const t = text; await pause(300); return `${t}|${f}`; },
+  });
+  try {
+    const first = fetch(`${board.url}board?repo=a`).then((r) => r.text());
+    await pause(50);
+    text = 'new';
+    board.changed();
+    const second = await fetch(`${board.url}board?repo=a`).then((r) => r.text());
+    assert.equal(await first, 'old|a');
+    assert.equal(second, 'new|a');
+    assert.equal(calls, 2);
+  } finally {
+    await board.close();
+  }
+});
+
+test('server close refresh: a close during a refresh starts no next one', async () => {
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async () => { calls++; await pause(300); return 'x'; },
+  });
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'x');
+    board.changed();
+    await pause(100);
+    board.changed();
+    await board.close();
+    await pause(600);
+    assert.equal(calls, 2);
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+});
+
+test('ticket reply route: POST /reply runs the reply handler behind the guard of the board page', async () => {
+  const bodies: unknown[] = [];
+  const board = await startBoard({
+    port: 0, page: (token) => token, fragment: async () => '',
+    reply: async (body) => { bodies.push(body); return { ok: true }; },
+  });
+  const port = Number(new URL(board.url).port);
+  const body = JSON.stringify({ repo: 'r', plan: 'p', text: 'x' });
+  try {
+    const ok = await raw(port, 'POST', '/reply', { ...good(port, board.token), 'content-length': String(Buffer.byteLength(body)) }, body);
+    assert.equal(ok.status, 200, ok.body);
+    assert.deepEqual(bodies, [JSON.parse(body)]);
+
+    const refused = await raw(port, 'POST', '/reply', { ...good(port, 'wrong'), 'content-length': String(Buffer.byteLength(body)) }, body);
+    assert.equal(refused.status, 403);
+    assert.equal(bodies.length, 1);
+
+    const get = await raw(port, 'GET', '/reply', {});
+    assert.equal(get.status, 405);
+  } finally {
+    await board.close();
+  }
+});
+
+test('board image body: POST /reply and POST /intake/new take a body over MAX_BODY up to MAX_IMAGE_BODY, and POST /answer still gives 413 over MAX_BODY', async () => {
+  const ok = async () => ({ ok: true });
+  const board = await startBoard({ port: 0, page: () => '', fragment: async () => '', answer: ok, reply: ok, intake: async () => ({ ok: true }) });
+  const port = Number(new URL(board.url).port);
+  const t = board.token;
+  const padded = (size: number): string => {
+    const head = '{"p":"';
+    const tail = '"}';
+    return `${head}${'x'.repeat(size - head.length - tail.length)}${tail}`;
+  };
+  try {
+    for (const path of ['/reply', '/intake/new']) {
+      assert.equal((await postTo(port, path, good(port, t), padded(MAX_BODY + 1))).status, 200, path);
+      assert.equal((await postTo(port, path, good(port, t), padded(MAX_IMAGE_BODY + 1))).status, 413, path);
+    }
+    assert.equal((await postAnswer(port, good(port, t), padded(MAX_BODY + 1))).status, 413);
+  } finally {
+    await board.close();
+  }
+});
+
+test('board image route: GET /attachment hands repo, id and name to its handler and sends the bytes with the type, no-store and nosniff, and POST /attachment is 405', async () => {
+  const seen: unknown[] = [];
+  const bytes = Buffer.from('a picture');
+  const board = await startBoard({
+    port: 0, page: () => '', fragment: async () => '',
+    attachment: async (repo, id, name) => { seen.push([repo, id, name]); return { status: 200, type: 'image/png', body: bytes }; },
+  });
+  const port = Number(new URL(board.url).port);
+  try {
+    const r = await raw(port, 'GET', '/attachment?repo=R&id=g-goal&name=goal-1.png', { host: `127.0.0.1:${port}` });
+    assert.equal(r.status, 200);
+    assert.deepEqual(seen, [['R', 'g-goal', 'goal-1.png']]);
+    assert.equal(r.headers['content-type'], 'image/png');
+    assert.equal(r.headers['cache-control'], 'no-store');
+    assert.equal(r.headers['x-content-type-options'], 'nosniff');
+    assert.equal(r.body, bytes.toString('utf8'));
+    const post = await raw(port, 'POST', '/attachment', { host: `127.0.0.1:${port}`, 'content-length': '0' });
+    assert.equal(post.status, 405);
+    assert.equal(seen.length, 1);
+  } finally {
+    await board.close();
   }
 });

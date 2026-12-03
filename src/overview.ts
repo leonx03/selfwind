@@ -1,20 +1,36 @@
 // The overview over every repo on the list: who runs, what is building, what is open.
 import os from 'node:os';
 import { endpointName, knock } from './endpoint.ts';
-import { inspect, readRepos } from './repos.ts';
+import { inspect, inspectAsync, readRepos } from './repos.ts';
 import type { Repo } from './repos.ts';
-import { statusOf } from './status.ts';
+import { statusOf, statusOfAsync } from './status.ts';
 import type { PlanStatus } from './status.ts';
 
 export interface RepoView { repo: Repo; branch: string | null; error: string | null; plans: PlanStatus[] }
 export interface Overview { daemon: string | null; builder: string | null; repos: RepoView[] }
+
+// The plans a repo view shows: every plan that is not shipped.
+function notShipped(plans: PlanStatus[]): PlanStatus[] {
+  return plans.filter((p) => p.state !== 'Shipped');
+}
 
 // What one repo shows: the branch that is checked out there and its plans that are not shipped.
 export function viewRepo(repo: Repo): RepoView {
   const seen = inspect(repo.path);
   if ('error' in seen) return { repo, branch: null, error: seen.error, plans: [] };
   try {
-    return { repo, branch: seen.branch, error: null, plans: statusOf(repo.path).filter((p) => p.state !== 'Shipped') };
+    return { repo, branch: seen.branch, error: null, plans: notShipped(statusOf(repo.path)) };
+  } catch (e) {
+    return { repo, branch: seen.branch, error: (e as Error).message, plans: [] };
+  }
+}
+
+// The same view, read without blocking the event loop.
+export async function viewRepoAsync(repo: Repo): Promise<RepoView> {
+  const seen = await inspectAsync(repo.path);
+  if ('error' in seen) return { repo, branch: null, error: seen.error, plans: [] };
+  try {
+    return { repo, branch: seen.branch, error: null, plans: notShipped(await statusOfAsync(repo.path)) };
   } catch (e) {
     return { repo, branch: seen.branch, error: (e as Error).message, plans: [] };
   }

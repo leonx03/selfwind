@@ -63,6 +63,19 @@ async function main(): Promise<void> {
     case 'limit-no-reset':
       reply({ ...base, subtype: 'error', is_error: true, api_error_status: 429, result: LIMIT_NO_RESET, usage: {} }, 1);
       break;
+    case 'limit-model':
+      reply({ ...base, subtype: 'error', is_error: true, api_error_status: 429, result: "You've hit your Opus limit · resets 3:45pm", usage: {} }, 1);
+      break;
+    case 'limit-event-model':
+      lines([
+        { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 4102444800, rateLimitType: 'seven_day_opus' } },
+        { ...base, subtype: 'error', is_error: true, api_error_status: 429, result: LIMIT_TEXT, usage: {} },
+      ], 1);
+      break;
+    case 'limit-plain-model':
+      process.stdout.write("You've hit your Fable limit");
+      process.exitCode = 1;
+      break;
     case 'stream':
       lines([INIT, SAID, limitEvent({ five_hour: FIVE, seven_day: SEVEN }), done], 0);
       break;
