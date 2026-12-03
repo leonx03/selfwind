@@ -15,6 +15,7 @@ import type { Seat } from '../src/seats.ts';
 import { statusOf } from '../src/status.ts';
 import { BUSY, holderLine, queueAll, summary as queueSummary } from '../src/cmd/queue.ts';
 import type { Deps } from '../src/cmd/start.ts';
+import { startGoal } from '../src/cmd/start.ts';
 import { claim, endpointName, knock } from '../src/endpoint.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -660,4 +661,70 @@ test('selfwind with no arguments lists the new summary of queue', () => {
     removeDir(home);
     removeDir(empty);
   }
+});
+
+// The same plan as planFor, titled as a bug. Its checkpoint is k1: a task and a checkpoint may not share an id.
+function bug(task: string): string {
+  return planFor(task)
+    .replace(`# Plan ${task}`, `# Bug: ${task}`)
+    .replace('"id": "c1",\n    "title": "Checkpoint c1"', '"id": "k1",\n    "title": "Checkpoint c1"')
+    .replace('"checkpoint": "c1"', '"checkpoint": "k1"');
+}
+
+test('priority queue first: high bugs go before every feature, and each group keeps its order', async () => {
+  const s = settings();
+  const files = {
+    ...s.files,
+    'plans/0001-a.md': planFor('a1'),
+    'plans/0002-b.md': bug('b1'),
+    'plans/0003-c.md': bug('c1'),
+    'plans/0003-c.priority': 'high\n',
+    'plans/0004-d.md': bug('d1'),
+    'plans/0004-d.priority': 'high\n',
+  };
+  await withRepo(files, async (root) => {
+    assert.deepEqual(statusOf(root).map((p) => p.id), ['0003-c', '0004-d', '0001-a', '0002-b']);
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await queueAll({ root, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, [
+      { plan: '0003-c', state: 'shipped' },
+      { plan: '0004-d', state: 'shipped' },
+      { plan: '0001-a', state: 'shipped' },
+      { plan: '0002-b', state: 'shipped' },
+    ]);
+    assert.deepEqual(builderCalls(h).map((c) => c.task), ['c1', 'd1', 'a1', 'b1']);
+  });
+});
+
+test('priority queue next: a high bug started during a build is carried right after it, before the waiting feature', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/0001-a.md': planFor('a1'), 'plans/0002-b.md': planFor('b1') }, async (root) => {
+    // The bug's plan: the builder pins `reproduce`, as the lead's plan says.
+    const bugC = bug('c1').replace('"id": "c1-run"', '"id": "reproduce"');
+    const h = harness([bugC], (c) => {
+      if (c.task !== 'c1') return buildOk(c);
+      writeBuild(c.cwd, 'c1', moduleSource(1));
+      return reply(json([{ id: 'reproduce', find: 'return 1;', replace: 'return 2;' }]));
+    });
+    const inner = h.start;
+    let bugId = '';
+    // A bug is started while the build of a1 runs.
+    const start: Start = async (o) => {
+      if (o.role === 'builder' && bugId === '' && /# Builder brief: a1(\s|$)/.test(o.prompt)) {
+        bugId = (await startGoal({ root, goal: 'Bug: c1 returns two. Priority: high.' })).plan;
+      }
+      return inner(o);
+    };
+    const lines: string[] = [];
+    const result = await queueAll({ root, ...depsOf({ ...h, start }, s.config, lines) });
+    assert.deepEqual(result, [
+      { plan: '0001-a', state: 'shipped' },
+      { plan: bugId, state: 'shipped' },
+      { plan: '0002-b', state: 'shipped' },
+    ]);
+    const tasks = builderCalls(h).map((c) => c.task);
+    assert.ok(tasks.lastIndexOf('a1') < tasks.indexOf('c1'), tasks.join(','));
+    assert.ok(tasks.lastIndexOf('c1') < tasks.indexOf('b1'), tasks.join(','));
+  });
 });
