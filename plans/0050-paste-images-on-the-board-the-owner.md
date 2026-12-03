@@ -124,13 +124,15 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `guarded(handle, refresh)` checks origin, token and JSON type.
   - It reads the body up to `MAX_BODY` (65536) and gives 413 above that.
   - Routes: `POST /answer`, `POST /reply`, `POST /intake/<action>` and `GET /plan`. `send` writes a string body.
+  - The existing test `server intake guard` in `test/boardserver.test.ts` posts `MAX_BODY + 1` bytes to every intake route, `new` included, and wants 413.
 - **`boardReply` (`src/boardreply.ts`).**
   - It checks the exact keys `repo`, `plan` and `text`, then the plan id, the repo list and the plan state.
-  - It calls `addReply(root, plan, text, now())` (`src/replies.ts`), which trims the text and throws `a reply needs a text` on a blank one.
+  - It calls `addReply(root, plan, text, now())` (`src/replies.ts`), which trims the text and throws `a reply needs a text` on a blank one. It throws `cannot read <file>: …` when the replies file of the plan (`repliesFile(plan)`) holds no valid list.
   - Then it calls `wake()`.
 - **The intake (`src/intake.ts`).**
   - `boardIntake(home, 'new', body)` checks `strings(body, ['repo', 'idea'])`, which refuses an unknown key. It checks the idea with `textOf` (at most `MAX_IDEA` characters).
   - It then writes a record with a random hex `id` and starts the direction session with the repo root as `cwd`.
+  - The prompt of the direction session ends with `BOARD_FIRST`; the prompt of the goals session holds `BOARD_GOALS`. The existing tests read the prompt a fake session got from its calls.
   - `goals()` writes each goal with `startGoal({ root, goal })`.
   - Goals from `goalsOf` are single-line strings.
 - **`startGoal` (`src/cmd/start.ts`)** trims the goal, picks the plan id with `planIdFor(root, goal)`, and writes `plans/<id>.goal.txt`.
@@ -143,6 +145,8 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `postJson(path, body)` posts JSON with the token.
   - `boardRig()` in `test/board.test.ts` runs `SCRIPT` in a VM with fake elements. An unknown id gives `null`.
   - The existing test `ticket reply box` checks the posted body deep-equals `{ repo, plan, text }`.
+  - The existing tests `board panel` and `board below` assert the whole `<aside id="plan" …>…</aside>` line, Reply box included, exactly.
+- **The builder skill.** The existing test `builder skill: the file is this text, line for line` in `test/builder-skill.test.ts` holds the whole of `skills/builder/SKILL.md` as a list of lines.
 - **Sessions.**
   - `startSession` in `src/adapters/claude-code.ts` passes `--settings` from `settingsFor(role, seatDir)`. That is `{ permissions: { deny } }`, plus `allow: ['Bash']` for a builder. `toRulePath` turns an absolute path into the `//` form of a rule.
   - `Start` in `src/run.ts` is the type of every session start.
@@ -171,20 +175,22 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 - `export function attachmentsDir(root: string, id: string): string`
   - It returns `resolve(root, '.selfwind', 'attachments', id)`.
   - It throws `invalid plan id: <id>` for an id that does not match `^[a-z0-9][a-z0-9.-]*$`.
-- `export function readImages(value: unknown): Image[]` checks the `images` field of a request. `undefined` gives `[]`. Otherwise it throws with the first reason, never naming the data:
-  - not a list, or more than 5 items: `images must be a list of at most 5 images`;
-  - an item that is not an object with exactly the string keys `type` and `data`: `image <n> must hold exactly type and data`;
-  - a type outside `IMAGE_TYPES`: `image <n> is not png, jpeg or webp`;
-  - data that is not strict base64 (`^[A-Za-z0-9+/]*={0,2}$` with a length that is a multiple of 4): `image <n> is not base64`;
-  - data longer than the base64 of 5 MB, or decoded bytes over `MAX_IMAGE_BYTES`: `image <n> is larger than 5 MB`. The length is checked before decoding;
-  - no bytes, or first bytes that do not match the type (png signature; jpeg `FF D8 FF`; webp `RIFF` at 0 and `WEBP` at 8): `image <n> does not match its type`.
+- `export function readImages(value: unknown): Image[]` checks the `images` field of a request. `undefined` gives `[]`. Otherwise it throws with the first reason, never naming the data. The checks run in this order:
+  1. not a list, or more than 5 items: `images must be a list of at most 5 images`;
+  2. an item that is not an object with exactly the string keys `type` and `data`: `image <n> must hold exactly type and data`;
+  3. a type outside `IMAGE_TYPES`: `image <n> is not png, jpeg or webp`;
+  4. data longer than `4 * Math.ceil(MAX_IMAGE_BYTES / 3)` characters: `image <n> is larger than 5 MB`. This length check comes before the base64 check, so a long string is never scanned or decoded;
+  5. data that is not strict base64 (`^[A-Za-z0-9+/]*={0,2}$` with a length that is a multiple of 4): `image <n> is not base64`;
+  6. decoded bytes over `MAX_IMAGE_BYTES`: `image <n> is larger than 5 MB`;
+  7. no bytes, or first bytes that do not match the type (png signature; jpeg `FF D8 FF`; webp `RIFF` at 0 and `WEBP` at 8): `image <n> does not match its type`.
   - `<n>` counts from 1.
 - `export function saveImages(root: string, id: string, prefix: string, images: Image[]): string[]`
-  - `prefix` matches `^(goal|idea|reply-\d+)$`, else it throws.
+  - `prefix` matches `^(goal|idea|reply-\d+)$`, else it throws before it writes anything.
   - It makes `.selfwind/attachments/` with a file `.gitignore` holding `*\n` (written when missing), then the folder of the id.
   - It writes each image as `<prefix>-<n>.<ext>` with the flag `wx`, so it never writes over a file.
+  - When a write throws, it removes the images it wrote in this call, keeps every file that was there before, and throws again.
   - It returns the absolute paths in order.
-- `export function copyImages(root: string, id: string, prefix: string, from: string[]): string[]`. It works like `saveImages`, with the bytes read from the given paths and the extension taken from each source name.
+- `export function copyImages(root: string, id: string, prefix: string, from: string[]): string[]`. It works like `saveImages`, prefix check and undo included, with the bytes read from the given paths and the extension taken from each source name.
 - `export function listImages(root: string, id: string): string[]`. These are the names in the folder of the id that match `^(goal|idea|reply-\d+)-[1-5]\.(png|jpg|webp)$`, sorted. It gives `[]` without the folder.
 - `export function withImages(text: string, paths: string[]): string`. This is the trimmed text, then an empty line, then one line `Image: <path>` per path. Without paths it is the trimmed text; with a blank text it is the lines only.
 - `export async function boardAttachment(home: string, repo: string | null, id: string | null, name: string | null): Promise<{ status: number; type: string; body: Buffer | string }>`. A refusal is `text/plain; charset=utf-8` with its reason.
@@ -209,19 +215,31 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   3. With images, `saveImages(root, plan, \`reply-${at}\`, images)`.
   4. `addReply(root, plan, withImages(text, paths), at)`.
   5. Then `wake()` as today.
-- **On a throw.** When `saveImages` or `addReply` throws, the files written by this request are removed, and the throw is the reason.
+- **On a throw.** A throw of `saveImages` is the reason; it has already removed what it wrote. When `addReply` throws, the files that `saveImages` returned are removed, and the throw is the reason. No `wake()` runs.
 - **What follows.** A blank text with no image keeps the reason `a reply needs a text`. A blank text with images is kept as the image lines.
 
 **Tests:**
 
 - `test/attachments.test.ts`:
-  - `board image files: the image checks, the names, the copy and the list`. Cover every reason of `readImages`: a sixth image, a gif type, bad base64, too large, empty, and bytes of a png sent as `image/jpeg`. Also cover `saveImages` names and `wx`, `copyImages`, `listImages` ignoring other names, and `withImages` with text, blank text and no paths.
+  - `board image files: the image checks, the names, the copy and the list`. It covers:
+    - every reason of `readImages`: a sixth image, a gif type, bad base64, too large, empty, and bytes of a png sent as `image/jpeg`;
+    - webp: a webp with `WEBP` at 8 is taken, and bytes with `RIFF` at 0 but no `WEBP` at 8, sent as `image/webp`, give `does not match its type`;
+    - the order of the length check: a string of `!` characters one longer than `4 * Math.ceil(MAX_IMAGE_BYTES / 3)` gives `is larger than 5 MB`, not `is not base64`;
+    - the prefixes: `saveImages` and `copyImages` with the prefixes `notes`, `reply-` and `../goal` throw and write no file;
+    - `saveImages` names and `wx`;
+    - the undo: with `goal-2.png` already in the folder, `saveImages` of two images throws, `goal-1.png` is gone, and the old `goal-2.png` still holds its bytes;
+    - `copyImages`, `listImages` ignoring other names, and `withImages` with text, blank text and no paths.
   - `board image gitignore: a saved image is invisible to git in a repo without its own ignore file`. In a temp git repo with no `.gitignore`, after `saveImages`, `git status --porcelain --untracked-files=all` names nothing under `.selfwind/attachments`.
-  - `board image serve: boardAttachment gives the bytes and type of a listed image and refuses a bad id, a name outside the pattern, an unlisted repo and a missing file`. The names `../ledger.jsonl`, `goal-1.gif` and `x.png` give 400.
+  - `board image serve: boardAttachment gives the bytes and type of a listed image and refuses null values, a bad id, a name outside the pattern, an unreadable repo list, an unlisted repo and a missing file`.
+    - A null repo, id or name each gives 400 `the request names repo, id and name`.
+    - The names `../ledger.jsonl`, `goal-1.gif` and `x.png` give 400 `not an image name`.
+    - A repo list file in the temp home that holds `{` gives 404 with a reason that starts with `cannot read the repo list: `.
 - `test/boardreply.test.ts`:
   - `board image reply: a reply with an image keeps it under the attachments folder of the plan and ends its text with the Image line of its full path`. The file has the posted bytes and the name `reply-<at>-1.png`. A reply with a blank text and one image is kept as the line only. `wake` ran once per reply.
   - `board image refused: a reply with a bad image is refused, and writes no image, no reply, no ledger line and no wake`. The cases are a gif, six images, an `images` that is not a list, and an item with an extra key.
+  - `board image cleanup: when addReply throws after the images are saved, the reply is refused with its reason, its images are removed, and wake does not run`. The replies file of the plan (`repliesFile(plan)` under the repo) holds `{` before the post, and the reason starts with `cannot read `.
 - `test/boardserver.test.ts`:
+  - **The one existing test that changes.** In `server intake guard`, the `too large body` case posts `MAX_IMAGE_BODY + 1` bytes to `/intake/new` and still `MAX_BODY + 1` bytes to every other intake route. Import `MAX_IMAGE_BODY` next to `MAX_BODY`. Nothing else in that test changes.
   - `board image body: POST /reply and POST /intake/new take a body over MAX_BODY up to MAX_IMAGE_BODY, and POST /answer still gives 413 over MAX_BODY`.
   - `board image route: GET /attachment hands repo, id and name to its handler and sends the bytes with the type, no-store and nosniff, and POST /attachment is 405`.
 
@@ -234,14 +252,14 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
 - **The page.** In `#reply-form`, after the textarea, add `<div id="reply-thumbs" class="thumbs" hidden></div>`.
 - **`SCRIPT`: `imageBox(area, thumbs, refused)`.** A function the New goal form will reuse in c2. It keeps a list of `{ type, data, url }` and returns `{ images(), clear() }`. `images()` returns the list of `{ type, data }`.
   - **Paste.** `paste` on `area` takes the files of `e.clipboardData.items` whose `kind` is `file`. When one is an image it calls `e.preventDefault()`, so the text paste of a non-image stays as it is.
-  - **Drop.** `dragover` on `area` calls `e.preventDefault()` when files are dragged. `drop` calls `e.preventDefault()` and takes `e.dataTransfer.files`.
+  - **Drop.** `dragover` on `area` calls `e.preventDefault()` when files are dragged (`e.dataTransfer.types` holds `Files`), and not otherwise. `drop` calls `e.preventDefault()` and takes `e.dataTransfer.files`.
   - **Checks**, before a `FileReader` reads anything:
     - a type outside png, jpeg and webp shows `Only png, jpeg or webp images.`;
     - over 5 MB shows `An image is at most 5 MB.`;
     - a sixth shows `At most 5 images per message.`
     - Each shows in `refused`, and that file is not added.
   - **Reading.** `FileReader.readAsDataURL` gives `url`. `data` is the part after the first comma.
-  - **Drawing.** Each image is a `figure.thumb` with an `img` (`src` the data URL, `alt` `Image <n>`) and a `button.thumb-remove` (`type=button`, `aria-label` `Remove image <n>`, text `×`) that removes it. `thumbs.hidden` is true when the list is empty. Text from outside is set as text, never as HTML.
+  - **Drawing.** Each image is a `figure.thumb` with an `img` (`src` the data URL, `alt` `Image <n>`) and a `button.thumb-remove` (`type=button`, `aria-label` `Remove image <n>`, text `×`) that removes it. `thumbs.hidden` is true when the list is empty. Every node is made with `document.createElement`, and every value is set as a property, an attribute or `textContent`; `imageBox` never sets `innerHTML`.
 - **The reply post** stays `postJson('/reply', { repo: asked.repo, plan: asked.id, text: replyText.value, images: … })`. `images` is the list when it is not empty, else `undefined`, so the JSON of a reply without images is what it was.
 - **Clearing.** An ok reply, `select(card)` and `closePanel()` clear the images of the Reply box.
 - **CSS**, from the tokens of `DESIGN.md`:
@@ -271,9 +289,14 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
 
 **Tests:**
 
-- `boardRig()` in `test/board.test.ts` grows `reply-thumbs` and a fake `FileReader` in the VM context. Existing tests pass unchanged.
+- **The two existing tests that change.** `board panel` and `board below` in `test/board.test.ts` assert the whole aside line. In both, the expected line gets `<div id="reply-thumbs" class="thumbs" hidden></div>` between `</textarea>` and `<button type="submit" class="send">`, as the line stands when you build. Nothing else in them changes.
+- `boardRig()` in `test/board.test.ts` grows `reply-thumbs` and a fake `FileReader` in the VM context. Its fake elements record each `innerHTML` they are given. Every other existing test passes unchanged.
 - `test/board.test.ts`:
-  - `board image paste: a pasted png and a dropped jpeg in the Reply box show as thumbnails, the remove button drops one, Send posts the rest as type and data, and an ok reply clears them`. A paste with no image file does not call `preventDefault`.
+  - `board image paste: a pasted png and a dropped jpeg in the Reply box show as thumbnails, the remove button drops one, Send posts the rest as type and data, and an ok reply clears them`. It also checks:
+    - a paste with no image file does not call `preventDefault`;
+    - a `dragover` with files calls `preventDefault`, and one without files does not;
+    - `reply-thumbs` is hidden before the first image, shown with one, and hidden again after the last is removed and after an ok reply;
+    - each thumbnail's `img` has `alt` `Image <n>` and its button the `aria-label` `Remove image <n>`, and `reply-thumbs` and its children never got an `innerHTML`.
   - `board image limits: a gif, a file over 5 MB and a sixth image are refused with their line and add no thumbnail`.
   - `board image design: the Board artboard has the thumbnails in the Reply box, a reply and the goal, and the Components artboard has the thumbnail with its remove button`.
 - `test/boardplan.test.ts`: `board image panel: the goal images stand before the plan text and each reply's images in its item, as links to the full image through /attachment, escaped, and a plan without images has neither`.
@@ -294,7 +317,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`.
   1. `readImages` refuses before anything is written.
   2. The idea is checked by `textOf` as typed.
   3. With images, `saveImages(listed.path, \`intake-${id}\`, 'idea', images)`. The record's `idea` is `withImages(idea, paths)`.
-  4. On a throw of `saveImages`, the written files are removed and the request is refused with nothing in `intake.json`.
+  4. A throw of `saveImages` (which removes what it wrote) refuses the request with its reason, and nothing is added to `intake.json`.
 - **`goals`.** The images of the intake are the paths of `listImages(rec.repo, \`intake-${rec.id}\`)` in their folder. Each goal is written with `startGoal({ root, goal, images })`.
 - **The briefs.**
   - `BOARD_FIRST` gets one more line: ``A line `Image: <path>` in the idea names a screenshot of the owner: read that file with Read.``
@@ -316,10 +339,16 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`.
 **Tests:**
 
 - `test/intake.test.ts`:
-  - `board image new idea: an idea with an image keeps it under the intake folder and the record's idea ends with its Image line, and a bad image is refused with no record and no file`.
+  - `board image new idea: an idea with an image keeps it under the intake folder and the record's idea ends with its Image line, and a bad image, an unknown key or a failed save is refused with no record and no file`.
+    - A body with `repo`, `idea`, a good `images` and one more key `x` is refused with the reason of `strings`.
+    - With `.selfwind/attachments` in the repo made a plain file before the post, the request is refused, `intake.json` holds no new record, and no image file exists.
   - `board image goals: each goal written from an intake with images gets them in its own plan folder and its goal file`. The fake goals session gives two goals.
+  - `board image briefs: the prompt of the direction session holds the Image line of BOARD_FIRST and the prompt of the goals session holds the Image line of BOARD_GOALS`. Read both prompts from the calls of the fake session.
 - `test/start.test.ts`: `board image goal file: startGoal with images copies them as goal-1 and goal-2 into the plan's attachments folder and writes the goal file once with the Image lines, and without images writes the goal as before`.
-- `test/board.test.ts`: `board image new goal: a pasted png in the New goal text shows a thumbnail and is posted to /intake/new as type and data, and Cancel clears it`. Extend `boardRig()` with `intake-thumbs`; existing tests stay unchanged.
+- `test/board.test.ts`:
+  - Extend `boardRig()` with `intake-thumbs`; existing tests stay unchanged.
+  - `board image new goal: a pasted png in the New goal text shows a thumbnail and is posted to /intake/new as type and data, an ok reply clears it so the next post has no images, and Cancel clears it`.
+  - `board image intake design: the New goal panel of the Board artboard has a data-part intake-thumbs element under its textarea with a thumbnail and its remove button`.
 - `test/daemon-cmd.test.ts`: `board image intake entry: through the real daemon, a new idea with an image posted as the board page posts it is kept under the intake folder outside git and listed with its Image line`, with `{ timeout: 120000 }`.
   - The daemon runs with PATH set to the directory of `git` only, so no `claude` can start. The test skips when a `claude`, `claude.exe`, `claude.cmd` or `claude.bat` stands in that directory, as `ticket reply carry entry` in `test/queue.test.ts` does.
   - `/intake/list` gives the record with its idea ending in `Image: <path of idea-1.png>`. The file holds the posted bytes. `git status --porcelain --untracked-files=all` names nothing under `.selfwind/attachments`.
@@ -353,7 +382,9 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`.
 - `test/adapter.test.ts`: `board image session read: a read folder adds its Read allow rule in the rule form of the harness, for a builder after Bash, and no read folder leaves the settings as they were`. Use a Windows-shaped and a posix-shaped path.
 - `test/run.test.ts`: `board image run read: with an attachments folder of the plan, the builder, reviewer and re-plan lead sessions get it as read, and without it they get no read`. Build it like the existing run tests, with a fake start that records its options.
 - `test/lead-limits.test.ts`: `board image lead skill: the section Images stands just before Plan rules with its two lines`.
-- `test/builder-skill.test.ts`: `board image builder skill: the rules of the builder skill say to read an Image line and never copy the file`.
+- `test/builder-skill.test.ts`:
+  - **The one existing test that changes.** In `builder skill: the file is this text, line for line`, the `SKILL` list gets the new Rules line, word for word, right after its `- No commit, no push, nothing outside the working directory, …` line. Nothing else in that list changes.
+  - `board image builder skill: the rules of the builder skill say to read an Image line and never copy the file`.
 
 ## Checkpoints
 
@@ -369,7 +400,8 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`.
 1. **c1.** t1 starts first. t2 waits for it, because it imports `listImages` and `boardAttachment` and its entry test posts an image to `POST /reply`. The `use` of c1 starts the real daemon in a temp home and posts a reply with an image as the board page does.
 2. **c2.** t3 and t4 run side by side and share no file. Both use `src/attachments.ts` from c1. The `use` of c2 starts the real daemon with no `claude` on PATH and posts a new idea with an image.
 3. The driver runs the proof and the whole suite after each checkpoint, including `plans record` for the pins.
-4. This plan names no manual action: nothing in it needs a human.
+4. The existing tests that change are named in their task: `server intake guard` (t1), `board panel` and `board below` (t2), and `builder skill: the file is this text, line for line` (t4). No other existing test changes.
+5. This plan names no manual action: nothing in it needs a human.
 
 ## The proof
 
@@ -381,6 +413,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`.
   {"id":"board-image-serve","task":"t1","claim":"boardAttachment refuses a name outside the image pattern and reads no file for it.","test":["node","--test","--test-name-pattern","board image serve","test/attachments.test.ts"],"mutation":{"file":"src/attachments.ts","intent":"Skip the check of the name in boardAttachment.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-reply","task":"t1","claim":"A reply with an image keeps it under the attachments folder of the plan and ends its text with the Image line of its full path.","test":["node","--test","--test-name-pattern","board image reply","test/boardreply.test.ts"],"mutation":{"file":"src/boardreply.ts","intent":"Keep the reply with its typed text only, without the Image lines.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-refused","task":"t1","claim":"A reply with a bad image is refused and writes nothing.","test":["node","--test","--test-name-pattern","board image refused","test/boardreply.test.ts"],"mutation":{"file":"src/boardreply.ts","intent":"Go on with no images when readImages throws instead of refusing the request.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-image-cleanup","task":"t1","claim":"When addReply throws after the images are saved, the images of that reply are removed.","test":["node","--test","--test-name-pattern","board image cleanup","test/boardreply.test.ts"],"mutation":{"file":"src/boardreply.ts","intent":"Leave out removing the saved images when addReply throws.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-body","task":"t1","claim":"POST /reply takes a body over MAX_BODY up to MAX_IMAGE_BODY.","test":["node","--test","--test-name-pattern","board image body","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Leave /reply out of the paths that get MAX_IMAGE_BODY.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-route","task":"t1","claim":"GET /attachment sends the image with nosniff.","test":["node","--test","--test-name-pattern","board image route","test/boardserver.test.ts"],"mutation":{"file":"src/boardserver.ts","intent":"Leave the X-Content-Type-Options header out of the attachment route.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-paste","task":"t2","claim":"Send in the Reply box posts the pasted images as type and data.","test":["node","--test","--test-name-pattern","board image paste","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Post the reply with images always undefined.","find":"","replace":""},"status":"failed","evidence":null},
@@ -390,6 +423,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`.
   {"id":"board-image-entry","task":"t2","claim":"Through the real daemon a reply with an image is kept outside git, shown in the panel and served full size.","test":["node","--test","--test-name-pattern","board image entry","test/daemon-cmd.test.ts"],"mutation":{"file":"src/cmd/daemon.ts","intent":"Start the board without the attachment handler, so GET /attachment is not found.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-new-idea","task":"t3","claim":"A new idea with an image keeps it under the intake folder and names it in the idea.","test":["node","--test","--test-name-pattern","board image new idea","test/intake.test.ts"],"mutation":{"file":"src/intake.ts","intent":"Keep the idea of the record without the Image lines.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-goals","task":"t3","claim":"Each goal written from an intake with images gets them.","test":["node","--test","--test-name-pattern","board image goals","test/intake.test.ts"],"mutation":{"file":"src/intake.ts","intent":"Call startGoal without the images of the intake.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-image-briefs","task":"t3","claim":"The goals session is told to leave the Image lines out of the goals.","test":["node","--test","--test-name-pattern","board image briefs","test/intake.test.ts"],"mutation":{"file":"src/intake.ts","intent":"Drop the line about the Image lines from BOARD_GOALS.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-goal-file","task":"t3","claim":"startGoal with images copies them into the plan folder and writes their Image lines into the goal file.","test":["node","--test","--test-name-pattern","board image goal file","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Write the goal file of a goal with images without the Image lines.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-new-goal","task":"t3","claim":"The New goal form posts its pasted images to /intake/new.","test":["node","--test","--test-name-pattern","board image new goal","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Post the new idea with images always undefined.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-image-intake-entry","task":"t3","claim":"Through the real daemon a new idea with an image is kept outside git and listed with its Image line.","test":["node","--test","--test-name-pattern","board image intake entry","test/daemon-cmd.test.ts"],"mutation":{"file":"src/intake.ts","intent":"Refuse every request to new that holds images.","find":"","replace":""},"status":"failed","evidence":null},
@@ -410,6 +444,7 @@ The reviewer checks these things:
   - `GET /attachment` reads only names that match the pattern, in a listed repo, with nosniff.
 - **The images.**
   - Every image is checked by type, size, count and first bytes before anything is written.
+  - A failed save or a failed reply leaves no image of that request behind.
   - Every attachments folder has its `.gitignore` of `*`.
   - No commit path, log line, ledger line or error reason holds image data.
 - **The page.**
@@ -420,6 +455,7 @@ The reviewer checks these things:
   - Every pinned text under Read first still stands exactly once.
   - The artboards show the thumbnails as the code does.
   - The entry tests start no real session.
+  - Only the existing tests named in How it runs changed, and only as their task says.
 
 Hand over:
 
