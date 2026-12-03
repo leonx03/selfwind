@@ -333,13 +333,13 @@ test('attach add failed commit: a failing commit leaves the repo and the list as
 test('attach add files: an existing config keeps its other keys and AGENTS.md is the section', () => {
   withDirs((dir, home) => {
     makeRepo(dir, {
-      'selfwind.config.json': '{"suite":null,"keep":1}\n',
+      'selfwind.config.json': '{"suite":null,"window_ms":1000}\n',
       'package.json': '{"scripts":{"test":"node --test"}}\n',
     });
     const reply = attachRepo(home, { path: dir, suite: 'node --test' }, () => {});
     assert.equal(reply.ok, true);
     const raw = JSON.parse(readFileSync(join(dir, 'selfwind.config.json'), 'utf8'));
-    assert.deepEqual(raw, { suite: ['node', '--test'], keep: 1 });
+    assert.deepEqual(raw, { suite: ['node', '--test'], window_ms: 1000 });
     assert.equal(readFileSync(join(dir, 'AGENTS.md'), 'utf8'), AGENTS_SECTION);
   });
 });
