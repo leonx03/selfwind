@@ -1,15 +1,17 @@
 # Design
 
+Every design choice of Selfwind: the brand, the components and each screen. Read this file before you change how a screen looks; read an artboard only when you need that screen's details.
+
 The canvas with every Selfwind screen and the brand guide: https://claude.ai/artifact/7Zwy9Mhr4AKaf7XPWexbrL
 
-This folder holds the canvas's source. `project/` here is the same set of files as the canvas, so the repo and the canvas show the same thing.
+`design/project/` holds the canvas's source: the same files as the canvas, so the repo and the canvas show the same thing.
 
 | File | What it is |
 | --- | --- |
-| `project/Main.dc.html` | Brand guide: mark, colors, type, shape, words |
-| `project/Components.dc.html` | The parts screens are built from: buttons, tags, lane heads, cards, meters |
-| `project/Board.dc.html` | The board screen, clickable, with example data |
-| `project/canvas.json` | Where each artboard sits on the canvas, and its two pages: Brand and Screens |
+| `design/project/Main.dc.html` | Brand guide: mark, colors, type, shape, words |
+| `design/project/Components.dc.html` | The parts screens are built from: buttons, tags, lane heads, cards, meters |
+| `design/project/Board.dc.html` | The board screen, clickable, with example data |
+| `design/project/canvas.json` | Where each artboard sits on the canvas, and its two pages: Brand and Screens |
 
 ## Tokens
 

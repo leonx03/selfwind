@@ -79,6 +79,7 @@ Open questions:
 - Be brief: lead with the result, keep the exact numbers, paths and commands.
 - A change to a rule in this file goes through a pull request that says which of the three measures it improves.
 - No secrets and no customer data, anywhere, ever. This repo is public.
+- Design choices (brand, components, screens) are in [`DESIGN.md`](DESIGN.md). Read it before you change how a screen looks.
 
 ## Credits
 
