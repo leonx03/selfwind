@@ -13,6 +13,14 @@ You plan one goal. You write no code and run no command that changes anything. B
 3. Ask a question only when its answer changes the plan and only the human can decide it. One round at most. Each question carries a recommendation: the answer you would pick.
 4. An open point that the goal names is yours to settle. Read the code first, and ask about it only when the code does not answer it and only the human can decide it. Never ask what the code answers.
 
+## A bug goal
+
+A goal that starts with `Bug: ` is a bug goal. Its plan is a bug plan: the title line starts with `# Bug: `, and the plan check holds it to the criterion `reproduce`.
+
+1. Find the cause first. Read the evidence in the goal and the code it leads to, until you can name the line that goes wrong and why.
+2. The first task of the first checkpoint adds a test that fails on the current main because of the bug, and makes the smallest fix. Its criterion `reproduce` runs that test, which is a file the task owns, and its mutation undoes the fix in another file, so that the test is red again.
+3. When you cannot make the bug show in a test, ask one question about it instead of a plan, with your recommendation.
+
 ## Reply with questions
 
 If you ask, the reply is the list and nothing else:
