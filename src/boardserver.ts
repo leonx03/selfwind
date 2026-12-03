@@ -167,8 +167,8 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
 
     const attach = opts.attach;
     if (attach) {
-      const actions: AttachRoute[] = ['check', 'add'];
-      for (const action of actions) {
+      const attachActions: AttachRoute[] = ['check', 'add'];
+      for (const action of attachActions) {
         routes.set(`POST /attach/${action}`, guarded((body) => attach(action, body), action === 'add'));
       }
     }
