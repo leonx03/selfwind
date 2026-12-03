@@ -5,13 +5,18 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import vm from 'node:vm';
-import { boardData, boardHtml, cardsOf, escapeHtml, pageHtml, progressOf, titleOf } from '../src/board.ts';
+import { boardData, boardHtml, cardsOf, escapeHtml, pageHtml, progressOf, seatsHtml, titleOf } from '../src/board.ts';
 import type { BoardData, BoardRepo, Card } from '../src/board.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
 import { reposFile, writeRepos } from '../src/repos.ts';
 import { loadPlan } from '../src/plan.ts';
 import type { RepoView } from '../src/overview.ts';
+import type { SeatsView } from '../src/boardseats.ts';
+import { age, clock } from '../src/readings.ts';
+import { append, ledgerFile } from '../src/ledger.ts';
+import type { Entry } from '../src/ledger.ts';
+import { seatFile } from '../src/seats.ts';
 
 const FENCE = '```';
 function git(cwd: string, args: string[]): string {
@@ -730,4 +735,130 @@ test('board select', async () => {
   const before = close.plans.length;
   close.timers[0].f();
   assert.equal(close.plans.length, before);
+});
+
+test('board seats rows', () => {
+  const HOUR = 3600000;
+  const DAY = 86400000;
+  const now = 1800000000000;
+  const fresh = now - 300000;
+  const win = (used: number, resetsAt: number) => ({ used, resetsAt });
+  const lines = [
+    { name: 'alpha', reading: { seat: 'alpha', at: fresh, five_hour: win(0.1, now + 2 * HOUR), seven_day: win(0.42, now + 3 * DAY) }, limitedUntil: null, tokens: 0 },
+    { name: 'beta', reading: { seat: 'beta', at: fresh, five_hour: null, seven_day: win(0.81, now + 3 * DAY) }, limitedUntil: null, tokens: 0 },
+    { name: 'gamma', reading: { seat: 'gamma', at: fresh, five_hour: null, seven_day: win(0.8, now + 3 * DAY) }, limitedUntil: null, tokens: 0 },
+    { name: 'delta', reading: { seat: 'delta', at: fresh, five_hour: null, seven_day: win(1.3, now + 3 * DAY) }, limitedUntil: null, tokens: 0 },
+    { name: 'eps', reading: { seat: 'eps', at: fresh, five_hour: win(0.2, now), seven_day: win(0.5, now) }, limitedUntil: null, tokens: 0 },
+    { name: 'zeta', reading: { seat: 'zeta', at: fresh, five_hour: null, seven_day: null }, limitedUntil: null, tokens: 0 },
+    { name: 'kappa', reading: { seat: 'kappa', at: fresh, five_hour: win(0.2, now - 60000), seven_day: win(0.5, now - 60000) }, limitedUntil: null, tokens: 0 },
+    { name: 'eta', reading: null, limitedUntil: null, tokens: 12345 },
+    { name: 'theta', reading: { seat: 'theta', at: fresh, five_hour: null, seven_day: win(0.3, now + 3 * DAY) }, limitedUntil: now + HOUR, tokens: 0 },
+    { name: 'x<y&z', reading: null, limitedUntil: null, tokens: 0 },
+  ] as SeatsView['seats'];
+  const view: SeatsView = { now, error: null, seats: lines };
+  const listed = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const d = { ...data(listed, [], null, null), seats: view };
+  const html = boardHtml(d, null);
+
+  // Each row, from its opening tag to the next row (or the end of the section).
+  const rowOf = (escapedName: string): string => {
+    const start = html.indexOf(`<div class="seat" data-seat="${escapedName}">`);
+    assert.ok(start >= 0, `no row for ${escapedName}`);
+    const next = html.indexOf('<div class="seat" data-seat="', start + 1);
+    return html.slice(start, next === -1 ? html.indexOf('</section>', start) : next);
+  };
+
+  // Alpha: the whole row, with its bar, week, five-hour window and age, and no limit.
+  const alphaRow = `<div class="seat" data-seat="alpha"><p class="seat-name">alpha</p>`
+    + `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42"><span class="fill-sky" style="width: 42%"></span></div>`
+    + `<p class="seat-week"><span class="pct">42%</span> of the week, resets ${clock(now + 3 * DAY, now)}</p>`
+    + `<p class="seat-meta"><span class="five">5h 10% (resets ${clock(now + 2 * HOUR, now)})</span> <span class="age">read ${age(fresh, now)}</span></p>`
+    + `</div>`;
+  assert.ok(html.includes(alphaRow + '<div class="seat" data-seat="beta">'), html);
+
+  assert.ok(rowOf('beta').includes('fill-coral'), rowOf('beta'));
+  assert.ok(rowOf('beta').includes('aria-valuenow="81"'), rowOf('beta'));
+  assert.ok(rowOf('gamma').includes('fill-sky'), rowOf('gamma'));
+  assert.equal(rowOf('gamma').includes('fill-coral'), false);
+  assert.ok(rowOf('delta').includes('130%'), rowOf('delta'));
+  assert.ok(rowOf('delta').includes('width: 100%'), rowOf('delta'));
+
+  for (const name of ['eps', 'kappa']) {
+    assert.ok(rowOf(name).includes('week reset since'), rowOf(name));
+    assert.ok(rowOf(name).includes('5h reset since'), rowOf(name));
+    assert.equal(rowOf(name).includes('progressbar'), false, rowOf(name));
+  }
+
+  assert.ok(rowOf('zeta').includes('week -'), rowOf('zeta'));
+  assert.ok(rowOf('zeta').includes('5h -'), rowOf('zeta'));
+
+  assert.ok(rowOf('eta').includes('not read yet'), rowOf('eta'));
+  assert.ok(rowOf('eta').includes('12,345 tokens by Selfwind in the last 5 h'), rowOf('eta'));
+  assert.equal(rowOf('eta').includes('%'), false, rowOf('eta'));
+  assert.equal(rowOf('eta').includes('aria-valuenow'), false, rowOf('eta'));
+
+  assert.equal(html.split('limited until').length - 1, 1);
+  assert.ok(rowOf('theta').includes(`limited until ${clock(now + HOUR, now)}`), rowOf('theta'));
+
+  const escaped = 'x&lt;y&amp;z';
+  assert.ok(rowOf(escaped).startsWith(`<div class="seat" data-seat="${escaped}"><p class="seat-name">${escaped}</p>`), rowOf(escaped));
+  assert.equal(html.includes('x<y'), false);
+
+  // The section: its heading and count, its rows, and its place before the lanes.
+  const at = html.indexOf('<section class="seats"');
+  const seatsPart = html.slice(at, html.indexOf('</section>', at) + '</section>'.length);
+  assert.ok(seatsPart.startsWith('<section class="seats" aria-label="Seats"><h2 class="head head-seats"><span>Seats</span> <span class="count">10</span></h2><div class="seat-list"><div class="seat" data-seat="alpha">'), seatsPart);
+  assert.ok(seatsPart.endsWith('</div></div></section>'), seatsPart);
+  assert.ok(at >= 0 && at < html.indexOf('<div class="lanes">'));
+  const filtered = boardHtml(d, '/r/alpha');
+  assert.ok(filtered.indexOf('<section class="seats"') < filtered.indexOf('<div class="lanes">'));
+  assert.ok(filtered.includes(alphaRow + '<div class="seat" data-seat="beta">'));
+
+  // Error: the text is escaped and the count is 0.
+  const failed = boardHtml({ ...data([], [], null, null), seats: { now, error: '<x>', seats: [] } }, null);
+  assert.ok(failed.includes('<section class="seats" aria-label="Seats"><h2 class="head head-seats"><span>Seats</span> <span class="count">0</span></h2><p class="problem">cannot read the seats: &lt;x&gt;</p></section>'), failed);
+
+  // No seats: the fragment holds no seats section.
+  assert.equal(boardHtml(data([], [], null, null), null).includes('class="seats"'), false);
+
+  // CSS: each rule is one line of the page.
+  const page = pageHtml('tok').split('\n');
+  const rules = [
+    `.seats { display: flex; flex-direction: column; gap: 12px; }`,
+    `.head-seats { background: var(--card); }`,
+    `.seat-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }`,
+    `.seat { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; box-shadow: 5px 5px 0 #0E0C24; }`,
+    `.seat-name { font-weight: 800; margin: 0; }`,
+    `.seat-week, .seat-meta { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 13px; margin: 0; }`,
+    `.seat-meta { font-size: 11px; color: var(--muted); }`,
+    `.pct { font-size: 22px; font-weight: 600; }`,
+    `.seat-limited { color: var(--coral); font-weight: 600; font-size: 13px; margin: 0; }`,
+    `.bar span.fill-sky { background: var(--sky); }`,
+    `.bar span.fill-coral { background: var(--coral); }`,
+  ];
+  for (const rule of rules) assert.ok(page.includes(rule), rule);
+});
+
+test('board seats data', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-seats-home-'));
+  const r = makeRepo();
+  try {
+    const now = Date.now();
+    mkdirSync(join(home, '.selfwind', 'seats', 'alpha'), { recursive: true });
+    writeFileSync(seatFile(home), JSON.stringify([{ name: 'alpha', harness: 'claude-code', dir: join(home, '.selfwind', 'seats', 'alpha') }]));
+    append(ledgerFile(r), { kind: 'session', at: now - 60000, plan: 'p', checkpoint: 'c', task: 't', role: 'builder', seat: 'alpha', model: 'm', effort: 'e', in: 0, out: 0, cache_read: 0, cache_write: 0, wall_ms: 1, outcome: 'ok', seven_day: { used: 0.6, resetsAt: now + 3 * 86400000 } } as Entry);
+    writeRepos([{ path: r, branch: 'other' }], home);
+
+    const d = await boardData(home);
+    assert.equal(d.seats?.seats[0]?.name, 'alpha');
+    assert.equal(d.seats?.seats[0]?.reading?.seven_day?.used, 0.6);
+    assert.ok(boardHtml(d, null).includes('<span class="pct">60%</span>'));
+
+    writeFileSync(reposFile(home), '{');
+    const broken = await boardData(home);
+    assert.equal(broken.seats?.seats[0]?.name, 'alpha');
+    assert.equal(broken.seats?.seats[0]?.reading, null);
+  } finally {
+    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+  }
 });

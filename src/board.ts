@@ -5,9 +5,13 @@ import { basename, join } from 'node:path';
 import { goalFile } from './align.ts';
 import type { Question } from './align.ts';
 import { endpointName, knock } from './endpoint.ts';
+import { seatsData } from './boardseats.ts';
+import type { SeatLine, SeatsView } from './boardseats.ts';
 import { viewRepo } from './overview.ts';
 import type { RepoView } from './overview.ts';
 import { loadPlan } from './plan.ts';
+import { age, clock } from './readings.ts';
+import type { Reading, Window as Usage } from './readings.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
 import { branchName, git } from './tree.ts';
@@ -17,7 +21,7 @@ export const LANES: readonly Lane[] = ['Needs answer', 'Ready', 'Building'];
 export interface Progress { done: number; total: number }
 export interface Card { repo: string; id: string; state: Lane; title: string; note: string; questions: Question[]; progress: Progress | null; now: boolean }
 export interface BoardRepo { path: string; name: string; problem: string | null }
-export interface BoardData { builder: string | null; listError: string | null; repos: BoardRepo[]; cards: Card[] }
+export interface BoardData { builder: string | null; listError: string | null; repos: BoardRepo[]; cards: Card[]; seats?: SeatsView }
 
 const CHIPS = 5;
 const TITLE_MAX = 80;
@@ -91,12 +95,13 @@ export function cardsOf(view: RepoView, builder: string | null): Card[] {
 
 // What the board shows, read from the home: the list, each repo, and the builder. It never knocks the daemon.
 export async function boardData(home: string = os.homedir()): Promise<BoardData> {
+  const now = Date.now();
   const builder = await knock(endpointName(home, 'worker'));
   let repos: Repo[];
   try {
     repos = readRepos(home);
   } catch (e) {
-    return { builder, listError: (e as Error).message, repos: [], cards: [] };
+    return { builder, listError: (e as Error).message, repos: [], cards: [], seats: seatsData(home, [], now) };
   }
   const views = repos.map(viewRepo);
   const boardRepos: BoardRepo[] = views.map((v) => {
@@ -106,7 +111,45 @@ export async function boardData(home: string = os.homedir()): Promise<BoardData>
     return { path: v.repo.path, name: basename(v.repo.path), problem };
   });
   const cards = views.flatMap((v) => cardsOf(v, builder));
-  return { builder, listError: null, repos: boardRepos, cards };
+  return { builder, listError: null, repos: boardRepos, cards, seats: seatsData(home, repos.map((r) => r.path), now) };
+}
+
+// One window of a seat as the panel shows it, for the five-hour window: the same three cases as the week.
+function fiveText(w: Usage | null, now: number): string {
+  if (w === null) return '5h -';
+  if (w.resetsAt <= now) return '5h reset since';
+  return `5h ${Math.round(w.used * 100)}% (resets ${clock(w.resetsAt, now)})`;
+}
+
+// The weekly window with its bar and the five-hour window, for a seat with a reading.
+function readingBody(r: Reading, now: number): string {
+  const w = r.seven_day;
+  let week: string;
+  if (w === null) week = '<p class="seat-week">week -</p>';
+  else if (w.resetsAt <= now) week = '<p class="seat-week">week reset since</p>';
+  else {
+    const p = Math.round(w.used * 100);
+    const fill = p > 80 ? 'fill-coral' : 'fill-sky';
+    week = `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><span class="${fill}" style="width: ${Math.min(100, p)}%"></span></div><p class="seat-week"><span class="pct">${p}%</span> of the week, resets ${clock(w.resetsAt, now)}</p>`;
+  }
+  return `${week}<p class="seat-meta"><span class="five">${fiveText(r.five_hour, now)}</span> <span class="age">read ${age(r.at, now)}</span></p>`;
+}
+
+function seatRow(s: SeatLine, now: number): string {
+  const name = escapeHtml(s.name);
+  const body = s.reading === null
+    ? `<p class="seat-week none">not read yet</p><p class="seat-meta">${s.tokens.toLocaleString('en-US')} tokens by Selfwind in the last 5 h</p>`
+    : readingBody(s.reading, now);
+  const limit = s.limitedUntil === null ? '' : `<p class="seat-limited">limited until ${clock(s.limitedUntil, now)}</p>`;
+  return `<div class="seat" data-seat="${name}"><p class="seat-name">${name}</p>${body}${limit}</div>`;
+}
+
+// The Seats panel: every seat of the seats file with how full its login is this week.
+export function seatsHtml(view: SeatsView): string {
+  const head = `<h2 class="head head-seats"><span>Seats</span> <span class="count">${view.seats.length}</span></h2>`;
+  if (view.error !== null) return `<section class="seats" aria-label="Seats">${head}<p class="problem">cannot read the seats: ${escapeHtml(view.error)}</p></section>`;
+  const rows = view.seats.map((s) => seatRow(s, view.now)).join('');
+  return `<section class="seats" aria-label="Seats">${head}<div class="seat-list">${rows}</div></section>`;
 }
 
 function link(path: string, name: string, current: boolean): string {
@@ -165,6 +208,7 @@ export function boardHtml(data: BoardData, filter: string | null): string {
     const empty = lane === 'Needs answer' && shown.length === 0 ? `<p class="empty">${NO_WAIT}</p>` : '';
     return `<section class="lane" data-lane="${lane}"><h2 class="head ${LANE_HEAD[lane]}"><span>${lane}</span> <span class="count">${shown.length}</span></h2>${body}${empty}</section>`;
   });
+  if (data.seats !== undefined) out.push(seatsHtml(data.seats));
   out.push(`<div class="lanes">${lanes.join('')}</div>`);
   return out.join('');
 }
@@ -221,6 +265,17 @@ const CSS = [
   '.rec { color: var(--yellow); font-weight: 600; }',
   '.bar { height: 12px; border: 3px solid var(--text); border-radius: 999px; background: var(--ground); overflow: hidden; }',
   '.bar span { display: block; height: 100%; background: var(--sky); }',
+  '.seats { display: flex; flex-direction: column; gap: 12px; }',
+  '.head-seats { background: var(--card); }',
+  '.seat-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }',
+  '.seat { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; box-shadow: 5px 5px 0 #0E0C24; }',
+  '.seat-name { font-weight: 800; margin: 0; }',
+  '.seat-week, .seat-meta { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; margin: 0; }',
+  '.seat-meta { font-size: 11px; color: var(--muted); }',
+  '.pct { font-size: 22px; font-weight: 600; }',
+  '.seat-limited { color: var(--coral); font-weight: 600; font-size: 13px; margin: 0; }',
+  '.bar span.fill-sky { background: var(--sky); }',
+  '.bar span.fill-coral { background: var(--coral); }',
   '.progress { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; margin: 0; }',
   '.empty { border: 3px dashed var(--muted); border-radius: 10px; padding: 18px; color: var(--muted); font-size: 14px; margin: 0; }',
   '.answer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }',
