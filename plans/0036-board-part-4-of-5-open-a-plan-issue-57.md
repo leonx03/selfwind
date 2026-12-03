@@ -97,30 +97,37 @@ answer: async (body) => boardAnswer(home, body, () => { daemon?.wake(); })
 - What exists, read on 2026-12-03 with main at commit d5f0cf3. Part 3 (plan 0035) was reverted, so `src/board.ts` is as plan 0034 left it.
   - **`src/board.ts`:**
     - It exports `escapeHtml`, `titleOf(root, id)` and `progressOf(root, id)`.
+    - `titleOf` takes the plan's first `# ` line without a leading `Plan <x>: `, or else the goal's first sentence.
     - `progressOf` reads the plan from `git(root, ['show', `${branchName(id)}:plans/${id}.md`])`.
     - `cardHtml` ends a card's open tag with `data-state="<state>">`.
     - `pageHtml(token)` holds `<main id="board"><p class="empty">Loading the board…</p></main>` on a line of its own.
+    - `CSS` is an array of strings, one rule per string, joined by `\n`. So each rule is one line of the page. Its `.card` line is today `.card { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 5px 5px 0 #0E0C24; }`. The mono stack is `'IBM Plex Mono', ui-monospace, Consolas, monospace`. CSS has no `@media` rule yet.
     - `SCRIPT` sets `board.innerHTML` in `events.onmessage` and in `showHeld`.
     - The click listener on `board` returns at once when `e.target.closest('button[data-act]')` is `null`.
   - **`test/board.test.ts`:**
     - `board lanes` asserts three card open tags that end in `data-state="…">`.
-    - `fakeNode`, `within` and `boardRig` fake the DOM for `board script`. `boardRig` builds the context `{ document, EventSource, location, JSON, fetch }`, and its `document.getElementById` knows `board`, `offline` and `said`.
+    - It has the helpers `git(cwd, args)`, `json(value)`, `makeRepo()` and `planOf(done)`. `planOf(done)` writes a valid plan with one checkpoint `c<n>` titled `Checkpoint c<n>` per entry. A `true` entry is `done` with the commit `abc1234` and a `passed` criterion with `find`, `replace` and `evidence`. A `false` entry is `open`. Its title line is `# Plan planof` and its goal line is `Test goal.`.
+    - `fakeNode`, `fakeEvent`, `within` and `boardRig` fake the DOM for `board script`. `boardRig` builds the context `{ document, EventSource, location, JSON, fetch }`, and its `document.getElementById` knows `board`, `offline` and `said`. Its `fetch(url, init)` records `{ url, init }` in `posts` and gives `{ json: () => state.reply }`, or rejects when `state.reject` is set.
   - **`src/boardserver.ts`:**
     - Routes live in a `Map` keyed `'<METHOD> <pathname>'`.
     - `send(res, status, type, body)` sets no-store.
     - The host check runs before the route lookup.
     - A handler that throws gives 500 with its message.
+    - `changed()` refreshes the open event streams after `debounceMs`, and each refresh calls `fragment`.
+  - **`test/boardserver.test.ts`:** it has `openStream(url)`, whose `next(ms)` gives the next event or `null` on a timeout, plus `pause(ms)` and `raw(port, method, path, headers, body)`.
   - **`src/ledger.ts`:**
     - `read(file)` gives `[]` for a missing file and skips bad lines.
     - `summary(entries, plan)` gives `{ tokens, in, out, cache_read, cache_write, wall_ms, touches, sessions }`.
     - `append(file, entry)` writes one valid line.
   - **`src/overview.ts`:** `viewRepo(repo)` gives `{ repo, branch, error, plans }`, with only the plans that are not shipped. Each `PlanStatus` has an `id` and a `state` (the lane).
-  - **`src/status.ts`:** a plan is `Shipped` when its root plan file checks clean and every checkpoint is `done`, with its commit in the history.
+  - **`src/status.ts`:**
+    - A plan is `Shipped` when its root plan file checks clean and every checkpoint is `done`, with its commit in the history of `HEAD`.
+    - A plan id comes from any of `plans/<id>.questions.json`, `plans/<id>.goal.txt` and `plans/<id>.md`. So a plan with only a questions file is on the board, in `Needs answer` while one of its questions has `answer: null`.
   - **Small helpers:**
     - `src/repos.ts`: `readRepos(home)` throws when the list cannot be read, and `sameRepo(a, b)` compares paths.
     - `src/cmd/answer.ts`: `export const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/`.
-    - `src/align.ts`: `goalFile(id)` is `plans/<id>.goal.txt`.
-    - `src/plan.ts`: `loadPlan(text)` gives `{ plan, errors }`, and a checkpoint has `id`, `title` and `status`.
+    - `src/align.ts`: `goalFile(id)` is `plans/<id>.goal.txt`. A question is `{ id, question, recommendation, answer, asked_at, answered_at }`.
+    - `src/plan.ts`: `loadPlan(text)` gives `{ plan, errors }`. `plan` is `null` when the sections or a JSON block cannot be read, and it is a plan, with `errors`, when only the checks fail. A checkpoint has `id`, `title` and `status`.
   - **`src/cmd/daemon.ts`:** `main` starts the board with one `startBoard({ … })` call on one line, which already holds `page: pageHtml`, the fragment, `watched` and `answer`.
   - **`test/daemon-cmd.test.ts`:**
     - It has `planFor(task)`, whose text holds the line `Test goal.`, plus `makeRepo(files)`, whose `.gitignore` ignores `.selfwind/`.
@@ -152,24 +159,28 @@ Cards and page (`board panel`):
   </div>
   ```
 
-- The CSS gets these rules. Each `box-shadow` is offsets plus `0`, and no rule adds an `http` address.
-  - `.card` gets `cursor: pointer` in its rule. `.card[aria-current="true"] { outline: 4px solid var(--yellow); outline-offset: 3px; }` is the ring.
-  - `.view` is a grid with `grid-template-columns: minmax(0, 1fr)`, gap 22px and `align-items: start`.
-  - `.view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); }`.
-  - `.plan`:
-    - card background, a `3px solid var(--text)` border, radius 10px, padding 16px;
-    - `box-shadow: 5px 5px 0 var(--yellow)`;
-    - a flex column with gap 12px;
-    - `position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto`;
-    - `overflow-wrap: anywhere`.
-  - `@media (max-width: 900px)` holds both of these:
-    - `.view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr); }`;
-    - `.plan { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 60vh; border-radius: 10px 10px 0 0; z-index: 10; }`.
-  - `.plan-title`: 20px, weight 800, margin 0. `.plan-meta`: the mono stack, 12px, muted, margin 0.
-  - `.numbers`: a grid of two columns, gap 10px, margin 0. `.num dt`: 12px, muted. `.num dd`: the mono stack, 22px, weight 600, text colour, margin 0.
-  - `.none` and `.from`: muted, 13px, margin 0.
-  - `.checkpoints`: margin 0, padding-left 20px. `.cp-state`: the mono stack, 12px. `.checkpoints li[data-status="done"] .cp-state`: green.
-  - `.md`: 14px. `.md code`: the mono stack. `.md pre`: ground background, a 3px solid text border, radius 10px, padding 8px, the mono stack, 12px, `white-space: pre`, `overflow: auto`, `max-height: 16em`.
+- The `.card` line of `CSS` becomes the first line below. The other lines below are added to `CSS`, each as one string, so each is exactly one line of the page. The `@media` line stands after the `.plan` line. No rule adds an `http` address.
+
+  ```text
+  .card { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 5px 5px 0 #0E0C24; cursor: pointer; }
+  .card[aria-current="true"] { outline: 4px solid var(--yellow); outline-offset: 3px; }
+  .view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
+  .view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); }
+  .plan { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 16px; box-shadow: 5px 5px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; overflow-wrap: anywhere; }
+  @media (max-width: 900px) { .view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr); } .plan { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 60vh; border-radius: 10px 10px 0 0; z-index: 10; } }
+  .plan-title { font-size: 20px; font-weight: 800; margin: 0; }
+  .plan-meta { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }
+  .numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }
+  .num dt { font-size: 12px; color: var(--muted); }
+  .num dd { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 600; color: var(--text); margin: 0; }
+  .none, .from { color: var(--muted); font-size: 13px; margin: 0; }
+  .checkpoints { margin: 0; padding-left: 20px; }
+  .cp-state { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; }
+  .checkpoints li[data-status="done"] .cp-state { color: var(--green); }
+  .md { font-size: 14px; }
+  .md code { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; }
+  .md pre { background: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow: auto; max-height: 16em; }
+  ```
 
 Script (`board select`). It keeps everything it does today. It adds the DOM calls below to the ones that plan 0034 named, and only these:
 - `document.getElementById('plan' | 'plan-body')`;
@@ -184,7 +195,7 @@ Script (`board select`). It keeps everything it does today. It adds the DOM call
 Behaviour:
 - **State.** The script holds `pick` (`{ repo, id }` or `null`) and `chosen` (the ringed element or `null`).
 - **paint(html).** It sets `board.innerHTML = html` and then marks. `events.onmessage` and the held fragment both go through `paint` instead of setting `innerHTML` themselves.
-- **Mark.** Nothing happens when `pick` is `null`. Otherwise the script walks `board.querySelectorAll('article.card')`. The first card whose `data-repo` and `data-id` equal `pick` gets `aria-current="true"`, becomes `chosen`, and the panel loads. When no card matches (the plan shipped or left the list), the panel closes.
+- **Mark.** Nothing happens when `pick` is `null`: no card is ringed and nothing is fetched. Otherwise the script walks `board.querySelectorAll('article.card')`. The first card whose `data-repo` and `data-id` equal `pick` gets `aria-current="true"`, becomes `chosen`, and the panel loads. When no card matches (the plan shipped or left the list), the panel closes.
 - **Select(card).** It removes `aria-current` from `chosen`, if there is one. It sets `aria-current="true"` on `card`, which becomes `chosen`. It sets `pick` from the card's `data-repo` and `data-id`, sets `panel.hidden = false` and `planBody.textContent = 'Loading the plan…'`, and loads the panel.
 - **Load.** It keeps `asked = pick` and calls `fetch('/plan?repo=' + encodeURIComponent(asked.repo) + '&id=' + encodeURIComponent(asked.id))`, then `r.text()`.
   - When `pick !== asked` by the time the text arrives, nothing changes.
@@ -200,9 +211,13 @@ Changes to `test/board.test.ts`, and only these:
 - In `board lanes`, the three card open tags it asserts end in `data-state="…" tabindex="0">`.
 - `fakeNode` gets `setAttribute(name, value)` and `removeAttribute(name)`, which change the attributes that `getAttribute` reads.
 - `boardRig`:
-  - its `getElementById` also knows `plan` (hidden at first, with `addEventListener`) and `plan-body`;
+  - its `getElementById` also knows `plan` (hidden at first, with an `addEventListener` that records its handlers) and `plan-body`;
   - `board` gets `querySelectorAll('article.card')`, giving a list that the test sets;
-  - the context gets a fake `setInterval` that records its function and delay.
+  - the context gets a fake `setInterval` that records its function and delay;
+  - its `fetch(...args)` sends a url that starts with `/plan` to a second fake, and every other url to the fake of today, unchanged. The second fake records `{ url, count }` in a list `plans`, where `count` is the number of arguments. It answers from `state.plan`:
+    - `{ ok, body }` gives `Promise.resolve({ ok, text: () => Promise.resolve(body) })`;
+    - `'reject'` gives `Promise.reject(new Error('down'))`;
+    - `'hold'` gives a promise whose resolve function it pushes onto a list `held`, so the test resolves it later with a reply of the same shape.
 
   `board script` passes unchanged.
 
@@ -210,17 +225,18 @@ Tests:
 - `board panel`:
   - Every card of `boardHtml`, in each lane, holds `tabindex="0"` right before the `>` of its open tag.
   - `pageHtml('tok')` holds the four lines above, joined by `\n`.
-  - The CSS holds each selector above, and the ring rule holds `outline: 4px solid var(--yellow)`.
-  - The `@media (max-width: 900px)` block holds `position: fixed`.
+  - Each of the 18 CSS lines above is exactly one line of `pageHtml('tok').split('\n')`, and the `@media` line comes after the `.plan {` line.
   - The test `board page` still passes.
-- `board select`, through `boardRig` with fake cards A (`C:\r`, `0001-a`) and B (`C:\r`, `0002-b`):
-  - **Click.** A click whose target finds only A as `article.card` sets A's `aria-current` to `true` and `plan.hidden` to false. It calls `fetch` once, with only the url `/plan?repo=C%3A%5Cr&id=0001-a`. A reply `{ ok: true, text: '<h2>T</h2>' }` sets `plan-body.innerHTML` to `<h2>T</h2>`.
-  - **Refusal.** A reply with `ok: false` and the text `not on the board: 0001-a` sets `plan-body.textContent` to that text. A rejected fetch sets it to `The board cannot reach the daemon.`
-  - **No selection.** A click that finds a `button[data-act]` posts as before and fetches no `/plan`. So does a click that finds a `[data-question]`.
-  - **Keys.** Enter on target B, where B's `closest('article.card')` is B, calls `preventDefault` once, rings B and removes A's `aria-current`. The key `a`, and Enter on a target whose `closest('article.card')` is B but which is not B, fetch nothing.
-  - **Stale reply.** A fetch for A, held back by the test, resolves after B was selected. It does not change `plan-body`.
-  - **Push.** With B selected, a push whose `querySelectorAll` gives a new fake B' with B's attributes rings B' and fetches `/plan` for `0002-b`. A push whose list is empty hides the panel and fetches nothing.
-  - **Interval.** The delay is `10000`. Its function fetches `/plan` while a plan is selected, and fetches nothing after the panel's close button was clicked. That click hides the panel and removes the ring.
+- `board select`, through `boardRig` with fake cards A (`C:\r`, `0001-a`) and B (`C:\r`, `0002-b`), each with a `closest` that the test sets:
+  - **No pick.** Before any card is selected, a push whose `querySelectorAll` gives A sets `board.innerHTML` to the pushed text, leaves A without `aria-current` and adds nothing to `plans`. The interval's function, called then, adds nothing to `plans` either.
+  - **Click.** A click whose target finds only A as `article.card` sets A's `aria-current` to `true` and `plan.hidden` to false. It adds one entry to `plans`, with the url `/plan?repo=C%3A%5Cr&id=0001-a` and `count` 1. The reply `{ ok: true, body: '<h2>T</h2>' }` sets `plan-body.innerHTML` to `<h2>T</h2>`.
+  - **Refusal.** A reply `{ ok: false, body: 'not on the board: 0001-a' }` sets `plan-body.textContent` to that text. `'reject'` sets it to `The board cannot reach the daemon.`
+  - **No selection.** A click that finds a `button[data-act]` posts as before and adds nothing to `plans`. So does a click that finds a `[data-question]`.
+  - **Keys.** Enter on target B, where B's `closest('article.card')` is B, calls `preventDefault` once, rings B and removes A's `aria-current`. The key `a`, and Enter on a target whose `closest('article.card')` is B but which is not B, add nothing to `plans`.
+  - **Stale reply.** A fetch for A under `'hold'` is resolved with `{ ok: true, text: () => Promise.resolve('<p>old</p>') }` after B was selected. It does not change `plan-body`.
+  - **Push.** With B selected, a push whose `querySelectorAll` gives a new fake B' with B's attributes rings B' and fetches `/plan` for `0002-b`. A push whose list is empty hides the panel and adds nothing to `plans`.
+  - **Interval.** The delay is `10000`. Its function fetches `/plan` while a plan is selected.
+  - **Close.** With B selected and `plan-body` showing a reply, a click on the panel whose target finds a `button[data-act="close"]` hides the panel, removes B's `aria-current` and sets `plan-body.textContent` to `''`. After it, the interval's function adds nothing to `plans`.
 
 ### t2
 
@@ -239,12 +255,15 @@ export interface BoardOptions {
 - It reads no body, checks no token (it writes nothing, and the host check already keeps other host names out) and calls no `changed()`.
 - Another method on `/plan` gives 405. A throw gives 500, as for every route.
 
-Test `server plan`, with a handler that records its arguments and gives the reply that the test sets:
+Test `server plan`, with `debounceMs` 50, a `fragment` that counts its calls, and a handler that records its arguments and gives the reply that the test sets, or throws when the test says so:
 - `GET /plan?repo=C%3A%5Cr&id=0001-a` hands `('C:\\r', '0001-a')` to the handler. A reply of 200 with `<p>x</p>` comes back with status 200, `text/html; charset=utf-8` and that body.
 - `GET /plan` hands `(null, null)` to the handler.
 - The reply `{ status: 404, body: 'not on the repo list: x' }` comes back as 404 with `text/plain; charset=utf-8` and that body.
+- A handler that throws `new Error('plan failed')` gives 500 with `text/plain; charset=utf-8` and the body `plan failed`.
 - `POST /plan` gives 405.
 - A `GET /plan` sent through `node:http` with `Host: evil.example:<port>` gives 403, and the handler is not called.
+- **No body read.** A `GET /plan` sent through `node:http` with the header `Content-Length: 10`, whose headers are flushed and whose body is never sent, gets its 200 within 3000 ms. The test then destroys that request.
+- **No refresh.** With an event stream open through `openStream` and its first event read, a `GET /plan` that gives 200 is followed by `next(1000)` giving `null`, and the count of `fragment` calls is the same 600 ms after the reply as before the request.
 - A server without `plan` gives 404 for `GET /plan`.
 - Every answer above has `cache-control: no-store`.
 
@@ -272,16 +291,23 @@ export function planPanel(home: string, repo: string | null, id: string | null):
 `duration(ms)` rounds to whole seconds `s`. Below 60 it gives `<s>s`. Below 3600 it gives `<m>m <ss>s`, with the seconds padded to 2. Otherwise it gives `<h>h <mm>m`, with the minutes padded to 2. Examples: `0` gives `0s`, `59499` gives `59s`, `61000` gives `1m 01s`, `3600000` gives `1h 00m`, and `3661000` gives `1h 01m`. (`plan panel numbers`)
 
 `markdownHtml(text)` splits on `/\r?\n/`. It escapes every piece of text with `escapeHtml` before it adds any tag, adds no other tag than these, and joins the blocks with no text between them (`plan panel text`):
-- A line whose trimmed text starts with three backticks opens a fenced block, and the next such line closes it. The lines in between are escaped, joined by `\n` and put in `<pre><code>…</code></pre>`. The info word is dropped. A fence that is never closed runs to the end.
+- A line whose trimmed text starts with three backticks opens a fenced block, and the next such line closes it. The lines in between, blank ones too, are escaped, joined by `\n` and put in `<pre><code>…</code></pre>`. The info word is dropped. A fence that is never closed runs to the end.
 - `# ` gives `<h3>`, `## ` gives `<h4>`, and `### ` up to `###### ` give `<h5>`.
-- A line matching `/^\s*[-*] /` is an item of a `<ul>`, and a line matching `/^\s*\d+\. /` is an item of an `<ol>`. Items next to each other of the same kind share one list.
+- A fence line or a heading ends the open paragraph or list.
+- A line matching `/^\s*[-*] /` is an item of a `<ul>`, and a line matching `/^\s*\d+\. /` is an item of an `<ol>`. Items next to each other of the same kind share one list. An item of the other kind ends the list and starts a new one.
 - A line that starts with two or more spaces while a list is open joins the last item, after one space.
 - A blank line ends the open paragraph or list. Other lines join one `<p>`, with one space between them.
 - Inline, in the escaped text: `` `x` `` gives `<code>x</code>`, and `**x**` outside a code span gives `<strong>x</strong>`. Links stay text.
-- Example: `# T`, ``, `One`, ``two **b** `c` ``, ``, `- a`, `  more`, `- b`, `1. x`, ``, a fence `json` with `{"a": "<"}` gives exactly this:
+- Example 1: `# T`, ``, `One`, ``two **b** `c` ``, ``, `- a`, `  more`, `- b`, `1. x`, ``, a fence `json` with `{"a": "<"}`, joined by `\n`, gives exactly this:
 
   ```text
   <h3>T</h3><p>One two <strong>b</strong> <code>c</code></p><ul><li>a more</li><li>b</li></ul><ol><li>x</li></ol><pre><code>{&quot;a&quot;: &quot;&lt;&quot;}</code></pre>
+  ```
+
+- Example 2: `## Two`, `#### Four`, `###### Six`, `* a`, `* b`, `1. x`, `2. y`, ``, `First`, `second [a](http://x)`, a fence line `` ```ts ``, `<a>`, ``, `b`, a fence line `` ``` ``, a fence line `` ``` ``, `open`, `never`. Joined by `\r\n`, and joined by `\n`, both give exactly this, where each `\n` stands for one line break:
+
+  ```text
+  <h4>Two</h4><h5>Four</h5><h5>Six</h5><ul><li>a</li><li>b</li></ul><ol><li>x</li><li>y</li></ol><p>First second [a](http://x)</p><pre><code>&lt;a&gt;\n\nb</code></pre><pre><code>open\nnever</code></pre>
   ```
 
 `planPanel(home, repo, id)` checks in this order. The first check that fails gives its reply, as plain text that is not escaped (`plan panel refuses`):
@@ -308,42 +334,60 @@ From here on, `root` is the listed repo's `path`, never the text that was sent. 
    - The plan file on the branch, from `git(root, ['show', `${branchName(id)}:plans/${id}.md`])`: `<p class="from">plans/<id>.md on selfwind/<id></p>`.
    - Otherwise the root's `plans/<id>.md`: `<p class="from">plans/<id>.md</p>`.
    - Otherwise the root's `goalFile(id)`: `<p class="from">plans/<id>.goal.txt: no plan yet</p>`.
-   - Otherwise `<p class="from">no plan and no goal file</p>`, with no text.
+   - Otherwise `<p class="from">no plan and no goal file</p>`, and the reply ends there: parts 5 and 6 are left out.
 
    The id in these lines is escaped.
-5. For a plan text, when `loadPlan` gives a plan with at least one checkpoint, the checkpoints list. A throw or a `null` plan gives no list. The list is `<ol class="checkpoints">` holding one `<li data-status="<status>"><span class="id"><id></span> <title> <span class="cp-state"><status></span></li>` per checkpoint, every text escaped.
+5. For a plan text, when `loadPlan` gives a plan that is not `null` and has at least one checkpoint, the checkpoints list. A plan with check errors still gives its list. A `null` plan, or a goal text, gives no list. The list is `<ol class="checkpoints">` holding one `<li data-status="<status>"><span class="id"><id></span> <title> <span class="cp-state"><status></span></li>` per checkpoint, each field turned into text with `String` and escaped.
 6. `<div class="md">` holding `markdownHtml(text)` and then `</div>`.
 
-Tests in `test/boardplan.test.ts`. Each one has a fresh home, and a repo made as `makeRepo` does in `test/board.test.ts` (copied, not imported), listed with `writeRepos`. Ledger lines are written with `append(ledgerFile(root), …)`.
+Tests in `test/boardplan.test.ts`:
+- **Fixtures.** The file copies `git`, `json`, `makeRepo` and `planOf` from `test/board.test.ts` (copied, not imported). The copy of `makeRepo` makes its directory with the prefix `selfwind-plan-a&b-`, so the repo path holds `&`. Each test has a fresh home, and the repo is listed with `writeRepos`. Ledger lines are written with `append(ledgerFile(root), …)`.
 - `plan panel numbers`:
-  - Plan `0001-a` has a valid plan file in the root and these ledger lines:
+  - Plan `0001-a` has `planOf([false])` as its root plan file and these ledger lines:
     - a session with `in` 1000, `out` 200, `cache_read` 30000, `cache_write` 4 and `wall_ms` 61000;
     - a session with 5, 5, 0, 0 and 2000;
     - one touch;
     - a session and a touch of plan `0009-z`.
-  - The panel shows the tokens, the sessions and the touches that `summary(read(ledgerFile(root)), '0001-a')` gives, as `TOKENS`, `SESSIONS` and `TOUCHES`. In literal form that is `data-num="tokens">31,214<`, `data-num="wall">1m 03s<`, `data-num="touches">1<` and `data-num="sessions">2<`. It also shows the label `wall clock in sessions` with its `title`, the `plan-title` and the lane `Ready`.
+  - The panel shows the tokens, the sessions and the touches that `summary(read(ledgerFile(root)), '0001-a')` gives, as `TOKENS`, `SESSIONS` and `TOUCHES`. In literal form that is `data-num="tokens">31,214<`, `data-num="wall">1m 03s<`, `data-num="touches">1<` and `data-num="sessions">2<`. It also shows the label `wall clock in sessions` with its `title`, and `<h2 class="plan-title">Plan planof</h2>`.
+  - It holds exactly `<p class="plan-meta"><span class="repo">` + `escapeHtml(root)` + `</span> <span class="id">0001-a</span> <span class="lane">Ready</span></p>`. That text holds `a&amp;b`, and the body holds no `a&b`.
   - Goal-only `0003-c`, with no ledger line, holds the `No numbers yet` line and no `data-num`.
-  - Goal-only `0004-d`, with one touch, shows tokens `0`, wall `0s`, touches `1` and sessions `0`.
+  - Goal-only `0004-d`, with one touch and no session, shows tokens `0`, wall `0s`, touches `1` and sessions `0`.
+  - Goal-only `0007-g`, with one session (`in` 10, the rest 0, `wall_ms` 5000) and no touch, shows tokens `10`, wall `5s`, touches `0` and sessions `1`.
   - The `duration` examples above.
 - `plan panel text`:
-  - `markdownHtml` of the example gives exactly the text above.
-  - The root plan of `0001-a` has its goal line replaced by these:
-    - ``Ship <b>it</b> & `<u>` <script>alert(1)</script>``;
-    - a list item `- <img src=x onerror=alert(1)>`;
-    - a heading `### <i>H</i>`;
-    - a fence holding `<script>`.
+  - `markdownHtml` of example 1 gives exactly its text. Example 2, joined by `\r\n` and joined by `\n`, gives exactly its text both times, and holds no `<a`.
+  - The root plan of `0001-a` is `planOf([false])` with these changes:
+    - its title line `# Plan planof` becomes `# Plan 0001: <b>a</b> & co`;
+    - `Checkpoint c1` becomes `Check <i>c1</i> & co`;
+    - its goal line `Test goal.` is replaced by these lines:
+      - ``Ship <b>it</b> & `<u>` <script>alert(1)</script>``;
+      - a list item `- <img src=x onerror=alert(1)>`;
+      - a heading `### <i>H</i>`;
+      - a fence holding `<script>`.
 
-    The panel's body holds `Ship &lt;b&gt;it&lt;/b&gt; &amp; <code>&lt;u&gt;</code> &lt;script&gt;alert(1)&lt;/script&gt;`, `<li>&lt;img src=x onerror=alert(1)&gt;</li>`, `<h5>&lt;i&gt;H&lt;/i&gt;</h5>` and `<pre><code>&lt;script&gt;</code></pre>`. It holds none of `<script`, `<img`, `<b>`, `<i>` or `<u>`, and it holds `<p class="from">plans/0001-a.md</p>`.
-  - Building `0002-b`: the root copy has `c1` open, and the branch `selfwind/0002-b` has `c1` done, made as `board progress` does it. The panel holds `plans/0002-b.md on selfwind/0002-b` and `<li data-status="done"><span class="id">c1</span> Checkpoint c1 <span class="cp-state">done</span></li>`.
+    The panel's body holds:
+    - `<h2 class="plan-title">&lt;b&gt;a&lt;/b&gt; &amp; co</h2>`;
+    - `<li data-status="open"><span class="id">c1</span> Check &lt;i&gt;c1&lt;/i&gt; &amp; co <span class="cp-state">open</span></li>`;
+    - `Ship &lt;b&gt;it&lt;/b&gt; &amp; <code>&lt;u&gt;</code> &lt;script&gt;alert(1)&lt;/script&gt;`;
+    - `<li>&lt;img src=x onerror=alert(1)&gt;</li>`;
+    - `<h5>&lt;i&gt;H&lt;/i&gt;</h5>`;
+    - `<pre><code>&lt;script&gt;</code></pre>`;
+    - `<p class="from">plans/0001-a.md</p>`.
+
+    It holds none of `<script`, `<img`, `<b>`, `<i>` or `<u>`.
+  - Building `0002-b`: the root copy is `planOf([false])` (`c1` open), committed. The branch `selfwind/0002-b` has `planOf([true])` (`c1` done), made as `board progress` does it. The panel holds `plans/0002-b.md on selfwind/0002-b` and `<li data-status="done"><span class="id">c1</span> Checkpoint c1 <span class="cp-state">done</span></li>`.
   - Goal-only `0003-c` with `Make <b>it</b>.\n\nSecond line.` holds `<p class="from">plans/0003-c.goal.txt: no plan yet</p>` and `<div class="md"><p>Make &lt;b&gt;it&lt;/b&gt;.</p><p>Second line.</p></div>`. It has no `<ol class="checkpoints"`.
+  - `0006-f` has only `plans/0006-f.questions.json`, holding one question `{ id: 'q1', question: 'Which?', recommendation: 'Left', answer: null, asked_at: 0, answered_at: null }`. Its panel has status 200, the lane `Needs answer` and `<p class="from">no plan and no goal file</p>`, and holds no `<ol class="checkpoints"` and no `<div class="md">`.
+  - `0008-h` has the root plan `planOf([false])` with `"checkpoint": "c1"` replaced by `"checkpoint": "c9"`, so its check fails but `loadPlan` gives a plan. Its panel holds `<li data-status="open"><span class="id">c1</span> Checkpoint c1 <span class="cp-state">open</span></li>`.
+  - `0010-j` has the root plan `# Plan j\n\nNo sections.`, so `loadPlan` gives `null`. Its panel holds `<p class="from">plans/0010-j.md</p>` and `<p>No sections.</p>`, and no `<ol class="checkpoints"`.
 - `plan panel refuses`. Each of these gives the status and the body named above:
-  - `repo` `null`, and `id` `null`;
+  - `(root, null)`, and `(null, '0001-a')`, each with the listed root and a plan `0001-a` on the board;
   - the ids `../a` and `A1`;
   - an unlisted twin directory that holds the same plan;
   - a home whose `repos.json` holds `{` (the body starts with `cannot read the repo list: `);
   - a listed directory that is not a git repository;
   - the unknown id `0099-x`;
-  - a shipped plan `0005-e`, whose root plan file has `c1` done with the commit of a real commit of the repo, so `viewRepo` leaves it out.
+  - a shipped plan `0005-e`, whose root plan file is `planOf([true])` with `abc1234` replaced by the hash that `git(root, ['rev-parse', 'HEAD'])` gives, so `c1` is done with a real commit of the repo and `viewRepo` leaves it out.
 
   When the platform is `win32`, the listed path in upper case gives 200.
 
@@ -386,7 +430,7 @@ Tests in `test/boardplan.test.ts`. Each one has a fresh home, and a repo made as
 2. The driver does the rest in its fixed order: it builds each task in a scratch worktree, promotes the files the task owns, proves the criteria, has a fresh reviewer read the diff, runs the `use` command, and commits.
 3. The `use` command is the test `board plan entry`. It starts the real `bin/selfwind.ts daemon` with a throwaway home and one throwaway repo listed with the branch `other`, so no queue and no session start. It then fetches the panel of a plan with ledger lines, the panel of a goal, and two refused requests.
 4. No browser runs. The test `board select` runs the page's script against fakes of exactly the DOM calls that t1 names. The owner sees the look, the ring and the bottom sheet of a narrow window the first time they open the board.
-5. t1 changes `test/board.test.ts` in three places only: the three card tags of `board lanes` get ` tabindex="0"`, `fakeNode` gets two methods, and `boardRig` gets the fakes for the panel, `querySelectorAll` and `setInterval`. `board script` itself stays as it is and passes.
+5. t1 changes `test/board.test.ts` in three places only: the three card tags of `board lanes` get ` tabindex="0"`, `fakeNode` gets two methods, and `boardRig` gets the fakes for the panel, `querySelectorAll`, `setInterval` and the `/plan` fetch. `board script` itself stays as it is and passes.
 6. This plan names no manual action: nothing in it needs a human.
 
 ## The proof
