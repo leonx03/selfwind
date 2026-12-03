@@ -1694,6 +1694,7 @@ test('short names labels: a chip never breaks and the row wraps whole labels', (
   assert.ok(chip[0].includes('white-space: nowrap;'));
   assert.equal(lines.filter((l) => l === '.meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; }').length, 1);
   assert.equal(lines.filter((l) => l.startsWith('.plan-no {')).length, 1);
+  assert.ok(lines.includes(".plan-no { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--muted); }"));
 });
 
 test('short names intake: a started intake names its plans by number', async () => {
@@ -1709,6 +1710,8 @@ test('short names intake: a started intake names its plans by number', async () 
 test('short names design: the artboards show no id on a card and #number before the card and panel titles', () => {
   const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
   assert.equal(board.includes('>{{ item.id }}</span>'), false);
+  assert.equal(board.split("num: '#' + Number(p.id.split('-')[0]),").length - 1, 1);
+  assert.equal(board.split("sel: { ...selP, num: '#' + Number(selP.id.split('-')[0]), lane: laneName[selP.lane] },").length - 1, 1);
   assert.equal(board.split('>{{ item.num }}</span> {{ item.title }}</span>').length - 1, 3);
   assert.equal(board.split('>{{ sel.num }}</span> {{ sel.title }}</span>').length - 1, 1);
   assert.ok(board.split('display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap').length - 1 >= 3);
