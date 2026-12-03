@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   addQuestions, answerQuestion, approvals, checkNewPlan, goalFile, loadQuestions, markUsed, openQuestions,
   parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions,
+  bugGoalErrors, isBugGoal, isBugPlan,
 } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
 import { loadPlan } from '../src/plan.ts';
@@ -523,4 +524,107 @@ test('mark used: the named unused answers get used_at, and nothing else changes'
   assert.equal('used_at' in out[2], false);
   assert.equal('used_at' in out[3], false);
   assert.equal(JSON.stringify(qs), snapshot);
+});
+
+// bug plans
+
+const BUG_TITLE_ERROR = 'a bug goal needs a bug plan: its title line starts with # Bug:';
+const R1 = 'a bug plan needs the criterion reproduce: a test that fails on main because of the bug';
+const R2 = 'reproduce: the bug is reproduced in the first task of the first checkpoint';
+const R3 = 'reproduce: its test names no file that its task owns';
+const R4 = 'reproduce: its mutation changes a file its test names, not the fix';
+const BUG_TASK = { ...TASK, owns: ['src/a.ts', 'test/a.test.ts'] };
+const REPRO = { ...CRIT, id: 'reproduce', test: ['node', '--test', 'test/a.test.ts'] };
+
+function bugPlan(tasks: unknown[], cps: unknown[], crits: unknown[]): string {
+  return planText(tasks, cps, crits).replace('# Test plan', '# Bug: test plan');
+}
+
+const GOOD_BUG = bugPlan([BUG_TASK], [CP], [REPRO]);
+
+// Two tasks: t1 owns src/b.ts, t2 owns the fix and its test. The reproduce test is given by the caller.
+function twoTasks(test: string[]): string {
+  return bugPlan(
+    [{ ...TASK, id: 't1', owns: ['src/b.ts'] }, { ...TASK, id: 't2', owns: ['src/a.ts', 'test/a.test.ts'] }],
+    [CP],
+    [{ ...CRIT, id: 'c1-b', task: 't1', test: ['node', '--test'], mutation: { ...CRIT.mutation, file: 'src/b.ts' } },
+      { ...REPRO, task: 't2', test }],
+  );
+}
+
+test('bug marks: a goal that starts with Bug: is a bug goal, and a plan whose title line starts with # Bug: is a bug plan', () => {
+  assert.equal(isBugGoal('Bug: run fails'), true);
+  assert.equal(isBugGoal('  Bug: run fails'), true);
+  for (const g of ['Bug plans (owner decided)', 'bug: run fails', 'Bug:run fails', 'A Bug: run fails']) {
+    assert.equal(isBugGoal(g), false, g);
+  }
+  assert.equal(isBugPlan(GOOD_BUG), true);
+  assert.equal(isBugPlan(GOOD_BUG.replace(/\n/g, '\r\n')), true);
+  assert.equal(isBugPlan('words\n# Bug: x\n'), true);
+  assert.equal(isBugPlan(planText([TASK], [CP], [CRIT])), false);
+  for (const t of ['# Plan 1: Bug: x\n', '## Bug: x\n# Plan\n', '# Plan\n# Bug: x\n', '', 'words\n## Bug: x\n']) {
+    assert.equal(isBugPlan(t), false, JSON.stringify(t));
+  }
+});
+
+test('bug goal errors: the plan of a bug goal must be a bug plan', () => {
+  assert.deepEqual(bugGoalErrors('Bug: x', planText([TASK], [CP], [CRIT])), [BUG_TITLE_ERROR]);
+  assert.deepEqual(bugGoalErrors('Bug: x', GOOD_BUG), []);
+  assert.deepEqual(bugGoalErrors('Add x', planText([TASK], [CP], [CRIT])), []);
+});
+
+test('bug plan reproduce: a bug plan without the criterion reproduce is refused, and a plan that is no bug plan needs none', () => {
+  assert.deepEqual(checkNewPlan(GOOD_BUG), []);
+  const noRepro = [{ ...REPRO, id: 'c1-a' }];
+  assert.deepEqual(checkNewPlan(bugPlan([BUG_TASK], [CP], noRepro)), [R1]);
+  assert.deepEqual(checkNewPlan(planText([BUG_TASK], [CP], noRepro)), []);
+
+  // A bug plan that does not read gets the load errors only.
+  const broken = bugPlan([BUG_TASK], [CP], noRepro).replace('## Tasks\n', '');
+  const { errors } = loadPlan(broken);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(checkNewPlan(broken), errors);
+  assert.ok(!checkNewPlan(broken).includes(R1));
+
+  // The limit errors stay last, after the bug error.
+  const cps3 = ['c1', 'c2', 'c3'].map((id) => ({ ...CP, id }));
+  const tasks3 = [
+    { ...TASK, id: 't1', checkpoint: 'c1', owns: ['src/a.ts', 'test/a.test.ts'] },
+    { ...TASK, id: 't2', checkpoint: 'c2', owns: ['src/b.ts'] },
+    { ...TASK, id: 't3', checkpoint: 'c3', owns: ['src/c.ts'] },
+  ];
+  const crits3 = [
+    CRIT,
+    { ...CRIT, id: 'c2-a', task: 't2', mutation: { ...CRIT.mutation, file: 'src/b.ts' } },
+    { ...CRIT, id: 'c3-a', task: 't3', mutation: { ...CRIT.mutation, file: 'src/c.ts' } },
+  ];
+  assert.deepEqual(checkNewPlan(bugPlan(tasks3, cps3, crits3)), [R1, 'a new plan has 3 checkpoints; the limit is 2']);
+});
+
+test('bug plan first task: the criterion reproduce belongs to the first task of the first checkpoint', () => {
+  assert.deepEqual(checkNewPlan(twoTasks(['node', '--test', 'test/a.test.ts'])), [R2]);
+
+  const cps2 = [CP, { ...CP, id: 'c2' }];
+  const text = bugPlan(
+    [{ ...TASK, id: 't1', owns: ['src/b.ts'] }, { ...TASK, id: 't2', checkpoint: 'c2', owns: ['src/a.ts', 'test/a.test.ts'] }],
+    cps2,
+    [{ ...CRIT, id: 'c1-b', task: 't1', test: ['node', '--test'], mutation: { ...CRIT.mutation, file: 'src/b.ts' } },
+      { ...REPRO, task: 't2' }],
+  );
+  assert.deepEqual(checkNewPlan(text), [R2]);
+});
+
+test('bug plan fix: the test of reproduce names a file its task owns, and its mutation changes another file', () => {
+  assert.deepEqual(checkNewPlan(bugPlan([BUG_TASK], [CP], [{ ...REPRO, test: ['node', '--test'] }])), [R3]);
+  assert.deepEqual(
+    checkNewPlan(bugPlan([BUG_TASK], [CP], [{ ...REPRO, mutation: { ...REPRO.mutation, file: 'test/a.test.ts' } }])),
+    [R4],
+  );
+
+  const t9 = bugPlan([BUG_TASK], [CP], [{
+    ...REPRO, task: 't9', test: ['node', '--test', 'src/a.ts'], mutation: { ...REPRO.mutation, file: 'src/a.ts' },
+  }]);
+  assert.deepEqual(checkNewPlan(t9), [...loadPlan(t9).errors, R2, R3, R4]);
+
+  assert.deepEqual(checkNewPlan(twoTasks(['node', '--test'])), [R2, R3]);
 });
