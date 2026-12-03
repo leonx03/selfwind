@@ -87,6 +87,12 @@ test('limit model planner: a planner limited on one model moves to the next mode
     assert.equal(limits.length, 2);
     for (const e of limits) assert.equal(e.kind === 'limit' ? e.model : null, FABLE);
     assert.equal('seat' in pickSeat(TWO_SEATS, read(ledgerFile(root)), NOW, WINDOW_MS, OPUS), true);
+    const sessions = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e] : []));
+    assert.deepEqual(sessions.map((e) => [e.role, e.model, e.effort, e.seat, e.outcome]), [
+      ['planner', FABLE, 'xhigh', 'a', 'limited'],
+      ['planner', FABLE, 'xhigh', 'b', 'limited'],
+      ['planner', OPUS, 'high', 'a', 'ok'],
+    ]);
   } finally {
     removeDir(root);
   }
