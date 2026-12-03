@@ -409,6 +409,24 @@ function boardRig(): any {
   const panelHandlers: Record<string, (e: any) => void> = {};
   panel.addEventListener = (type: string, f: (e: any) => void) => { panelHandlers[type] = f; };
   const planBody = fakeNode();
+  // The panel's body: its forms and its toggles are found by selector, and a body names its toggles by data-keep.
+  const planForms: any[] = [];
+  planBody.querySelector = (sel: string) => (sel === 'form:not([hidden])' ? planForms.find((f) => !f.hidden) ?? null : null);
+  planBody.details = [] as any[];
+  planBody.querySelectorAll = (sel: string) => (sel === 'details[data-keep]' ? planBody.details : []);
+  let planHtml = '';
+  Object.defineProperty(planBody, 'innerHTML', {
+    get: () => planHtml,
+    set: (v: string) => {
+      planHtml = v;
+      planBody.details = [...v.matchAll(/data-keep="(\w+)"/g)].map((m) => {
+        const d = fakeNode({ 'data-keep': m[1] });
+        d.open = false;
+        return d;
+      });
+    },
+    configurable: true,
+  });
   const offline = fakeNode();
   offline.hidden = true;
   const said = fakeNode();
@@ -496,12 +514,12 @@ function boardRig(): any {
   vm.runInNewContext(m[1], context);
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
-    handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
+    handlers, sources, posts, state, cards, panel, panelHandlers, planBody, planForms, plans, heldPlans, timers,
     newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, intakeThumbs, timeouts,
     replyForm, replyText, replySend, replyRefused, replyThumbs,
     run: context as any,
-    clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
-    submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
+    clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, '[data-repo]': card, 'article.card': card })),
+    submitOn: () => fakeEvent(within({ '[data-question]': dd, '[data-repo]': card, 'article.card': card })),
   };
 }
 
@@ -1748,7 +1766,7 @@ test('short names design: the artboards show no id on a card and #number before 
   assert.ok(sec.includes('>#43</span> Attach a repo from the board</span>'));
   assert.ok(sec.includes('>#41</span> One red suite run reverts or stops a plan</span>'));
   assert.ok(sec.includes('>#40</span> A model limit blocks the whole seat</span>'));
-  assert.equal(sec.split('display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap').length - 1, 3);
+  assert.equal(sec.split('display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap').length - 1, 4);
   const styled = [...sec.matchAll(/style="([^"]*)"/g)].map((m) => m[1]).filter((st) => st.includes('border-radius: 6px; padding: 2px 7px'));
   assert.ok(styled.length >= 1);
   for (const st of styled) assert.ok(st.includes('white-space: nowrap'), st);
@@ -2315,4 +2333,148 @@ test('glance direction css: a record with a direction view spaces its blocks 18p
   ]);
   assert.equal(r.intakeList.kids[0].className, 'intake intake-dir');
   assert.equal(r.intakeList.kids[1].className, 'intake');
+});
+
+test('compact card: a red suite shows #number, the badge, the summary with the test in bold, the advice and the buttons', () => {
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const stop = {
+    kind: 'suite-red' as const,
+    summary: '1 test failed: board attach entry (file lock on Windows)',
+    tests: [{ name: 'board attach entry', error: 'EPERM: operation not permitted', where: 'test/daemon-cmd.test.ts:1161' }],
+  };
+  const red = card('/r/alpha', '0044-a', 'Needs answer', {
+    questions: [{ id: 'stopped', question: 'Plan 0044-a stopped: long old text', recommendation: 'Run the suite again.', answer: null, asked_at: 0, answered_at: null, stop }],
+  });
+  const html = boardHtml(data(repos, [red]), null);
+  assert.ok(html.includes('>#44</span>'));
+  assert.ok(html.includes('<span class="badge">suite red</span>'));
+  assert.ok(html.includes('<b>board attach entry</b>'));
+  assert.ok(html.includes('1 test failed: <b>board attach entry</b> (file lock on Windows)</dt>'));
+  assert.ok(html.includes('<span class="rec">Advice:</span> Run the suite again.'));
+  assert.ok(html.includes('data-act="follow"'));
+  assert.equal(html.includes('Plan 0044-a stopped:'), false);
+  assert.equal(html.includes('<dt title'), false);
+});
+
+test('compact card: an old question is cut at a word and keeps its whole text in the title', () => {
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const words = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega ';
+  const long = words.repeat(10).trim();
+  const old = card('/r/alpha', '0045-b', 'Needs answer', {
+    questions: [{ id: 'q1', question: long, recommendation: 'Yes', answer: null, asked_at: 0, answered_at: null }],
+  });
+  const html = boardHtml(data(repos, [old]), null);
+  const m = /<dt title="([^"]*)">([^<]*)<\/dt>/.exec(html);
+  assert.ok(m !== null);
+  assert.equal(m[1], long);
+  assert.ok(m[2].endsWith('…'));
+  assert.ok(m[2].length <= 160);
+  const whole = m[2].slice(0, -1);
+  assert.ok(long.startsWith(whole));
+  assert.equal(long[whole.length], ' ');
+});
+
+test('compact card: the meta row shows the badge only for a known kind, and the number stands in the title line', () => {
+  assert.equal(numberOf('0044-x'), '#44');
+  assert.equal(numberOf('0-x'), '#0');
+  assert.equal(numberOf('x-1'), null);
+  assert.equal(numberOf('44'), null);
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const numbered = card('/r/alpha', '0044-a', 'Needs answer', {
+    questions: [{ id: 'no-plan', question: 'Which plan?', recommendation: 'Name one.', answer: null, asked_at: 0, answered_at: null }],
+  });
+  const html = boardHtml(data(repos, [numbered]), null);
+  assert.ok(html.includes('<h3 class="title"><span class="plan-no">#44</span> '));
+  assert.equal(html.includes('class="badge"'), false);
+  const plain = card('/r/alpha', 'plain', 'Ready');
+  const plainHtml = boardHtml(data(repos, [plain]), null);
+  assert.equal(plainHtml.includes('plan-no'), false);
+  assert.equal(plainHtml.includes('class="id"'), false);
+  const parked = card('/r/alpha', '0046-c', 'Needs answer', {
+    questions: [{ id: 'park-c1', question: 'Parked.', recommendation: 'Look.', answer: null, asked_at: 0, answered_at: null }],
+  });
+  assert.ok(boardHtml(data(repos, [parked]), null).includes('<span class="badge">review failed</span>'));
+});
+
+test('glance script: a refresh keeps the toggles the owner opened', async () => {
+  const r = boardRig();
+  const c1 = cardB();
+  r.cards.push(c1);
+  r.state.plan = { ok: true, body: '<details class="log" data-keep="log"><summary>Full log</summary></details><details class="plan-text" data-keep="plan"><summary>Show plan</summary></details>' };
+  r.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  await settle();
+  assert.equal(r.planBody.details.length, 2);
+  assert.equal(r.planBody.details[0].open, false);
+  assert.equal(r.planBody.details[1].open, false);
+
+  r.planBody.details[0].open = true;
+  r.planBody.details[1].open = true;
+  r.state.plan = { ok: true, body: '<details class="log" data-keep="log"><summary>Full log</summary></details><details class="plan-text" data-keep="plan"><summary>Show plan</summary><div class="md">new</div></details>' };
+  r.timers[0].f();
+  await settle();
+  assert.equal(r.planBody.details.length, 2);
+  assert.equal(r.planBody.details[0].open, true);
+  assert.equal(r.planBody.details[1].open, true);
+
+  const c2 = cardA();
+  r.cards.push(c2);
+  r.handlers.click(fakeEvent(within({ 'article.card': c2 })));
+  await settle();
+  assert.equal(r.planBody.details[0].open, false);
+  assert.equal(r.planBody.details[1].open, false);
+});
+
+test('glance script: an answer from the panel posts with the plan\'s repo and id', async () => {
+  const r = boardRig();
+  const holder = fakeNode({ 'data-repo': 'C:\r', 'data-id': '0001-a' });
+  r.state.reply = { ok: true, said: 'answered 0001-a q1', steps: [] };
+  r.panelHandlers.click(fakeEvent(within({ 'button[data-act]': r.follow, '[data-question]': r.dd, '[data-repo]': holder })));
+  assert.equal(r.posts.length, 1);
+  assert.equal(r.posts[0].url, '/answer');
+  assert.equal(r.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(r.posts[0].init.body), { repo: 'C:\r', plan: '0001-a', question: 'q1', accept: true });
+
+  const c1 = cardA();
+  r.cards.push(c1);
+  r.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  await settle();
+  const before = r.plans.length;
+  r.form.hidden = false;
+  r.planForms.push(r.form);
+  r.timers[0].f();
+  assert.equal(r.plans.length, before);
+});
+
+test('glance script: the panel form opens, cancels, sends text and reloads the panel', async () => {
+  const r = boardRig();
+  const c1 = cardB();
+  r.cards.push(c1);
+  r.state.plan = { ok: true, body: '<p>B</p>' };
+  r.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  await settle();
+  const holder = fakeNode({ 'data-repo': 'C:\r', 'data-id': '0002-b' });
+  r.planForms.push(r.form);
+  const click = (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': r.dd, '[data-repo]': holder }));
+
+  r.panelHandlers.click(click(r.open));
+  assert.equal(r.form.hidden, false);
+  assert.equal(r.textarea.focusCalls, 1);
+
+  r.panelHandlers.click(click(r.cancel));
+  assert.equal(r.form.hidden, true);
+  assert.equal(r.textarea.value, '');
+
+  r.form.hidden = false;
+  r.textarea.value = 'Use left';
+  r.state.reply = { ok: true, said: 'answered 0002-b q1', steps: [] };
+  const plansBefore = r.plans.length;
+  const submit = fakeEvent(within({ '[data-question]': r.dd, '[data-repo]': holder }));
+  r.panelHandlers.submit(submit);
+  assert.equal(submit.calls, 1);
+  assert.equal(r.posts.length, 1);
+  assert.equal(r.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(r.posts[0].init.body), { repo: 'C:\r', plan: '0002-b', question: 'q1', text: 'Use left' });
+  await settle();
+  assert.equal(r.plans.length, plansBefore + 1);
+  assert.equal(r.plans[r.plans.length - 1].url, `/plan?repo=${encodeURIComponent('C:\\r')}&id=0002-b`);
 });

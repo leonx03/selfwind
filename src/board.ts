@@ -15,6 +15,7 @@ import type { Window as Usage } from './readings.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
 import { markOf, markText } from './priority.ts';
+import { KIND_LABEL, kindOf, whatLine } from './stop.ts';
 import { branchName, git, gitAsync } from './tree.ts';
 
 export type Lane = 'Needs answer' | 'Ready' | 'Building';
@@ -206,7 +207,7 @@ function link(path: string, name: string, current: boolean): string {
 }
 
 // The answer controls of one open question: Follow advice, and Answer with its form.
-function answerControls(id: string): string {
+export function answerControls(id: string): string {
   const q = escapeHtml(id);
   return `<dd class="answer" data-question="${q}"><button type="button" class="follow" data-act="follow">Follow advice</button> <button type="button" class="reply" data-act="open">Answer</button><form class="reply-form" hidden><textarea name="text" rows="3" aria-label="Your answer to ${q}"></textarea><button type="submit" class="send">Send</button> <button type="button" class="reply" data-act="cancel">Cancel</button></form><p class="refused" role="alert" hidden></p></dd>`;
 }
@@ -217,21 +218,44 @@ function markChip(mark: string | undefined): string {
   return ` <span class="chip chip-bug">${escapeHtml(mark).replace(/, /g, ' · ')}</span>`;
 }
 
-// The number of a plan id as the board shows it: `0044-x` gives `#44`, a leading zero drops. Null when the id has no leading number.
+// The number of a plan id as #n, without leading zeros: 0044-x gives #44. Null for an id without a leading number.
 export function numberOf(id: string): string | null {
   const m = /^(\d+)-/.exec(id);
   return m === null ? null : `#${Number(m[1])}`;
 }
 
+// The kind badge of a card: the first open question of a known kind. Nothing for none.
+function badgeHtml(card: Card): string {
+  for (const q of card.questions) {
+    const kind = kindOf(q);
+    if (kind !== null) return ` <span class="badge">${KIND_LABEL[kind]}</span>`;
+  }
+  return '';
+}
+
+// A question's card part: its what line, with the first failing test's name in bold. The whole question is in the title when the line cuts it.
+export function questionHtml(q: Question): string {
+  let line = escapeHtml(whatLine(q));
+  const first = q.stop?.tests[0];
+  if (first !== undefined) {
+    const name = escapeHtml(first.name);
+    const at = line.indexOf(name);
+    if (at >= 0) line = `${line.slice(0, at)}<b>${name}</b>${line.slice(at + name.length)}`;
+  }
+  const squeezed = q.question.replace(/\s+/g, ' ').trim();
+  const title = q.stop === undefined && whatLine(q) !== squeezed ? ` title="${escapeHtml(q.question)}"` : '';
+  return `<dt${title}>${line}</dt><dd><span class="rec">Advice:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`;
+}
+
 function cardHtml(card: Card, chip: number): string {
   const parts: string[] = [];
-  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span>${markChip(card.mark)}</p>`);
+  const badge = card.state === 'Needs answer' ? badgeHtml(card) : '';
+  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span>${badge}${markChip(card.mark)}</p>`);
   const num = numberOf(card.id);
   parts.push(`<h3 class="title">${num === null ? '' : `<span class="plan-no">${num}</span> `}${escapeHtml(card.title)}</h3>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
   if (card.state === 'Needs answer') {
-    const items = card.questions.map((q) => `<dt>${escapeHtml(q.question)}</dt><dd><span class="rec">Advice:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
-    parts.push(`<dl class="questions">${items.join('')}</dl>`);
+    parts.push(`<dl class="questions">${card.questions.map(questionHtml).join('')}</dl>`);
   }
   if (card.progress !== null) {
     const { done, total } = card.progress;
@@ -333,6 +357,16 @@ const CSS = [
   '.md { font-size: 14px; }',
   '.md code { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; }',
   '.md pre { background: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow: auto; max-height: 16em; }',
+  '.steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }',
+  '.step { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; border-radius: 6px; padding: 2px 7px; background: var(--ground); border: 2px solid var(--muted); color: var(--muted); }',
+  '.step[data-step="done"] { border-color: var(--green); color: var(--green); }',
+  '.step[data-step="red"] { border-color: var(--coral); color: var(--coral); }',
+  '.fails { display: flex; flex-direction: column; gap: 8px; }',
+  '.fail { background: var(--ground); border: 2px solid var(--coral); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }',
+  '.fail b { font-size: 13px; }',
+  '.fail span { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); }',
+  'details > summary { list-style: none; cursor: pointer; color: var(--sky); font-weight: 600; text-decoration: underline; padding: 8px 4px; }',
+  '.log-text { background: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow: auto; max-height: 24em; }',
   '.chip { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--ground); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }',
   '.meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; }',
   '.plan-no { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--muted); }',
@@ -343,11 +377,14 @@ const CSS = [
   '.chip-4 { background: #FF8A65; }',
   '.chip-bug { background: var(--coral); }',
   '.id { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }',
+  '.badge { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--coral); border: 2px solid var(--coral); border-radius: 999px; padding: 1px 8px; margin-left: auto; }',
   '.title { font-size: 16px; font-weight: 800; line-height: 1.2; margin: 0; }',
   '.note { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }',
   'dt { font-size: 14px; line-height: 1.4; }',
   'dd { font-size: 13px; line-height: 1.4; color: var(--muted); margin: 0; }',
   '.rec { color: var(--yellow); font-weight: 600; }',
+  '.questions dt { font-size: 13px; line-height: 1.45; color: var(--muted); }',
+  '.questions dt b { color: var(--text); font-weight: 600; }',
   '.bar { height: 12px; border: 3px solid var(--text); border-radius: 999px; background: var(--ground); overflow: hidden; }',
   '.bar-thin { height: 10px; border-width: 2px; }',
   '.bar span { display: block; height: 100%; background: var(--sky); }',
@@ -508,16 +545,36 @@ const SCRIPT = [
   "  replyText.value = '';",
   '  replyRefused.hidden = true;',
   "  planBody.textContent = 'Loading the plan…';",
-  '  load();',
+  '  load(true);',
   '}',
-  'function load() {',
+  'function keyOf(p) { return p.repo + "\\n" + p.id; }',
+  'function openedKeep() {',
+  '  var keep = [];',
+  "  var ds = planBody.querySelectorAll('details[data-keep]');",
+  '  for (var i = 0; i < ds.length; i++) if (ds[i].open) keep.push(ds[i].getAttribute(\'data-keep\'));',
+  '  return keep;',
+  '}',
+  'function restoreKeep(keep) {',
+  "  var ds = planBody.querySelectorAll('details[data-keep]');",
+  '  for (var i = 0; i < ds.length; i++) if (keep.indexOf(ds[i].getAttribute(\'data-keep\')) >= 0) ds[i].open = true;',
+  '}',
+  'var shownKey = null;',
+  'function load(force) {',
   '  var asked = pick;',
+  "  if (force !== true && planBody.querySelector('form:not([hidden])') !== null) return;",
   "  fetch('/plan?repo=' + encodeURIComponent(asked.repo) + '&id=' + encodeURIComponent(asked.id))",
   '    .then(function (r) {',
   '      return r.text().then(function (text) {',
   '        if (pick !== asked) return;',
-  '        if (r.ok) planBody.innerHTML = text;',
-  '        else planBody.textContent = text;',
+  '        if (r.ok) {',
+  '          var keep = shownKey === keyOf(asked) ? openedKeep() : [];',
+  '          planBody.innerHTML = text;',
+  '          shownKey = keyOf(asked);',
+  '          restoreKeep(keep);',
+  '        } else {',
+  '          shownKey = null;',
+  '          planBody.textContent = text;',
+  '        }',
   '      });',
   '    })',
   '    .then(null, function () {',
@@ -528,6 +585,7 @@ const SCRIPT = [
   "  if (chosen !== null) chosen.removeAttribute('aria-current');",
   '  chosen = null;',
   '  pick = null;',
+  '  shownKey = null;',
   '  planClose.hidden = true;',
   '  replyForm.hidden = true;',
   "  replyText.value = '';",
@@ -625,7 +683,7 @@ const SCRIPT = [
   "  return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Selfwind-Token': token }, body: JSON.stringify(body) })",
   '    .then(function (r) { return r.json(); });',
   '}',
-  'function post(dd, card, extra) {',
+  'function post(dd, card, extra, fromPanel) {',
   "  var body = { repo: card.getAttribute('data-repo'), plan: card.getAttribute('data-id'), question: dd.getAttribute('data-question') };",
   '  for (var k in extra) body[k] = extra[k];',
   "  var form = dd.querySelector('form');",
@@ -638,7 +696,8 @@ const SCRIPT = [
   "        said.textContent = [reply.said].concat(reply.steps).join('\\n');",
   '        said.hidden = false;',
   '        form.hidden = true;',
-  '        showHeld();',
+  '        if (fromPanel === true) load(true);',
+  '        else showHeld();',
   '      } else {',
   '        refused.textContent = reply.reason;',
   '        refused.hidden = false;',
@@ -650,26 +709,31 @@ const SCRIPT = [
   '      setButtons(dd, true);',
   '    });',
   '}',
-  "board.addEventListener('click', function (e) {",
+  '// A button of an answer: Follow advice, Answer, Cancel. False when the click was not on one.',
+  'function answerClick(e, fromPanel) {',
   "  var btn = e.target.closest('button[data-act]');",
-  '  if (btn === null) {',
-  "    var hit = e.target.closest('article.card');",
-  "    if (e.target.closest('[data-question]') === null && hit !== null) select(hit);",
-  '    return;',
-  '  }',
+  '  if (btn === null) return false;',
   "  var act = btn.getAttribute('data-act');",
   "  var dd = e.target.closest('[data-question]');",
-  "  var card = e.target.closest('article.card');",
-  "  if (act === 'follow') post(dd, card, { accept: true });",
+  "  var card = e.target.closest('[data-repo]');",
+  "  if (act === 'follow') post(dd, card, { accept: true }, fromPanel);",
   "  else if (act === 'open') { dd.querySelector('form').hidden = false; dd.querySelector('textarea').focus(); }",
-  "  else if (act === 'cancel') { dd.querySelector('form').hidden = true; dd.querySelector('textarea').value = ''; showHeld(); }",
-  '});',
-  "board.addEventListener('submit', function (e) {",
+  "  else if (act === 'cancel') { dd.querySelector('form').hidden = true; dd.querySelector('textarea').value = ''; if (!fromPanel) showHeld(); }",
+  '  return true;',
+  '}',
+  '// The form of an answer sent: its text goes with the question.',
+  'function answerSubmit(e, fromPanel) {',
   '  e.preventDefault();',
   "  var dd = e.target.closest('[data-question]');",
-  "  var card = e.target.closest('article.card');",
-  "  post(dd, card, { text: dd.querySelector('textarea').value });",
+  "  var card = e.target.closest('[data-repo]');",
+  "  post(dd, card, { text: dd.querySelector('textarea').value }, fromPanel);",
+  '}',
+  "board.addEventListener('click', function (e) {",
+  '  if (answerClick(e, false)) return;',
+  "  var hit = e.target.closest('article.card');",
+  "  if (e.target.closest('[data-question]') === null && hit !== null) select(hit);",
   '});',
+  "board.addEventListener('submit', function (e) { answerSubmit(e, false); });",
   "replyForm.addEventListener('submit', function (e) {",
   '  e.preventDefault();',
   '  e.stopPropagation();',
@@ -707,7 +771,9 @@ const SCRIPT = [
   '});',
   "panel.addEventListener('click', function (e) {",
   "  if (e.target.closest('button[data-act=\"close\"]') !== null) closePanel();",
+  '  else answerClick(e, true);',
   '});',
+  "panel.addEventListener('submit', function (e) { answerSubmit(e, true); });",
   'function el(tag, cls, text) {',
   '  var node = document.createElement(tag);',
   '  if (cls) node.className = cls;',

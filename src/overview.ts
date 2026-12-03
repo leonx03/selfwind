@@ -25,12 +25,13 @@ export function viewRepo(repo: Repo): RepoView {
   }
 }
 
-// The same view, read without blocking the event loop.
-export async function viewRepoAsync(repo: Repo): Promise<RepoView> {
+// The same view, read without blocking the event loop. With shipped, the plans include the shipped ones.
+export async function viewRepoAsync(repo: Repo, shipped = false): Promise<RepoView> {
   const seen = await inspectAsync(repo.path);
   if ('error' in seen) return { repo, branch: null, error: seen.error, plans: [] };
   try {
-    return { repo, branch: seen.branch, error: null, plans: notShipped(await statusOfAsync(repo.path)) };
+    const plans = await statusOfAsync(repo.path);
+    return { repo, branch: seen.branch, error: null, plans: shipped ? plans : notShipped(plans) };
   } catch (e) {
     return { repo, branch: seen.branch, error: (e as Error).message, plans: [] };
   }

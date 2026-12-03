@@ -4,9 +4,11 @@ import { checkActions, planActions } from './actions.ts';
 import type { Action } from './actions.ts';
 import { loadPlan } from './plan.ts';
 import type { Plan } from './plan.ts';
+import { checkStop } from './stop.ts';
+import type { Stop } from './stop.ts';
 
-export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number; action?: Action }
-export interface Asked { id: string; question: string; recommendation: string; action?: Action }
+export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number; action?: Action; stop?: Stop }
+export interface Asked { id: string; question: string; recommendation: string; action?: Action; stop?: Stop }
 export type Reply =
   | { kind: 'questions'; questions: Asked[] }
   | { kind: 'plan'; text: string }
@@ -58,7 +60,7 @@ export function loadQuestions(text: string | null): { questions: Question[]; err
     }
     const label = isStr(item.id) && ID.test(item.id) ? item.id : `question ${n}`;
     const missing = QUESTION_KEYS.filter((k) => !(k in item));
-    const extra = Object.keys(item).filter((k) => !QUESTION_KEYS.includes(k) && k !== 'used_at' && k !== 'action');
+    const extra = Object.keys(item).filter((k) => !QUESTION_KEYS.includes(k) && k !== 'used_at' && k !== 'action' && k !== 'stop');
     if (missing.length > 0 || extra.length > 0) {
       for (const k of missing) errors.push(`${label}: missing field ${k}`);
       for (const k of extra) errors.push(`${label}: unknown field ${k}`);
@@ -87,6 +89,10 @@ export function loadQuestions(text: string | null): { questions: Question[]; err
     if ('action' in item) {
       const bad = checkActions([item.action]);
       if (bad.length > 0) errors.push(`${label}: action is not a valid action: ${bad[0]}`);
+    }
+    if ('stop' in item) {
+      const bad = checkStop(item.stop);
+      if (bad !== null) errors.push(`${label}: stop is not valid: ${bad}`);
     }
   });
 
@@ -155,6 +161,7 @@ export function addQuestions(questions: Question[], asked: Asked[], now: number)
     taken.add(id);
     const q: Question = { id, question: a.question, recommendation: a.recommendation, answer: null, asked_at: now, answered_at: null };
     if (a.action !== undefined) q.action = a.action;
+    if (a.stop !== undefined) q.stop = a.stop;
     out.push(q);
   }
   return out;

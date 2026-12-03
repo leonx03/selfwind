@@ -6,9 +6,14 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { escapeHtml } from '../src/board.ts';
+import { writeQuestions } from '../src/align.ts';
+import type { Question } from '../src/align.ts';
+import type { Stop } from '../src/stop.ts';
 import { append, ledgerFile } from '../src/ledger.ts';
 import type { Entry, Session, Touch } from '../src/ledger.ts';
-import { duration, markdownHtml, planPanel } from '../src/boardplan.ts';
+import { duration, markdownHtml, planPanel, stepChips } from '../src/boardplan.ts';
+import { loadPlan } from '../src/plan.ts';
+import { statusOfAsync } from '../src/status.ts';
 import { reposFile, writeRepos } from '../src/repos.ts';
 
 const FENCE = '```';
@@ -315,7 +320,8 @@ test('plan panel refuses', async () => {
     const head = git(root, ['rev-parse', 'HEAD']).trim();
     planFile(root, '0005-e', planOf([true]).replace('abc1234', head));
     r = await planPanel(home, root, '0005-e');
-    assert.deepEqual(r, { status: 404, body: 'not on the board: 0005-e' });
+    assert.equal(r.status, 200);
+    assert.ok(r.body.includes('<h2 class="plan-title">'));
 
     if (process.platform === 'win32') {
       assert.equal((await planPanel(home, root.toUpperCase(), '0001-a')).status, 200);
@@ -502,5 +508,213 @@ test('board image panel: a goal with images and no plan or goal file shows them 
     assert.equal(c.body.includes('<div class="md">'), false, c.body);
   } finally {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A plan on main with every checkpoint open, and the plan with the given checkpoints done on its branch, as a work run leaves it.
+function onBranch(root: string, id: string, done: boolean[]): void {
+  const base = git(root, ['symbolic-ref', '--short', 'HEAD']).trim();
+  planFile(root, id, planOf(done.map(() => false)));
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', `plan ${id}`]);
+  git(root, ['checkout', '-q', '-b', `selfwind/${id}`]);
+  planFile(root, id, planOf(done));
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', `work ${id}`]);
+  git(root, ['checkout', '-q', base]);
+}
+
+// A question of a stopped plan, with its stop, as the queue writes it.
+function stoppedQuestion(id: string, stop: Stop | undefined): Question {
+  const q: Question = { id, question: 'Plan stopped: 1 test failed', recommendation: 'Run the suite again.', answer: null, asked_at: 1, answered_at: null };
+  if (stop !== undefined) q.stop = stop;
+  return q;
+}
+
+const RED_STOP: Stop = {
+  kind: 'suite-red',
+  summary: '1 test failed: board attach entry (file lock on Windows)',
+  tests: [{ name: 'board attach entry', error: 'EPERM: operation not permitted', where: 'test/daemon-cmd.test.ts:1161' }],
+};
+
+test('glance panel: a red suite shows the steps, the failing tests, the numbers, the advice and the buttons', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    onBranch(root, "0044-a", [true, true]);
+    writeQuestions(root, '0044-a', [stoppedQuestion('stopped', RED_STOP)]);
+    append(ledgerFile(root), session('0044-a', { in: 10, out: 5, wall_ms: 1000 }));
+    append(ledgerFile(root), touch('0044-a'));
+
+    const panel = await planPanel(home, root, '0044-a');
+    assert.equal(panel.status, 200);
+    assert.ok(panel.body.includes('<h2 class="plan-title"><span class="plan-no">#44</span> Plan planof</h2>'));
+    assert.ok(panel.body.includes('<span class="step" data-step="done">c1 done</span>'));
+    assert.ok(panel.body.includes('<span class="step" data-step="done">c2 done</span>'));
+    assert.ok(panel.body.includes('data-step="red">suite red<'));
+    assert.ok(panel.body.includes('merge pending'));
+    assert.ok(panel.body.includes('<div class="fail"><b>board attach entry</b><span>EPERM: operation not permitted</span><span>test/daemon-cmd.test.ts:1161</span></div>'));
+    assert.ok(panel.body.includes('data-num="touches">1<'));
+    assert.ok(panel.body.includes('<span class="rec">Advice:</span>'));
+    assert.ok(panel.body.includes('data-act="follow"'));
+    assert.ok(panel.body.includes(`<dl class="questions" data-repo="${escapeHtml(root)}" data-id="0044-a">`));
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('glance panel: steps follow the checkpoints and the state', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+
+    onBranch(root, "0045-b", [true, false]);
+    const open = await planPanel(home, root, '0045-b');
+    assert.ok(open.body.includes('<span class="step" data-step="done">c1 done</span>'));
+    assert.ok(open.body.includes('<span class="step" data-step="open">c2 open</span>'));
+    assert.equal(open.body.includes('merge pending'), false);
+    assert.equal(open.body.includes('data-step="red"'), false);
+
+    goalFileOf(root, '0047-d', 'Goal d.');
+    const goal = await planPanel(home, root, '0047-d');
+    assert.equal(goal.status, 200);
+    assert.equal(goal.body.includes('<p class="steps">'), false);
+
+    // A Shipped plan is still served by the panel; its steps say c1 done and never merge pending.
+    const head = git(root, ['rev-parse', 'HEAD']).trim();
+    const shippedText = planOf([true]).replace('abc1234', head);
+    planFile(root, '0046-c', shippedText);
+    const state = (await statusOfAsync(root)).find((p) => p.id === '0046-c')?.state;
+    assert.equal(state, 'Shipped');
+    const shipped = await planPanel(home, root, '0046-c');
+    assert.equal(shipped.status, 200);
+    assert.ok(shipped.body.includes('<span class="step" data-step="done">c1 done</span>'));
+    assert.equal(shipped.body.includes('merge pending'), false);
+    const cps = loadPlan(shippedText).plan?.checkpoints ?? [];
+    const chips = stepChips(cps, 'Shipped', undefined).join('');
+    assert.ok(chips.includes('<span class="step" data-step="done">c1 done</span>'));
+    assert.equal(chips.includes('merge pending'), false);
+    assert.ok(stepChips(cps, 'Needs answer', undefined).join('').includes('merge pending'));
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('glance panel: failing tests box escapes its text and leaves out empty parts', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0048-e', planOf([false]));
+    writeQuestions(root, '0048-e', [stoppedQuestion('stopped', {
+      kind: 'suite-red',
+      summary: '2 tests failed',
+      tests: [
+        { name: '<b>x</b> & y', error: '', where: 'test/a.test.ts:3' },
+        { name: 'z', error: 'Error: <i>', where: '' },
+      ],
+    })]);
+
+    const panel = await planPanel(home, root, '0048-e');
+    assert.equal(panel.status, 200);
+    assert.ok(panel.body.includes('<div class="fail"><b>&lt;b&gt;x&lt;/b&gt; &amp; y</b><span>test/a.test.ts:3</span></div>'));
+    assert.ok(panel.body.includes('<div class="fail"><b>z</b><span>Error: &lt;i&gt;</span></div>'));
+    assert.equal(panel.body.includes('<span></span>'), false);
+    assert.equal(panel.body.includes('<b>x</b>'), false);
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('glance panel: show plan holds the plan text in a closed toggle', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0049-f', planOf([false]));
+    writeQuestions(root, '0049-f', [stoppedQuestion('q1', undefined)]);
+
+    const panel = await planPanel(home, root, '0049-f');
+    const at = panel.body.indexOf('<summary>Show plan</summary>');
+    assert.ok(at > 0);
+    assert.ok(panel.body.indexOf('<div class="md">') > at);
+    assert.ok(panel.body.indexOf('Test goal.') > at);
+    assert.equal(panel.body.includes('<details class="plan-text" data-keep="plan" open'), false);
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('glance panel: no plan and no goal file keeps its from line and has no toggle', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    writeQuestions(root, '0050-g', [stoppedQuestion('q1', undefined)]);
+
+    const panel = await planPanel(home, root, '0050-g');
+    assert.equal(panel.status, 200);
+    assert.ok(panel.body.includes('<p class="from">no plan and no goal file</p>'));
+    assert.equal(panel.body.includes('<summary>Show plan</summary>'), false);
+    assert.equal(panel.body.includes('<details class="plan-text"'), false);
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('glance panel: full log shows the stop log in a toggle', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    planFile(root, '0051-h', planOf([false]));
+    writeQuestions(root, '0051-h', [stoppedQuestion('stopped', RED_STOP)]);
+    const logDir = join(root, '.selfwind', 'stops');
+    mkdirSync(logDir, { recursive: true });
+    writeFileSync(join(logDir, '0051-h.log'), 'first line\n<x> line\n');
+
+    const shown = await planPanel(home, root, '0051-h');
+    assert.ok(shown.body.includes('<summary>Full log</summary>'));
+    assert.ok(shown.body.includes('<p class="from">.selfwind/stops/0051-h.log</p>'));
+    assert.ok(shown.body.includes('&lt;x&gt; line'));
+
+    rmSync(join(logDir, '0051-h.log'));
+    const noFile = await planPanel(home, root, '0051-h');
+    assert.equal(noFile.body.includes('Full log'), false);
+
+    planFile(root, '0052-i', planOf([false]));
+    writeQuestions(root, '0052-i', [stoppedQuestion('q1', undefined)]);
+    writeFileSync(join(logDir, '0052-i.log'), 'some line\n');
+    const noStop = await planPanel(home, root, '0052-i');
+    assert.equal(noStop.body.includes('Full log'), false);
+
+    planFile(root, '0053-j', planOf([false]));
+    writeQuestions(root, '0053-j', [stoppedQuestion('stopped-2', undefined)]);
+    writeFileSync(join(logDir, '0053-j.log'), 'some line\n');
+    const byId = await planPanel(home, root, '0053-j');
+    assert.ok(byId.body.includes('<summary>Full log</summary>'));
+
+    const long = Array.from({ length: 9000 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+    assert.ok(long.length > 70000);
+    writeFileSync(join(logDir, '0053-j.log'), long);
+    const cut = await planPanel(home, root, '0053-j');
+    const pre = /<pre class="log-text">([\s\S]*?)<\/pre>/.exec(cut.body);
+    assert.ok(pre !== null);
+    const prefix = '(the start of the log is cut)\n';
+    assert.ok(pre[1].startsWith(prefix));
+    const first = pre[1].slice(prefix.length, pre[1].indexOf('\n', prefix.length));
+    assert.match(first, /^line \d+$/);
+    assert.ok(pre[1].includes('line 9000'));
+    assert.equal(pre[1].includes('line 1\n'), false);
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
   }
 });

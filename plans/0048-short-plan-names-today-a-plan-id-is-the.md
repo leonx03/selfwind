@@ -364,3 +364,7 @@ Hand over:
 - New goals get ids like `0049-reply-ticket-board`. The ids of plans 0001 to 0048 stay as they are.
 - `selfwind status` still prints the id on purpose, because the terminal commands take it.
 - If 0047 builds after this plan instead of before, its t3 must keep the label row of this plan: no `span.id` in the row, `#<n>` in the title line. Its lead then re-plans t3 on the failed pins.
+
+## Replaced
+
+- card-no-id, replaced by 0047-question-cards-and-the-selected-plan: A card shows no plan id and no number in its label row; the kind badge stands between the repo chip and the mark chip, as card-compact-badge holds.
