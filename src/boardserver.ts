@@ -47,6 +47,9 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
     let timer: NodeJS.Timeout | null = null;
     let tick: NodeJS.Timeout | null = null;
     let closing: Promise<void> | null = null;
+    let running = false;
+    let again = false;
+    const inflight = new Map<string | null, Promise<string>>();
     const token = randomBytes(32).toString('hex');
 
     const push = (s: Stream, text: string): void => {
@@ -78,29 +81,48 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       }
     };
 
+    const fragmentOf = (filter: string | null): Promise<string> => {
+      const known = inflight.get(filter);
+      if (known) return known;
+      const p = (async () => opts.fragment(filter))();
+      inflight.set(filter, p);
+      const drop = (): void => { if (inflight.get(filter) === p) inflight.delete(filter); };
+      p.then(drop, drop);
+      return p;
+    };
+
     const refresh = async (): Promise<void> => {
-      syncWatchers();
-      if (streams.size === 0) return;
-      const texts = new Map<string | null, string | undefined>();
-      for (const s of [...streams]) {
-        if (!texts.has(s.filter)) {
-          try { texts.set(s.filter, await opts.fragment(s.filter)); } catch { texts.set(s.filter, undefined); }
+      running = true;
+      try {
+        syncWatchers();
+        if (streams.size === 0) return;
+        const texts = new Map<string | null, string | undefined>();
+        for (const s of [...streams]) {
+          if (!texts.has(s.filter)) {
+            try { texts.set(s.filter, await fragmentOf(s.filter)); } catch { texts.set(s.filter, undefined); }
+          }
+          const text = texts.get(s.filter);
+          if (!streams.has(s)) continue;
+          if (text !== undefined) push(s, text);
         }
-        const text = texts.get(s.filter);
-        if (!streams.has(s)) continue;
-        if (text !== undefined) push(s, text);
+      } finally {
+        running = false;
+        if (again) { again = false; changed(); }
       }
     };
 
     const changed = (): void => {
-      if (timer || closing) return;
+      inflight.clear();
+      if (closing) return;
+      if (running) { again = true; return; }
+      if (timer) return;
       timer = setTimeout(() => { timer = null; void refresh(); }, debounceMs);
     };
 
     const routes = new Map<string, Handler>();
     routes.set('GET /', async (_req, res) => { send(res, 200, HTML, opts.page(token)); });
     routes.set('GET /board', async (_req, res, url) => {
-      send(res, 200, HTML, await opts.fragment(url.searchParams.get('repo')));
+      send(res, 200, HTML, await fragmentOf(url.searchParams.get('repo')));
     });
     routes.set('GET /events', async (req, res, url) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -109,7 +131,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       streams.add(s);
       req.on('close', () => { streams.delete(s); });
       res.on('close', () => { streams.delete(s); });
-      try { push(s, await opts.fragment(s.filter)); } catch { /* the next refresh tries again */ }
+      try { push(s, await fragmentOf(s.filter)); } catch { /* the next refresh tries again */ }
     });
 
     const plan = opts.plan;
@@ -203,6 +225,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
             if (timer) clearTimeout(timer);
             if (tick) clearInterval(tick);
             timer = null;
+            again = false;
             for (const w of watchers.values()) { try { w.close(); } catch { /* already closed */ } }
             watchers.clear();
             const ended = [...streams].map((s) => new Promise<void>((r) => { s.res.end(() => r()); }));
