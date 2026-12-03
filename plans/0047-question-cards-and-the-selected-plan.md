@@ -114,13 +114,16 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 - `src/align.ts`:
   - `Question` has `id, question, recommendation, answer, asked_at, answered_at` and the optional `used_at`, `action`.
   - `loadQuestions` refuses unknown keys, and `addQuestions` copies an `Asked` into a `Question`.
+  - `readReply(reply, answered)` reads a lead reply. For a list it calls `checkRound`, which refuses any key outside `ASKED_KEYS` with `<id>: unknown field <key>`.
   - Question ids written today: `stopped`/`stopped-2`… (queue), `park-<checkpoint>` (tasks failed at the top of the ladder), `ship-merge`/`ship-suite`/`ship-release` (ship gates), `reverted-twice` (requeue), `no-plan`, and action questions that carry `action`.
+- `src/status.ts`: a plan is `Shipped` when it has no open question and every checkpoint of its plan is `done` with a commit that is in the history of main.
 - `src/board.ts`:
   - `cardHtml` writes `<p class="meta">` with the repo chip, `<span class="id">` holding the full id, and `markChip`. It then writes `<h3 class="title">`, and for Needs answer a `<dl class="questions">` with, for each question, `<dt>` the question text, `<dd>` the advice, and `answerControls(id)`.
   - `SCRIPT`:
     - `load()` fetches `/plan?repo=&id=` and sets `planBody.innerHTML`. `select(card)` sets `Loading the plan…` and calls `load()`. `mark()` calls `load()` after each push, and an interval calls `load()` every 10 s.
+    - The `board` click listener does `follow` (posts with `accept: true`), `open` (shows the form and focuses the textarea) and `cancel` (hides the form and empties the textarea). The `board` submit listener posts `{ text }`.
     - The `panel` click listener only handles `data-act="close"`.
-    - `post(dd, card, extra)` reads `data-repo`/`data-id` from `card` and `data-question` from `dd`.
+    - `post(dd, card, extra)` reads `data-repo`/`data-id` from `card` and `data-question` from `dd`, and on an ok reply hides the form.
   - In `test/board.test.ts`, `boardRig()` runs `SCRIPT` against fake elements.
 - `src/boardplan.ts` `planPanel(home, repo, id)` writes, in this order:
   - the title `<h2 class="plan-title">`;
@@ -130,7 +133,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `<ol class="checkpoints">` from the plan on the branch (else in `plans/`);
   - `<div class="md">` with the whole text.
 
-  `view.plans` from `viewRepoAsync` gives each plan's `state` and its open `questions`. The test `plan panel numbers` asserts that the source of `src/boardplan.ts` holds none of `writeFileSync|appendFileSync|mkdirSync|renameSync|unlinkSync|rmSync|knock|endpoint`, comments included.
+  `view.plans` from `viewRepoAsync` gives each plan's `state` and its open `questions`. The test `plan panel numbers` asserts that the source of `src/boardplan.ts` holds none of `writeFileSync|appendFileSync|mkdirSync|renameSync|unlinkSync|rmSync|knock|endpoint`, comments included. The test `plan panel text` builds a plan with only a questions file (`0006-f`) and asserts `<p class="from">no plan and no goal file</p>`.
 
 **Look values from the prototype** (variant B). The prototype file is not in the work trees; these are its values. Colors are the `DESIGN.md` tokens.
 
@@ -172,8 +175,9 @@ New module `src/stop.ts`. It only computes; it reads and writes no file. It impo
 - `export function cutAtWord(text: string, max: number): string`:
   - White space becomes single spaces, and the ends are trimmed.
   - Text of `max` characters or fewer comes back as it is.
-  - Longer text is cut at the last space at or before index `max - 1`, its trailing space and punctuation `,;:` are dropped, and `…` is added. The result is never longer than `max`, and it never ends inside a word.
-  - When the first word alone is longer than that, the result is that whole word followed by `…`.
+  - Longer text is cut at the last space at or before index `max - 1`, its trailing space and punctuation `,;:` are dropped, and `…` is added.
+  - When no space stands at or before index `max - 1` (the first word alone reaches the limit), the result is the first `max - 1` characters followed by `…`. This is the only case that ends inside a word.
+  - The result is never longer than `max`.
 - `export function glossOf(error: string, platform: NodeJS.Platform): string | null`. The first rule that matches wins:
   - `EPERM` or `EBUSY` as a word gives `file lock on Windows` when `platform` is `win32`, else `file in use`;
   - `ENOENT` gives `missing file`;
@@ -234,19 +238,58 @@ New module `src/stop.ts`. It only computes; it reads and writes no file. It impo
   - The test runs `node --test --test-reporter=spec test/x.test.ts` there with `spawnSync` (timeout 60 s).
   - With bases `[<that folder>]`, `failedTests` gives exactly one entry. Its name is the failing name, its `error` starts with `Error: EPERM`, and its `where` is `test/x.test.ts:<that line>`.
   - The same holds for `--test-reporter=tap`. The passing test's name is in no entry.
+- `stop where: the fallbacks when no frame names a test file`. The output is written by hand; `base` is a fresh folder under `os.tmpdir()`.
+  - A TAP block `not ok 1 - lost file` with no stack and `location: '<pathToFileURL(join(base, 'test', 'y.test.ts')).href>:7:3'`, then `error: |-` and on the next line `ENOENT: no such file`. With bases `[base]` it gives `{ name: 'lost file', error: 'ENOENT: no such file', where: 'test/y.test.ts:7' }`.
+  - A spec block with the line `test at C:\w\test\z.test.ts:9:1`, then `✖ broke (3ms)`, then `  Error: boom` and no frame. With bases `['c:\\W']` it gives `{ name: 'broke', error: 'Error: boom', where: 'test/z.test.ts:9' }`.
+  - A spec block `✖ lone (1ms)` with only `  TypeError: x` and no path anywhere gives `where` `''`.
+  - A spec block `✖ framed (1ms)` holding only the frame `    at f (/elsewhere/test/q.test.ts:4:2)` gives `error` `''` and `where` `/elsewhere/test/q.test.ts:4`, because no base matches.
+- `stop gloss: each error gets its rule`:
+  - `Error: EPERM: x` gives `file lock on Windows` on `win32` and `file in use` on `linux`;
+  - `EBUSY: resource busy` gives `file lock on Windows` on `win32` and `file in use` on `darwin`;
+  - `ENOENT: no such file` gives `missing file`;
+  - `ETIMEDOUT`, `the request Timed Out` and `Timeout of 2000ms` each give `timed out`;
+  - `AssertionError [ERR_ASSERTION]: x` gives `assertion failed`;
+  - `EPERM and AssertionError` gives `file in use` on `linux`, because the first rule wins;
+  - `TypeError: x` and `SUPEREPERMX` give `null`.
 - `stop summary: a red suite names the failing test with its gloss and no passed test`.
   - The logged entries are the red line, then a spec output with one `✔ passed one (1ms)` and one failing test with an EPERM error. `platform` is `win32`.
   - The summary is `1 test failed: <name> (file lock on Windows)`, and the recommendation is the file lock line.
-  - With two failing tests the summary is `2 tests failed: <first> (…) and 1 more`.
+  - The same output with `platform` `linux` gives `1 test failed: <name> (file in use)` and the fix-the-test line.
+  - A failing test whose error is `TypeError: x is not a function` gives exactly `1 test failed: <name>`, with no parentheses, and the fix-the-test line.
+  - Two failing tests with EPERM errors give `2 tests failed: <first> (file lock on Windows) and 1 more` and the file lock line. When the second error is `TypeError: x` instead, the summary is the same and the recommendation is the fix-the-test line.
   - With no failing name it is the no-name line.
   - `failed p pull-request: GraphQL: Pull Request has merge conflicts (mergePullRequest)` gives kind `merge`, the summary `The merge stopped at pull-request: GraphQL: Pull Request has merge conflicts (mergePullRequest)` and the conflicts advice.
   - A thrown `''` gives the summary `no output`.
+- `stop rules: thrown, merge, not ready, main red and otherwise`. The plan is `p`. Each case asserts the kind, the exact summary, the exact recommendation line of t1, and `tests` `[]`:
+  - thrown `You have hit your usage limit` gives `limit`, that summary, and the limit line;
+  - thrown `git failed` gives `stopped`, `git failed`, and the stopped line;
+  - the entry `failed p push: rejected\nmore` gives `merge`, `The merge stopped at push: rejected`, and the fix-the-cause line;
+  - the entry `not ready p: c2 is open` gives `stopped` and `The plan is not ready to ship: c2 is open`;
+  - the entry `red main: test x fails` gives `revert`, `Main is red after the merge: test x fails`, and the revert line;
+  - the entries `working`, `session limit reached` and `  ` give `limit` and `session limit reached`;
+  - the entries `working` and `no session` give `stopped` and `no session`;
+  - no entries give `stopped` and `no output`;
+  - the entry `not ready p: ` plus `'word '.repeat(60)` gives a summary of at most 160 characters that ends in `word…`.
 - `stop cut: at a word, never inside one`.
   - The text `'word '.repeat(100)` cut at 30 ends in `word…` and is at most 30 characters long.
   - `'abc def'` cut at 6 is `abc…`.
-  - A single word of 50 characters comes back whole with `…`.
+  - `'one two, three'`, `'one two; three'` and `'one two: three'` cut at 10 are each `one two…`.
+  - A single word of 50 characters cut at 20 is its first 19 characters followed by `…`, 20 characters long.
   - Short text comes back as it is, with its white space squeezed.
-- `stop kind: a question without a stop field gets its kind from its id or action`. It covers each rule of `kindOf`, including `no-plan` giving `null`, and `checkStop` refusing an unknown kind and an extra key.
+- `stop kind: a question without a stop field gets its kind from its id or action`. It covers each rule of `kindOf` without a stop, including `no-plan` giving `null`, and `checkStop` refusing an unknown kind and an extra key.
+- `stop check: a valid stop passes and each bad shape is refused`. A valid stop gives `null`. Each of these gives a non-empty string:
+  - `null` and `'x'`;
+  - a stop without `tests`;
+  - the kind `odd`;
+  - the summary `'  '`;
+  - a tests entry with the name `''`;
+  - a tests entry with an extra key;
+  - a stop with an extra key.
+- `stop what: a stop gives its own kind and summary`.
+  - `kindOf({ id: 'park-c1', stop })` with stop kind `merge` gives `merge`.
+  - `kindOf({ id: 'no-plan', action: {}, stop })` with stop kind `limit` gives `limit`.
+  - `whatLine` with a stop gives its summary.
+  - `whatLine` without a stop of a question of 400 characters gives `cutAtWord(question, 160)`, and of a short question gives it unchanged.
 
 ### t2
 
@@ -255,7 +298,7 @@ New module `src/stop.ts`. It only computes; it reads and writes no file. It impo
 - `Question` and `Asked` get `stop?: Stop`; the type is imported from `src/stop.ts`.
 - `loadQuestions` accepts the key `stop`. When `stop` is there, `checkStop` must give `null`. Otherwise the error is `${label}: stop is not valid: <reason>`.
 - `addQuestions` copies `a.stop` onto the question when it is defined. This is a new line next to the pinned `action` line, which stays as it is.
-- Nothing else changes. Lead replies (`checkRound`) still refuse a `stop` key.
+- Nothing else changes. Lead replies (`checkRound`) still refuse a `stop` key: `ASKED_KEYS` stays as it is.
 
 **`src/cmd/queue.ts`:**
 
@@ -271,7 +314,10 @@ New module `src/stop.ts`. It only computes; it reads and writes no file. It impo
 **Tests**, the only changes to existing tests:
 
 - In `stop written: a red suite`, the assertion that the question holds `red a: the suite fails on selfwind/a` becomes: it holds `The suite fails on selfwind/a`.
-- The test `a long reason is cut to 300 characters and its white space is single spaces` is replaced by `a long reason is cut at a word and its white space is single spaces`. It uses the same fixture. The reason is at most 160 characters long, ends in `word…`, and holds no two spaces in a row and no other white space.
+- The test `a long reason is cut to 300 characters and its white space is single spaces` is replaced by `a long reason is cut at a word and its white space is single spaces`.
+  - It does not use a red suite: with an always-red suite the summary would be the no-name line.
+  - Its plan throws the old fixture's text as an `Error` message, `${'word  '.repeat(100)}\n\n   tail\tend`, the way `an empty reason is written as no output` throws: a goal file and a `start` that throws.
+  - The reason after `Plan a stopped: ` is at most 160 characters long, starts with `word word word`, ends in `word…`, and holds no two spaces in a row and no other white space.
 - `an empty reason is written as no output` stays as it is and passes.
 
 **New tests:**
@@ -280,13 +326,17 @@ New module `src/stop.ts`. It only computes; it reads and writes no file. It impo
   - The suite is `node -e` code. It writes `✔ passing one (1ms)`, then `✖ board attach entry (2ms)`, then `  Error: EPERM: operation not permitted, rmdir 'x'`, then `      at TestContext.<anonymous> (` + `path.join(process.cwd(), 'test', 'x.test.ts')` + `:12:5)`, and exits 1.
   - The question `stopped` has `stop.kind` `suite-red`, and `stop.tests` is `[{ name: 'board attach entry', error: "Error: EPERM: operation not permitted, rmdir 'x'", where: 'test/x.test.ts:12' }]`.
   - The summary starts with `1 test failed: board attach entry`, and neither the summary nor the question holds `passing one`.
-  - The recommendation is one of the two suite-red lines of t1.
-- In `test/queue.test.ts`, `stop log: the whole run is kept in .selfwind/stops/<plan>.log`. With the same kind of suite, the file exists and holds both `passing one` and `board attach entry`. A plan that throws gets a log whose last line is `error: <message>`.
-- In `test/align.test.ts`, `questions stop field: a valid stop reads and is kept by addQuestions, a bad one is refused`. It checks four things:
+  - The recommendation is exactly `Probably a file lock, not a fault in the plan: run the suite again.` when `process.platform` is `win32`, and exactly `Fix the failing test on the plan's branch, then run the suite again.` otherwise.
+- In `test/queue.test.ts`, `stop log: the whole run is kept in .selfwind/stops/<plan>.log`.
+  - With the same kind of suite, and `.selfwind/stops/a.log` written beforehand with `old run`, the file exists afterwards, holds both `passing one` and `board attach entry`, and does not hold `old run`.
+  - A plan that throws `boom` (a goal file and a `start` that throws) gets a log whose last line is `error: boom`.
+  - A plan that throws, run with `<root>/.selfwind/stops` made beforehand as a file so the log cannot be written: the result is `stopped`, and the question `stopped` is written with its stop field.
+- In `test/align.test.ts`, `questions stop field: a valid stop reads and is kept by addQuestions, a bad one is refused`. It checks five things:
   - a file whose question has a valid stop reads, with the stop as given;
   - `addQuestions` with an `Asked` holding a stop gives a question with that stop;
   - a stop with kind `odd` is refused with `stop is not valid`;
-  - a question without a stop still reads.
+  - a question without a stop still reads;
+  - `readReply` of a lead reply list whose question `q1` holds a `stop` key is `refused`, with the error `q1: unknown field stop`.
 
 ### t3
 
@@ -323,8 +373,14 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`, `design/project/Compone
 - New: `compact card: a red suite shows #number, the badge, the summary with the test in bold, the advice and the buttons`.
   - The card is `0044-a` in Needs answer, with one question whose stop has kind `suite-red`, the summary `1 test failed: board attach entry (file lock on Windows)` and one test.
   - The HTML holds `>#44</span>`, `<span class="badge">suite red</span>`, `<b>board attach entry</b>`, the advice and `data-act="follow"`.
-  - It does not hold the question text `Plan 0044-a stopped:`.
+  - It does not hold the question text `Plan 0044-a stopped:`, and it does not hold `<dt title`.
 - New: `compact card: an old question is cut at a word and keeps its whole text in the title`. A question of 400 characters without a stop gives a `<dt title="…">` whose text ends in `…`, is at most 160 characters long, and ends on a whole word.
+- New: `compact card: the meta row shows the number with the id in its title, and a badge only for a known kind`.
+  - `numberOf('0044-x')` is `#44`, `numberOf('0-x')` is `#0`, and `numberOf('x-1')` and `numberOf('44')` are `null`.
+  - The card `0044-a` holds `<span class="id" title="0044-a">#44</span>`.
+  - The card `plain` holds `<span class="id" title="plain">plain</span>`.
+  - A Needs answer card whose only question has the id `no-plan` and no stop holds no `class="badge"`.
+  - A card whose question has the id `park-c1` holds `<span class="badge">review failed</span>`.
 
 ### t4
 
@@ -376,16 +432,31 @@ The panel still writes nothing. Its source stays free of the words in the regex 
     - The plan `0044-a` has two checkpoints, both done on `selfwind/0044-a`.
     - Its questions file has an open `stopped` question with a `suite-red` stop and the test `board attach entry`, error `EPERM: operation not permitted`, where `test/daemon-cmd.test.ts:1161`. The ledger has lines.
     - The body holds `#44`, `c1 done`, `c2 done`, `data-step="red">suite red<`, `merge pending`, the `<div class="fail">` with the three values, `data-num="touches"`, `<span class="rec">Advice:</span>` and `data-act="follow"`.
+  - `glance panel: steps follow the checkpoints and the state`.
+    - The plan `0045-b` has `c1` done and `c2` open on `selfwind/0045-b`, and no question. The body holds `<span class="step" data-step="done">c1 done</span>` and `<span class="step" data-step="open">c2 open</span>`, and neither `merge pending` nor `data-step="red"`.
+    - The plan `0046-c` is in `plans/` on main, its one checkpoint done with the commit of a main commit, and no question, so its state is `Shipped`. The body holds `c1 done` and not `merge pending`.
+    - The plan `0047-d` with only a goal file has no `<p class="steps">`.
+  - `glance panel: failing tests box escapes its text and leaves out empty parts`.
+    - The stop has the tests `{ name: '<b>x</b> & y', error: '', where: 'test/a.test.ts:3' }` and `{ name: 'z', error: 'Error: <i>', where: '' }`.
+    - The body holds `<div class="fail"><b>&lt;b&gt;x&lt;/b&gt; &amp; y</b><span>test/a.test.ts:3</span></div>` and `<div class="fail"><b>z</b><span>Error: &lt;i&gt;</span></div>`.
+    - It holds neither `<span></span>` nor `<b>x</b>`.
   - `glance panel: show plan holds the plan text in a closed toggle`. The `<div class="md">` stands after `<summary>Show plan</summary>`, the `details` has no `open`, and nothing of the plan text stands before the toggle.
+  - `glance panel: no plan and no goal file keeps its from line and has no toggle`. A plan with only a questions file has `<p class="from">no plan and no goal file</p>`, and neither `<summary>Show plan</summary>` nor `<details class="plan-text"`.
   - `glance panel: full log shows the stop log in a toggle`.
-    - With `.selfwind/stops/0044-a.log` written by the test, the body has `<summary>Full log</summary>` and the escaped log text.
-    - Without the file, or without a stop question, there is no Full log.
-    - A log of 70000 characters is shown cut, with `(the start of the log is cut)`.
+    - With `.selfwind/stops/0044-a.log` written by the test with a line holding `<x>`, the body has `<summary>Full log</summary>`, `<p class="from">.selfwind/stops/0044-a.log</p>`, and the escaped log text with `&lt;x&gt;`.
+    - Without the file, or with only a question `q1` without a stop, there is no Full log.
+    - A plan whose only open question is `stopped-2` without a stop field, and that has a log, shows the Full log.
+    - A log of 70000 characters, made of lines `line <n>`, is shown cut. The `pre` text starts with `(the start of the log is cut)` and a line break, followed by a whole `line <n>` line. It holds the last line and not `line 1` followed by a line break.
 - New, in `test/board.test.ts`:
   - `glance script: a refresh keeps the toggles the owner opened`. After the panel shows a body whose `details[data-keep="plan"]` was opened, an interval load with a new body opens the `plan` toggle again. Selecting another card shows it closed.
   - `glance script: an answer from the panel posts with the plan's repo and id`.
     - Follow advice in the panel posts `{ repo, plan, question, accept: true }` with the token header.
     - While a panel form is open, the interval does not fetch the plan.
+  - `glance script: the panel form opens, cancels, sends text and reloads the panel`.
+    - Answer in the panel shows that question's form.
+    - Cancel hides it again and empties its textarea.
+    - A submit in the panel with the text `Use left` posts `{ repo, plan, question, text: 'Use left' }` with the token header.
+    - After its ok reply the panel fetches `/plan?repo=…&id=…` again.
 
 ## Checkpoints
 
@@ -413,21 +484,46 @@ The panel still writes nothing. Its source stays free of the words in the regex 
 ```json
 [
   {"id":"stop-tests-spec","task":"t1","claim":"From node --test output each failing test comes with its error line and the file:line of its first frame in a test file, relative to the work tree.","test":["node","--test","--test-name-pattern","stop tests: spec output","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Take the file:line from the test at line before the stack frames instead of from the first frame in a test file.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-where-location","task":"t1","claim":"Without a frame in a test file, the file:line comes from the location value or the test at line, and is empty when there is no path.","test":["node","--test","--test-name-pattern","stop where: the fallbacks","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Skip the location: value when no frame names a test file.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-where-base","task":"t1","claim":"A base prefix is dropped from the path with backslashes turned to slashes and without regard to case.","test":["node","--test","--test-name-pattern","stop where: the fallbacks","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Compare the path with the base prefix with regard to case.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-gloss-rules","task":"t1","claim":"glossOf gives each error class its gloss, depends on the platform only for EPERM and EBUSY, and gives null for anything else.","test":["node","--test","--test-name-pattern","stop gloss: each error","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Give EBUSY no gloss.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-gloss-platform","task":"t1","claim":"EPERM is a file lock on Windows only and a file in use elsewhere.","test":["node","--test","--test-name-pattern","stop gloss: each error","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Give EPERM the Windows gloss on every platform.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"stop-summary-red","task":"t1","claim":"The summary of a red suite counts the failing tests, names the first with the gloss of its error, and names no passed test.","test":["node","--test","--test-name-pattern","stop summary: a red suite","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Leave the gloss in parentheses out of the summary of a red suite.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-advice-lock","task":"t1","claim":"A red suite gets the file lock advice only when every failing test is a file lock on Windows.","test":["node","--test","--test-name-pattern","stop summary: a red suite","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Give the file lock advice when some test is a file lock instead of every test.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-rules-kind","task":"t1","claim":"Thrown, merge, not ready, main red and other stops each get their kind and summary.","test":["node","--test","--test-name-pattern","stop rules: thrown","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Give a main red entry kind stopped instead of revert.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-rules-advice","task":"t1","claim":"Each kind gets its exact advice line.","test":["node","--test","--test-name-pattern","stop rules: thrown","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Give a limit stop the stopped advice.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"stop-cut-word","task":"t1","claim":"cutAtWord never ends inside a word and stays within its limit.","test":["node","--test","--test-name-pattern","stop cut: at a word","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Cut at the limit itself instead of at the last space before it.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-cut-punct","task":"t1","claim":"cutAtWord drops a trailing comma, semicolon or colon before the ellipsis.","test":["node","--test","--test-name-pattern","stop cut: at a word","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Keep a trailing comma, semicolon or colon before the ellipsis.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-cut-long-word","task":"t1","claim":"A first word longer than the limit is cut to max - 1 characters with the ellipsis.","test":["node","--test","--test-name-pattern","stop cut: at a word","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Give a first word longer than the limit back whole with the ellipsis.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"stop-kind-old","task":"t1","claim":"A question without a stop field gets its kind from its id or action.","test":["node","--test","--test-name-pattern","stop kind: a question without a stop field","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Give a park- question no kind instead of review-failed.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-check-shape","task":"t1","claim":"checkStop refuses every stop that is not exactly kind, summary and tests of the right shape.","test":["node","--test","--test-name-pattern","stop check: a valid stop","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Accept a tests entry with an extra key.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"stop-what-stop","task":"t1","claim":"A question with a stop gets the stop's kind and summary, whatever its id or action.","test":["node","--test","--test-name-pattern","stop what: a stop gives","test/stop.test.ts"],"mutation":{"file":"src/stop.ts","intent":"Let kindOf look at the id before the stop field.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"queue-stop-fields","task":"t2","claim":"A plan whose suite is red on its branch stops with a question whose stop field holds kind suite-red, the failing test with error and file:line, and a summary without passed tests.","test":["node","--test","--test-name-pattern","stop fields: a red suite","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Write the stop question without its stop field.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"queue-stop-log","task":"t2","claim":"The whole output of a stopped run is kept in .selfwind/stops/<plan>.log.","test":["node","--test","--test-name-pattern","stop log: the whole run","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Write only the last logged entry to the stop log.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"queue-stop-log-overwrite","task":"t2","claim":"A new stop log replaces an older one.","test":["node","--test","--test-name-pattern","stop log: the whole run","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Append to an older stop log instead of overwriting it.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"queue-stop-log-safe","task":"t2","claim":"A stop log that cannot be written leaves the question written.","test":["node","--test","--test-name-pattern","stop log: the whole run","test/queue.test.ts"],"mutation":{"file":"src/cmd/queue.ts","intent":"Let the catch around the stop log write throw the error again.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"questions-stop-read","task":"t2","claim":"A questions file with a valid stop field reads, and a stop of an unknown kind is refused.","test":["node","--test","--test-name-pattern","questions stop field","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Leave the check of the stop field out of loadQuestions.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"questions-stop-kept","task":"t2","claim":"addQuestions keeps the stop field of an asked question.","test":["node","--test","--test-name-pattern","questions stop field","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Drop the stop field when a question is added.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"questions-round-no-stop","task":"t2","claim":"A lead reply whose question holds a stop key is refused.","test":["node","--test","--test-name-pattern","questions stop field","test/align.test.ts"],"mutation":{"file":"src/align.ts","intent":"Add stop to the keys a lead reply may use.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"card-compact-red","task":"t3","claim":"A Needs answer card with a red-suite stop shows the summary with the failing test in bold instead of the question text, with the advice and the buttons.","test":["node","--test","--test-name-pattern","compact card: a red suite","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Show the question text instead of the stop summary in the dt of a question.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"card-compact-badge","task":"t3","claim":"The meta row of the card shows #number and the badge of the kind of stop.","test":["node","--test","--test-name-pattern","compact card: a red suite","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the badge out of the meta row.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"card-stop-no-title","task":"t3","claim":"The dt of a question with a stop has no title attribute.","test":["node","--test","--test-name-pattern","compact card: a red suite","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Give the dt a title attribute also when the question has a stop.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"card-old-question","task":"t3","claim":"A question without a stop field shows its text cut at a word, with the whole text in its title.","test":["node","--test","--test-name-pattern","compact card: an old question","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the title attribute off the dt of a cut question.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"card-meta-number","task":"t3","claim":"numberOf gives #n without leading zeros for a leading number and null otherwise, and the id stands in the title of the number.","test":["node","--test","--test-name-pattern","compact card: the meta row","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the title attribute off span.id.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"card-meta-no-badge","task":"t3","claim":"A card without an open question of a known kind shows no badge.","test":["node","--test","--test-name-pattern","compact card: the meta row","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Write a badge span with the stopped label when no open question has a kind.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"panel-glance-red","task":"t4","claim":"The panel of a plan stopped on a red suite shows the step chips, the failing tests box, the numbers, the advice and the buttons.","test":["node","--test","--test-name-pattern","glance panel: a red suite","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Leave the box of failing tests out of the panel.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-steps-shipped","task":"t4","claim":"Merge pending shows only when every checkpoint is done and the plan is not Shipped, and open checkpoints show as open steps.","test":["node","--test","--test-name-pattern","glance panel: steps","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Show merge pending also for a Shipped plan.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-steps-empty","task":"t4","claim":"A panel without checkpoints and without a stop has no steps paragraph.","test":["node","--test","--test-name-pattern","glance panel: steps","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Write the steps paragraph also when it would be empty.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-fails-escape","task":"t4","claim":"The failing tests box escapes the name, error and where, and leaves out an empty part.","test":["node","--test","--test-name-pattern","glance panel: failing tests box","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Write the test name in the box without escaping it.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"panel-plan-closed","task":"t4","claim":"The plan text sits in a Show plan toggle that is closed by default.","test":["node","--test","--test-name-pattern","glance panel: show plan","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Give the Show plan details the open attribute.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-no-plan","task":"t4","claim":"A plan with no plan and no goal file keeps its from line and has no Show plan toggle.","test":["node","--test","--test-name-pattern","glance panel: no plan and no goal file","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Write the Show plan toggle also when there is no plan and no goal file.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"panel-full-log","task":"t4","claim":"The panel shows the stop log behind a Full log toggle when the plan has a stop and the log exists.","test":["node","--test","--test-name-pattern","glance panel: full log","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Leave the Full log toggle out even when the stop log exists.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-full-log-stopped-id","task":"t4","claim":"A stopped question without a stop field also gets the Full log.","test":["node","--test","--test-name-pattern","glance panel: full log","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Show the Full log only for a question with a stop field.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-full-log-cut","task":"t4","claim":"A cut log starts at a whole line after the line that says the start is cut.","test":["node","--test","--test-name-pattern","glance panel: full log","test/boardplan.test.ts"],"mutation":{"file":"src/boardplan.ts","intent":"Start a cut log at the cut itself instead of at its first line break.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"panel-script-keep","task":"t4","claim":"A refresh of the panel keeps the toggles the owner opened.","test":["node","--test","--test-name-pattern","glance script: a refresh keeps","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Open no toggle again after the panel body is replaced.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"panel-script-answer","task":"t4","claim":"Follow advice in the panel posts the answer with the plan's repo and id.","test":["node","--test","--test-name-pattern","glance script: an answer from the panel","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Let the panel click listener handle only the close button again.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"panel-script-answer","task":"t4","claim":"Follow advice in the panel posts the answer with the plan's repo and id.","test":["node","--test","--test-name-pattern","glance script: an answer from the panel","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Let the panel click listener handle only the close button again.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-script-form","task":"t4","claim":"The panel form opens, cancels and sends its text with the plan's repo and id.","test":["node","--test","--test-name-pattern","glance script: the panel form","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Remove the submit listener on the panel.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"panel-script-reload","task":"t4","claim":"After an ok reply from the panel the panel loads again.","test":["node","--test","--test-name-pattern","glance script: the panel form","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave out the load(true) after an ok reply from the panel.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
 
@@ -438,10 +534,10 @@ The panel still writes nothing. Its source stays free of the words in the regex 
 The reviewer gets each checkpoint's records and the diff, and answers:
 
 - Does each test really test its claim, and does each pin match its intent and change behaviour?
-- **Summary text.** Does every summary and every cut text end on a whole word? Does no summary of a red suite name a passed test? Is the advice for each kind exactly the line of t1?
+- **Summary text.** Does every summary and every cut text end on a whole word, except a first word longer than the limit? Does no summary of a red suite name a passed test? Is the advice for each kind exactly the line of t1?
 - **Paths.** Are the `file:line` values relative to the work tree, with forward slashes, on Windows too?
 - **Queue.** Does the queue still write the stop question with the pinned line? Does a stop log that cannot be written leave the question written?
-- **Questions file.** Does `loadQuestions` accept a stop field only when it is valid, while old questions files still read?
+- **Questions file.** Does `loadQuestions` accept a stop field only when it is valid, while old questions files still read, and do lead replies still refuse it?
 - **Escaping.** Is all text from questions, tests and the log escaped before it reaches HTML?
 - **Panel.** Does the panel still write nothing, with no forbidden word in its source? Is Show plan closed by default? Does a refresh keep the toggles the owner opened, and leave an open panel form alone?
 - **Pins.** Does every pinned text of an older plan still stand exactly once?
