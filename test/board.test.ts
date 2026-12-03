@@ -1734,24 +1734,28 @@ test('glance script: a refresh keeps the toggles the owner opened', async () => 
   const r = boardRig();
   const c1 = cardB();
   r.cards.push(c1);
-  r.state.plan = { ok: true, body: '<details class="plan-text" data-keep="plan"><summary>Show plan</summary></details>' };
+  r.state.plan = { ok: true, body: '<details class="log" data-keep="log"><summary>Full log</summary></details><details class="plan-text" data-keep="plan"><summary>Show plan</summary></details>' };
   r.handlers.click(fakeEvent(within({ 'article.card': c1 })));
   await settle();
-  assert.equal(r.planBody.details.length, 1);
+  assert.equal(r.planBody.details.length, 2);
   assert.equal(r.planBody.details[0].open, false);
+  assert.equal(r.planBody.details[1].open, false);
 
   r.planBody.details[0].open = true;
-  r.state.plan = { ok: true, body: '<details class="plan-text" data-keep="plan"><summary>Show plan</summary><div class="md">new</div></details>' };
+  r.planBody.details[1].open = true;
+  r.state.plan = { ok: true, body: '<details class="log" data-keep="log"><summary>Full log</summary></details><details class="plan-text" data-keep="plan"><summary>Show plan</summary><div class="md">new</div></details>' };
   r.timers[0].f();
   await settle();
-  assert.equal(r.planBody.details.length, 1);
+  assert.equal(r.planBody.details.length, 2);
   assert.equal(r.planBody.details[0].open, true);
+  assert.equal(r.planBody.details[1].open, true);
 
   const c2 = cardA();
   r.cards.push(c2);
   r.handlers.click(fakeEvent(within({ 'article.card': c2 })));
   await settle();
   assert.equal(r.planBody.details[0].open, false);
+  assert.equal(r.planBody.details[1].open, false);
 });
 
 test('glance script: an answer from the panel posts with the plan\'s repo and id', async () => {

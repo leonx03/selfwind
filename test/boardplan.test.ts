@@ -422,6 +422,7 @@ test('glance panel: a red suite shows the steps, the failing tests, the numbers,
     assert.ok(panel.body.includes('data-num="touches">1<'));
     assert.ok(panel.body.includes('<span class="rec">Advice:</span>'));
     assert.ok(panel.body.includes('data-act="follow"'));
+    assert.ok(panel.body.includes(`<dl class="questions" data-repo="${escapeHtml(root)}" data-id="0044-a">`));
   } finally {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   }
