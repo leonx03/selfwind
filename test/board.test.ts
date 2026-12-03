@@ -101,15 +101,15 @@ test('board lanes', () => {
 
   const sections = html.split('<section class="lane" ').slice(1);
   assert.equal(sections.length, 3);
-  assert.ok(sections[0].includes('<article class="card" data-repo="/r/alpha" data-id="0001-a" data-state="Needs answer">'));
+  assert.ok(sections[0].includes('<article class="card" data-repo="/r/alpha" data-id="0001-a" data-state="Needs answer" tabindex="0">'));
   assert.ok(sections[0].includes('<span class="chip chip-0">alpha</span> <span class="id">0001-a</span>'));
   assert.ok(sections[0].includes('<h3 class="title">Alpha question</h3>'));
   assert.ok(sections[0].includes('<p class="note">waits</p>'));
   assert.ok(sections[0].includes('<span class="count">1</span>'));
-  assert.ok(sections[1].includes('<article class="card" data-repo="/r/alpha" data-id="0002-b" data-state="Ready">'));
+  assert.ok(sections[1].includes('<article class="card" data-repo="/r/alpha" data-id="0002-b" data-state="Ready" tabindex="0">'));
   assert.ok(sections[1].includes('<h3 class="title">Beta ready</h3>'));
   assert.ok(sections[1].includes('<span class="count">1</span>'));
-  assert.ok(sections[2].includes('<article class="card" data-repo="/r/beta" data-id="0003-c" data-state="Building">'));
+  assert.ok(sections[2].includes('<article class="card" data-repo="/r/beta" data-id="0003-c" data-state="Building" tabindex="0">'));
   assert.ok(sections[2].includes('<span class="chip chip-1">beta</span> <span class="id">0003-c</span>'));
   assert.ok(sections[2].includes('<p class="note">branch</p>'));
   assert.ok(sections[2].includes('<span class="count">1</span>'));
@@ -337,6 +337,8 @@ function fakeNode(attrs: Record<string, string> = {}): any {
     innerHTML: '',
     focusCalls: 0,
     getAttribute: (name: string) => (name in attrs ? attrs[name] : null),
+    setAttribute(name: string, value: string) { attrs[name] = value; },
+    removeAttribute(name: string) { delete attrs[name]; },
     focus() { this.focusCalls += 1; },
   };
 }
@@ -371,15 +373,25 @@ function boardRig(): any {
   board.querySelector = (sel: string) => (sel === 'form:not([hidden])' && !form.hidden ? form : null);
   const handlers: Record<string, (e: any) => void> = {};
   board.addEventListener = (type: string, f: (e: any) => void) => { handlers[type] = f; };
+  const cards: any[] = [];
+  board.querySelectorAll = (sel: string) => (sel === 'article.card' ? cards : []);
+  const panel = fakeNode();
+  panel.hidden = true;
+  const panelHandlers: Record<string, (e: any) => void> = {};
+  panel.addEventListener = (type: string, f: (e: any) => void) => { panelHandlers[type] = f; };
+  const planBody = fakeNode();
   const offline = fakeNode();
   offline.hidden = true;
   const said = fakeNode();
   said.hidden = true;
-  const elements: Record<string, unknown> = { board, offline, said };
+  const elements: Record<string, unknown> = { board, offline, said, plan: panel, 'plan-body': planBody };
 
   const sources: any[] = [];
   const posts: Array<{ url: string; init: any }> = [];
-  const state: { reply: unknown; reject: boolean } = { reply: null, reject: false };
+  const plans: Array<{ url: string; count: number }> = [];
+  const heldPlans: any[] = [];
+  const timers: Array<{ f: () => void; ms: number }> = [];
+  const state: { reply: unknown; reject: boolean; plan: unknown } = { reply: null, reject: false, plan: { ok: true, body: '' } };
   const page = pageHtml('tok');
   const m = /<script>\n([\s\S]*)\n<\/script>/.exec(page);
   assert.ok(m !== null);
@@ -391,15 +403,23 @@ function boardRig(): any {
     EventSource: function (this: any, url: string) { this.url = url; sources.push(this); },
     location: { search: '' },
     JSON,
-    fetch: (url: string, init: unknown) => {
-      posts.push({ url, init: init as any });
+    setInterval: (f: () => void, ms: number) => { timers.push({ f, ms }); },
+    fetch: (...args: any[]) => {
+      if (String(args[0]).startsWith('/plan')) {
+        plans.push({ url: args[0], count: args.length });
+        const plan = state.plan as any;
+        if (plan === 'reject') return Promise.reject(new Error('down'));
+        if (plan === 'hold') return new Promise((resolve) => { heldPlans.push(resolve); });
+        return Promise.resolve({ ok: plan.ok, text: () => Promise.resolve(plan.body) });
+      }
+      posts.push({ url: args[0], init: args[1] as any });
       return state.reject ? Promise.reject(new Error('down')) : Promise.resolve({ json: () => Promise.resolve(state.reply) });
     },
   };
   vm.runInNewContext(m[1], context);
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said,
-    handlers, sources, posts, state,
+    handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
     clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
     submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
   };
@@ -512,4 +532,189 @@ test('board quiet', async () => {
     for (const h of holds) await h.close();
     for (const dir of [home, r1, r2, r3]) rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('board panel', () => {
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const html = boardHtml(data(repos, [card('/r/alpha', '0001-a', 'Needs answer'), card('/r/alpha', '0002-b', 'Ready'), card('/r/alpha', '0003-c', 'Building')]), null);
+  const opens = html.match(/<article class="card"[^>]*>/g) ?? [];
+  assert.equal(opens.length, 3);
+  for (const open of opens) assert.match(open, / tabindex="0">$/);
+
+  const page = pageHtml('tok');
+  assert.ok(page.includes([
+    '<div class="view">',
+    '<main id="board"><p class="empty">Loading the board…</p></main>',
+    '<aside id="plan" class="plan" aria-label="Plan" hidden><button type="button" class="reply" data-act="close">Close</button><div id="plan-body"></div></aside>',
+    '</div>',
+  ].join('\n')));
+
+  const lines = page.split('\n');
+  const css = [
+    `.card { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 5px 5px 0 #0E0C24; cursor: pointer; }`,
+    `.card[aria-current="true"] { outline: 4px solid var(--yellow); outline-offset: 3px; }`,
+    `.view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }`,
+    `.view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); }`,
+    `.plan { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 16px; box-shadow: 5px 5px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; overflow-wrap: anywhere; }`,
+    `@media (max-width: 900px) { .view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr); } .plan { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 60vh; border-radius: 10px 10px 0 0; z-index: 10; } }`,
+    `.plan-title { font-size: 20px; font-weight: 800; margin: 0; }`,
+    `.plan-meta { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }`,
+    `.numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }`,
+    `.num dt { font-size: 12px; color: var(--muted); }`,
+    `.num dd { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 600; color: var(--text); margin: 0; }`,
+    `.none, .from { color: var(--muted); font-size: 13px; margin: 0; }`,
+    `.checkpoints { margin: 0; padding-left: 20px; }`,
+    `.cp-state { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; }`,
+    `.checkpoints li[data-status="done"] .cp-state { color: var(--green); }`,
+    `.md { font-size: 14px; }`,
+    `.md code { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; }`,
+    `.md pre { background: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow: auto; max-height: 16em; }`,
+  ];
+  assert.equal(css.length, 18);
+  for (const line of css) assert.equal(lines.filter((l) => l === line).length, 1, line);
+  const planRule = lines.findIndex((l) => l.startsWith('.plan {'));
+  const media = lines.findIndex((l) => l.startsWith('@media (max-width: 900px)'));
+  assert.ok(planRule >= 0 && media > planRule);
+});
+
+function cardA(): any { return fakeNode({ 'data-repo': 'C:\\r', 'data-id': '0001-a' }); }
+function cardB(): any { return fakeNode({ 'data-repo': 'C:\\r', 'data-id': '0002-b' }); }
+
+test('board select', async () => {
+  // No pick: a push shows its text and rings nothing, and the interval fetches nothing.
+  const idle = boardRig();
+  const a0 = cardA();
+  idle.cards.push(a0);
+  idle.sources[0].onmessage({ data: 'Q' });
+  assert.equal(idle.board.innerHTML, 'Q');
+  assert.equal(a0.getAttribute('aria-current'), null);
+  idle.timers[0].f();
+  assert.equal(idle.plans.length, 0);
+
+  // Click: rings the card, shows the panel, fetches its plan, and an ok reply shows as HTML.
+  const click = boardRig();
+  const a = cardA();
+  click.cards.push(a);
+  click.state.plan = { ok: true, body: '<h2>T</h2>' };
+  click.handlers.click(fakeEvent(within({ 'article.card': a })));
+  assert.equal(a.getAttribute('aria-current'), 'true');
+  assert.equal(click.panel.hidden, false);
+  assert.deepEqual(click.plans, [{ url: '/plan?repo=C%3A%5Cr&id=0001-a', count: 1 }]);
+  await settle();
+  assert.equal(click.planBody.innerHTML, '<h2>T</h2>');
+
+  // Refusal: a reply that is not ok shows as text, and a network failure shows its own line.
+  const refused = boardRig();
+  const r1 = cardA();
+  refused.cards.push(r1);
+  refused.state.plan = { ok: false, body: 'not on the board: 0001-a' };
+  refused.handlers.click(fakeEvent(within({ 'article.card': r1 })));
+  await settle();
+  assert.equal(refused.planBody.textContent, 'not on the board: 0001-a');
+  const down = boardRig();
+  const d1 = cardA();
+  down.cards.push(d1);
+  down.state.plan = 'reject';
+  down.handlers.click(fakeEvent(within({ 'article.card': d1 })));
+  await settle();
+  assert.equal(down.planBody.textContent, 'The board cannot reach the daemon.');
+
+  // No selection: a button posts as before, and a question selects nothing.
+  const none = boardRig();
+  const n = cardA();
+  none.cards.push(n);
+  none.state.reply = { ok: true, said: 'answered 0001-a q1', steps: [] };
+  none.handlers.click(none.clickOn(none.follow));
+  assert.equal(none.posts.length, 1);
+  none.handlers.click(fakeEvent(within({ '[data-question]': none.dd, 'article.card': n })));
+  assert.equal(none.plans.length, 0);
+  assert.equal(n.getAttribute('aria-current'), null);
+  assert.equal(none.posts.length, 1);
+
+  // Keys: Enter on the card itself rings it; other keys, and Enter inside a card, do nothing.
+  const keys = boardRig();
+  const k1 = cardA();
+  const k2 = cardB();
+  keys.cards.push(k1, k2);
+  keys.handlers.click(fakeEvent(within({ 'article.card': k1 })));
+  assert.equal(keys.plans.length, 1);
+  k2.closest = within({ 'article.card': k2 }).closest;
+  const other = fakeEvent(k2);
+  other.key = 'a';
+  keys.handlers.keydown(other);
+  assert.equal(other.calls, 0);
+  assert.equal(keys.plans.length, 1);
+  const inner = fakeNode();
+  inner.closest = within({ 'article.card': k2 }).closest;
+  const innerEnter = fakeEvent(inner);
+  innerEnter.key = 'Enter';
+  keys.handlers.keydown(innerEnter);
+  assert.equal(innerEnter.calls, 0);
+  assert.equal(keys.plans.length, 1);
+  const enter = fakeEvent(k2);
+  enter.key = 'Enter';
+  keys.handlers.keydown(enter);
+  assert.equal(enter.calls, 1);
+  assert.equal(k2.getAttribute('aria-current'), 'true');
+  assert.equal(k1.getAttribute('aria-current'), null);
+  assert.equal(keys.plans.length, 2);
+
+  // Stale reply: A's reply arrives after B was selected, and changes nothing.
+  const stale = boardRig();
+  const s1 = cardA();
+  const s2 = cardB();
+  stale.cards.push(s1, s2);
+  stale.state.plan = 'hold';
+  stale.handlers.click(fakeEvent(within({ 'article.card': s1 })));
+  stale.handlers.click(fakeEvent(within({ 'article.card': s2 })));
+  assert.equal(stale.heldPlans.length, 2);
+  stale.heldPlans[0]({ ok: true, text: () => Promise.resolve('<p>old</p>') });
+  await settle();
+  assert.equal(stale.planBody.innerHTML, '');
+  assert.equal(stale.planBody.textContent, 'Loading the plan…');
+
+  // Push: the selected plan's new card is rung and fetched; an empty list closes the panel.
+  const push = boardRig();
+  const p1 = cardB();
+  push.cards.push(p1);
+  push.state.plan = { ok: true, body: '<p>b</p>' };
+  push.handlers.click(fakeEvent(within({ 'article.card': p1 })));
+  const p2 = cardB();
+  push.cards.length = 0;
+  push.cards.push(p2);
+  push.sources[0].onmessage({ data: 'R' });
+  assert.equal(p2.getAttribute('aria-current'), 'true');
+  assert.equal(p1.getAttribute('aria-current'), null);
+  assert.equal(push.plans.length, 2);
+  assert.deepEqual(push.plans[1], { url: '/plan?repo=C%3A%5Cr&id=0002-b', count: 1 });
+  push.cards.length = 0;
+  push.sources[0].onmessage({ data: 'S' });
+  assert.equal(push.panel.hidden, true);
+  assert.equal(push.plans.length, 2);
+
+  // Interval: every 10 s it fetches the selected plan.
+  const timer = boardRig();
+  assert.equal(timer.timers.length, 1);
+  assert.equal(timer.timers[0].ms, 10000);
+  const t1 = cardA();
+  timer.cards.push(t1);
+  timer.handlers.click(fakeEvent(within({ 'article.card': t1 })));
+  timer.timers[0].f();
+  assert.equal(timer.plans.length, 2);
+
+  // Close: the button hides the panel, unrings the card, empties the text, and stops the interval.
+  const close = boardRig();
+  const c1 = cardB();
+  close.cards.push(c1);
+  close.state.plan = { ok: true, body: '<h2>B</h2>' };
+  close.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  await settle();
+  assert.equal(close.planBody.innerHTML, '<h2>B</h2>');
+  close.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
+  assert.equal(close.panel.hidden, true);
+  assert.equal(c1.getAttribute('aria-current'), null);
+  assert.equal(close.planBody.textContent, '');
+  const before = close.plans.length;
+  close.timers[0].f();
+  assert.equal(close.plans.length, before);
 });
