@@ -9,6 +9,7 @@ import {
   bugGoalErrors, isBugGoal, isBugPlan,
 } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
+import type { Stop } from '../src/stop.ts';
 import { loadPlan } from '../src/plan.ts';
 
 function fresh(): string {
@@ -631,4 +632,29 @@ test('bug plan fix: the test of reproduce names a file its task owns, and its mu
   assert.deepEqual(checkNewPlan(t9), [...loadPlan(t9).errors, R2, R3, R4]);
 
   assert.deepEqual(checkNewPlan(twoTasks(['node', '--test'])), [R2, R3]);
+});
+
+test('questions stop field: a valid stop reads and is kept by addQuestions, a bad one is refused', () => {
+  const stop: Stop = {
+    kind: 'suite-red', summary: '1 test failed: board attach entry',
+    tests: [{ name: 'board attach entry', error: 'Error: EPERM', where: 'test/x.test.ts:12' }],
+  };
+  const base = { id: 'stopped', question: 'Plan a stopped: x', recommendation: 'R.', answer: null, asked_at: 1, answered_at: null };
+
+  const good = loadQuestions(JSON.stringify([{ ...base, stop }]));
+  assert.deepEqual(good, { questions: [{ ...base, stop }], errors: [] });
+
+  const added = addQuestions([], [{ id: 'stopped', question: 'Plan a stopped: x', recommendation: 'R.', stop }], 5);
+  assert.deepEqual(added[0].stop, stop);
+
+  const bad = loadQuestions(JSON.stringify([{ ...base, stop: { ...stop, kind: 'odd' } }]));
+  assert.equal(bad.questions.length, 0);
+  assert.ok(bad.errors.some((e) => e.includes('stop is not valid')), bad.errors.join('; '));
+
+  const plain = loadQuestions(JSON.stringify([base]));
+  assert.deepEqual(plain.errors, []);
+  assert.equal(plain.questions.length, 1);
+
+  const r = readReply(JSON.stringify([{ id: 'q1', question: 'Q?', recommendation: 'R.', stop }]), false);
+  assert.deepEqual(r, { kind: 'refused', errors: ['q1: unknown field stop'] });
 });

@@ -1,9 +1,12 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import { dirname, join } from 'node:path';
 import { addQuestions, readQuestions, writeQuestions } from '../align.ts';
 import type { Asked } from '../align.ts';
 import { claim, endpointName, knock } from '../endpoint.ts';
 import type { Held } from '../endpoint.ts';
 import { statusOf } from '../status.ts';
+import { describeStop, stopLogFile } from '../stop.ts';
 import { carry } from './start.ts';
 import type { CarryResult, Deps } from './start.ts';
 
@@ -14,22 +17,6 @@ export interface QueueLine { plan: string; state: 'shipped' | 'parked' | 'stoppe
 export const BUSY = 3;
 
 const USAGE = 'usage: selfwind queue [--one]';
-const REASON_MAX = 300;
-const NO_OUTPUT = 'no output';
-const RECOMMENDATION = 'Read the output of the run, fix the cause, and answer this question to carry the plan on.';
-
-function reasonText(raw: string): string {
-  const text = raw.replace(/\s+/g, ' ').trim().slice(0, REASON_MAX);
-  return text === '' ? NO_OUTPUT : text;
-}
-
-// The last line the plan logged that holds any text.
-function lastLine(logged: string[]): string {
-  for (let i = logged.length - 1; i >= 0; i--) {
-    if (logged[i].trim() !== '') return logged[i];
-  }
-  return '';
-}
 
 // What a queue says about itself to whoever knocks.
 export function holderLine(root: string, plan: string, pid: number): string {
@@ -83,8 +70,17 @@ export async function queueAll(opts: { root: string; max?: number } & Deps): Pro
       continue;
     }
 
-    const raw = thrown !== null ? (thrown instanceof Error ? thrown.message : String(thrown)) : lastLine(logged);
-    const stop: Asked = { id: 'stopped', question: `Plan ${next.id} stopped: ${reasonText(raw)}`, recommendation: RECOMMENDATION };
+    const thrownText = thrown === null ? null : (thrown instanceof Error ? thrown.message : String(thrown));
+    const { stop: said, recommendation } = describeStop({ plan: next.id, root, logged, thrown: thrownText });
+    const logText = thrownText === null ? logged.join('\n') : [...logged, `error: ${thrownText}`].join('\n');
+    try {
+      const logFile = join(root, stopLogFile(next.id));
+      mkdirSync(dirname(logFile), { recursive: true });
+      writeFileSync(logFile, logText);
+    } catch {
+      // A log that cannot be written never stops the question.
+    }
+    const stop: Asked = { id: 'stopped', question: `Plan ${next.id} stopped: ${said.summary}`, recommendation, stop: said };
     writeQuestions(root, next.id, addQuestions(readQuestions(root, next.id), [stop], now()));
     lines.push({ plan: next.id, state: 'stopped' });
   }

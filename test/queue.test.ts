@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ import type { Config } from '../src/config.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
 import { statusOf } from '../src/status.ts';
+import { stopLogFile } from '../src/stop.ts';
 import { BUSY, holderLine, queueAll, summary as queueSummary } from '../src/cmd/queue.ts';
 import type { Deps } from '../src/cmd/start.ts';
 import { startGoal } from '../src/cmd/start.ts';
@@ -204,7 +205,7 @@ test('stop written: a red suite on the branch of a plan becomes its question, an
     assert.equal(qa[0].id, 'stopped');
     assert.equal(qa[0].answer, null);
     assert.ok(qa[0].question.startsWith('Plan a stopped: '), qa[0].question);
-    assert.ok(qa[0].question.includes('red a: the suite fails on selfwind/a'), qa[0].question);
+    assert.ok(qa[0].question.includes('The suite fails on selfwind/a'), qa[0].question);
     assert.equal(statusOf(root).find((p) => p.id === 'a')?.state, 'Needs answer');
   });
 });
@@ -338,22 +339,23 @@ test('the queue command prints its last line and its exit code', () => {
   }
 });
 
-test('a long reason is cut to 300 characters and its white space is single spaces', async () => {
+test('a long reason is cut at a word and its white space is single spaces', async () => {
   const text = `${'word  '.repeat(100)}\n\n   tail\tend`;
-  // The suite prints the text and fails, so its output is the last line of the run.
-  const suite = [process.execPath, '-e', `process.stdout.write(${JSON.stringify(text)}); process.exit(1)`];
-  const s = settings({ suite });
-  await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
-    const h = harness([]);
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, goalFile('a')), 'Add a thing\n');
+    const start: Start = async () => { throw new Error(text); };
     const lines: string[] = [];
-    const result = await queueAll({ root, ...depsOf(h, s.config, lines) });
+    const result = await queueAll({ root, start, seats: SEAT, config: s.config, sleep: async () => {}, log: (line) => { lines.push(line); } });
     assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }]);
     const q = readQuestions(root, 'a')[0];
     const prefix = 'Plan a stopped: ';
     assert.ok(q.question.startsWith(prefix), q.question);
     const reason = q.question.slice(prefix.length);
-    assert.equal(reason.length, 300);
+    assert.ok(reason.length <= 160, reason);
     assert.ok(reason.startsWith('word word word'), reason);
+    assert.ok(reason.endsWith('word…'), reason);
     assert.ok(!reason.includes('  '), reason);
     assert.ok(!/\s/.test(reason.replace(/ /g, '')), reason);
   });
@@ -726,5 +728,84 @@ test('priority queue next: a high bug started during a build is carried right af
     const tasks = builderCalls(h).map((c) => c.task);
     assert.ok(tasks.lastIndexOf('a1') < tasks.indexOf('c1'), tasks.join(','));
     assert.ok(tasks.lastIndexOf('c1') < tasks.indexOf('b1'), tasks.join(','));
+  });
+});
+
+// A suite that prints one passing test, then one failing test with its error and frame, and fails.
+function redSuite(): string[] {
+  const script = [
+    "const path = require('node:path');",
+    "console.log('✔ passing one (1ms)');",
+    "console.log('✖ board attach entry (2ms)');",
+    "console.log(\"  Error: EPERM: operation not permitted, rmdir 'x'\");",
+    "console.log('      at TestContext.<anonymous> (' + path.join(process.cwd(), 'test', 'x.test.ts') + ':12:5)');",
+    'process.exit(1);',
+  ].join('\n');
+  return [process.execPath, '-e', script];
+}
+
+test('stop fields: a red suite gives kind suite-red, the failing test with its error and file:line, and a summary without passed tests', async () => {
+  const s = settings({ suite: redSuite() });
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await queueAll({ root, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }]);
+    const q = readQuestions(root, 'a')[0];
+    assert.equal(q.id, 'stopped');
+    assert.equal(q.stop?.kind, 'suite-red');
+    assert.deepEqual(q.stop?.tests, [{ name: 'board attach entry', error: "Error: EPERM: operation not permitted, rmdir 'x'", where: 'test/x.test.ts:12' }]);
+    assert.ok(q.stop?.summary.startsWith('1 test failed: board attach entry'), q.stop?.summary);
+    assert.ok(!q.stop?.summary.includes('passing one'), q.stop?.summary);
+    assert.ok(!q.question.includes('passing one'), q.question);
+    const expected = process.platform === 'win32'
+      ? 'Probably a file lock, not a fault in the plan: run the suite again.'
+      : "Fix the failing test on the plan's branch, then run the suite again.";
+    assert.equal(q.recommendation, expected);
+  });
+});
+
+test('stop log: the whole run is kept in .selfwind/stops/<plan>.log', async () => {
+  const s = settings({ suite: redSuite() });
+  await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
+    mkdirSync(join(root, '.selfwind', 'stops'), { recursive: true });
+    writeFileSync(join(root, stopLogFile('a')), 'old run\n');
+    const h = harness([]);
+    const lines: string[] = [];
+    await queueAll({ root, ...depsOf(h, s.config, lines) });
+    const text = readFileSync(join(root, stopLogFile('a')), 'utf8');
+    assert.ok(text.includes('passing one'), text);
+    assert.ok(text.includes('board attach entry'), text);
+    assert.ok(!text.includes('old run'), text);
+  });
+});
+
+test('stop log: the whole run of a plan that throws ends with its error as the last line', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, goalFile('a')), 'Add a thing\n');
+    const start: Start = async () => { throw new Error('boom'); };
+    const lines: string[] = [];
+    await queueAll({ root, start, seats: SEAT, config: s.config, sleep: async () => {}, log: (line) => { lines.push(line); } });
+    const last = readFileSync(join(root, stopLogFile('a')), 'utf8').trimEnd().split('\n').at(-1);
+    assert.equal(last, 'error: boom');
+  });
+});
+
+test('stop log: the whole run still writes the question when the log cannot be written', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, goalFile('a')), 'Add a thing\n');
+    mkdirSync(join(root, '.selfwind'), { recursive: true });
+    writeFileSync(join(root, '.selfwind', 'stops'), 'a file, not a folder\n');
+    const start: Start = async () => { throw new Error('boom'); };
+    const lines: string[] = [];
+    const result = await queueAll({ root, start, seats: SEAT, config: s.config, sleep: async () => {}, log: (line) => { lines.push(line); } });
+    assert.deepEqual(result, [{ plan: 'a', state: 'stopped' }]);
+    const q = readQuestions(root, 'a')[0];
+    assert.equal(q.id, 'stopped');
+    assert.equal(q.stop?.kind, 'stopped');
   });
 });
