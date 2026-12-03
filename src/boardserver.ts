@@ -6,6 +6,7 @@ import { URL } from 'node:url';
 
 export interface Watcher { on(event: 'error', listener: (e: Error) => void): unknown; close(): void }
 export interface AnswerReply { ok: boolean }
+export interface PlanReply { status: number; body: string }
 export interface BoardOptions {
   port: number;
   page: (token: string) => string;
@@ -15,6 +16,7 @@ export interface BoardOptions {
   debounceMs?: number;
   tickMs?: number;
   answer?: (body: unknown) => Promise<AnswerReply>;
+  plan?: (repo: string | null, id: string | null) => Promise<PlanReply>;
 }
 export interface BoardServer { url: string; token: string; changed(): void; close(): Promise<void> }
 
@@ -107,6 +109,14 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       res.on('close', () => { streams.delete(s); });
       try { push(s, await opts.fragment(s.filter)); } catch { /* the next refresh tries again */ }
     });
+
+    const plan = opts.plan;
+    if (plan) {
+      routes.set('GET /plan', async (_req, res, url) => {
+        const r = await plan(url.searchParams.get('repo'), url.searchParams.get('id'));
+        send(res, r.status, r.status === 200 ? HTML : TEXT, r.body);
+      });
+    }
 
     const answer = opts.answer;
     if (answer) {
