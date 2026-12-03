@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { git } from './tree.ts';
+import { git, gitAsync } from './tree.ts';
 
 export interface Repo { path: string; branch: string }
 
@@ -93,13 +93,22 @@ export function removeRepo(repos: Repo[], path: string): { repos: Repo[] } | { e
   return { repos: rest };
 }
 
+// The result of inspect: the root and the branch, or the error of a directory that is no repo or has no branch.
+function outcome(dir: string, root: string | null, branch: string): { root: string; branch: string } | { error: string } {
+  if (root === null) return { error: `not a git repository: ${dir}` };
+  if (branch === '') {
+    return { error: `no branch is checked out in ${root}` };
+  }
+  return { root, branch };
+}
+
 // What git says about a directory: the root of its work tree and the branch that is checked out there.
 export function inspect(dir: string): { root: string; branch: string } | { error: string } {
   let top: string;
   try {
     top = git(dir, ['rev-parse', '--show-toplevel']).trim();
   } catch {
-    return { error: `not a git repository: ${dir}` };
+    return outcome(dir, null, '');
   }
   const root = resolve(top);
   let branch = '';
@@ -108,8 +117,23 @@ export function inspect(dir: string): { root: string; branch: string } | { error
   } catch {
     branch = '';
   }
-  if (branch === '') {
-    return { error: `no branch is checked out in ${root}` };
+  return outcome(dir, root, branch);
+}
+
+// The same as inspect, read without blocking the event loop.
+export async function inspectAsync(dir: string): Promise<{ root: string; branch: string } | { error: string }> {
+  let top: string;
+  try {
+    top = (await gitAsync(dir, ['rev-parse', '--show-toplevel'])).trim();
+  } catch {
+    return outcome(dir, null, '');
   }
-  return { root, branch };
+  const root = resolve(top);
+  let branch = '';
+  try {
+    branch = (await gitAsync(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).trim();
+  } catch {
+    branch = '';
+  }
+  return outcome(dir, root, branch);
 }

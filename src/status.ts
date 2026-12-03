@@ -5,7 +5,7 @@ import type { Question } from './align.ts';
 import { loadPlan } from './plan.ts';
 import type { Plan } from './plan.ts';
 import { bugsFirst } from './priority.ts';
-import { branchName, git } from './tree.ts';
+import { branchName, git, gitAsync } from './tree.ts';
 
 export type BoardState = 'Ready' | 'Building' | 'Needs answer' | 'Shipped';
 export const STATES: readonly BoardState[] = ['Ready', 'Building', 'Needs answer', 'Shipped'];
@@ -29,21 +29,53 @@ function planIds(root: string): string[] {
   return [...ids].sort();
 }
 
-function succeeds(fn: () => unknown): boolean {
-  try {
-    fn();
-    return true;
-  } catch {
-    return false;
-  }
+// The git facts of a repo, read with two calls whatever the number of plans: the selfwind branches and the commits of HEAD.
+export interface GitFacts { branches: Set<string>; history: Set<string> }
+
+const BRANCHES = ['for-each-ref', '--format=%(refname)', 'refs/heads/selfwind/'];
+const HISTORY = ['rev-list', 'HEAD'];
+
+function lines(text: string | null): string[] {
+  return (text ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '');
 }
 
-function inHistory(root: string, commit: string | null): boolean {
+function factsFrom(branches: string | null, history: string | null): GitFacts {
+  return {
+    branches: new Set(lines(branches)),
+    history: new Set(lines(history).map((h) => h.toLowerCase())),
+  };
+}
+
+// The facts of a repo. A call that fails (no repo, no commit yet) gives an empty part.
+export function factsOf(root: string): GitFacts {
+  const run = (args: string[]): string | null => {
+    try {
+      return git(root, args);
+    } catch {
+      return null;
+    }
+  };
+  return factsFrom(run(BRANCHES), run(HISTORY));
+}
+
+// The same facts, read without blocking the event loop.
+export async function factsOfAsync(root: string): Promise<GitFacts> {
+  const run = (args: string[]): Promise<string | null> => gitAsync(root, args).then((t) => t, () => null);
+  const [branches, history] = await Promise.all([run(BRANCHES), run(HISTORY)]);
+  return factsFrom(branches, history);
+}
+
+// A commit is in the history when it is a hash of HEAD's history, or a short hash that exactly one of them starts with.
+function inHistory(facts: GitFacts, commit: string | null): boolean {
   if (commit === null || !HASH.test(commit)) return false;
-  return succeeds(() => git(root, ['merge-base', '--is-ancestor', commit, 'HEAD']));
+  const c = commit.toLowerCase();
+  if (facts.history.has(c)) return true;
+  let n = 0;
+  for (const h of facts.history) if (h.startsWith(c)) n += 1;
+  return n === 1;
 }
 
-function statusOne(root: string, id: string): PlanStatus {
+function statusWith(root: string, id: string, facts: GitFacts): PlanStatus {
   const qRel = questionsFile(id);
   const qPath = join(root, qRel);
   const qRead = loadQuestions(existsSync(qPath) ? readFileSync(qPath, 'utf8') : null);
@@ -74,10 +106,10 @@ function statusOne(root: string, id: string): PlanStatus {
   } else if (
     plan !== null &&
     planErrors.length === 0 &&
-    plan.checkpoints.every((cp) => cp.status === 'done' && inHistory(root, cp.commit))
+    plan.checkpoints.every((cp) => cp.status === 'done' && inHistory(facts, cp.commit))
   ) {
     state = 'Shipped';
-  } else if (succeeds(() => git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branchName(id)}`]))) {
+  } else if (facts.branches.has(`refs/heads/${branchName(id)}`)) {
     state = 'Building';
   } else {
     state = 'Ready';
@@ -86,6 +118,11 @@ function statusOne(root: string, id: string): PlanStatus {
   return { id, state, note, questions: state === 'Needs answer' ? open : [] };
 }
 
-export function statusOf(root: string): PlanStatus[] {
+export function statusOf(root: string, facts: GitFacts = factsOf(root)): PlanStatus[] {
+  const statusOne = (r: string, id: string): PlanStatus => statusWith(r, id, facts);
   return bugsFirst(root, planIds(root).map((id) => statusOne(root, id)));
+}
+
+export async function statusOfAsync(root: string): Promise<PlanStatus[]> {
+  return statusOf(root, await factsOfAsync(root));
 }

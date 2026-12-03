@@ -7,7 +7,7 @@ import type { Question } from './align.ts';
 import { endpointName, knock } from './endpoint.ts';
 import { seatsData } from './boardseats.ts';
 import type { SeatLine, SeatsView } from './boardseats.ts';
-import { viewRepo } from './overview.ts';
+import { viewRepo, viewRepoAsync } from './overview.ts';
 import type { RepoView } from './overview.ts';
 import { loadPlan } from './plan.ts';
 import { age, clock } from './readings.ts';
@@ -15,7 +15,7 @@ import type { Window as Usage } from './readings.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
 import { markOf, markText } from './priority.ts';
-import { branchName, git } from './tree.ts';
+import { branchName, git, gitAsync } from './tree.ts';
 
 export type Lane = 'Needs answer' | 'Ready' | 'Building';
 export const LANES: readonly Lane[] = ['Needs answer', 'Ready', 'Building'];
@@ -25,6 +25,10 @@ export interface BoardRepo { path: string; name: string; problem: string | null 
 export interface BoardData { builder: string | null; listError: string | null; repos: BoardRepo[]; cards: Card[]; seats?: SeatsView }
 
 const CHIPS = 5;
+// How long the board waits for the builder to give its line. A busy builder gives none in time, and the board keeps its last line.
+const BOARD_KNOCK_MS = 300;
+// The last line each home's builder gave, so a busy builder keeps its line on the board.
+const lastLines = new Map<string, string>();
 const TITLE_MAX = 80;
 const BUILDER = /^(.+) (\S+) pid \d+$/;
 const LANE_HEAD: Record<Lane, string> = { 'Needs answer': 'head-needs', Ready: 'head-ready', Building: 'head-building' };
@@ -66,14 +70,8 @@ export function titleOf(root: string, id: string): string {
   return id;
 }
 
-// The checkpoints of the plan file on the plan's branch: how many are done, and how many there are.
-export function progressOf(root: string, id: string): Progress | null {
-  let text: string;
-  try {
-    text = git(root, ['show', `${branchName(id)}:plans/${id}.md`]);
-  } catch {
-    return null;
-  }
+// The progress that a plan file gives: how many checkpoints are done, and how many there are.
+export function progressFrom(text: string): Progress | null {
   try {
     const { plan, errors } = loadPlan(text);
     if (plan === null || errors.length > 0) return null;
@@ -83,8 +81,30 @@ export function progressOf(root: string, id: string): Progress | null {
   }
 }
 
+// The checkpoints of the plan file on the plan's branch: how many are done, and how many there are.
+export function progressOf(root: string, id: string): Progress | null {
+  let text: string;
+  try {
+    text = git(root, ['show', `${branchName(id)}:plans/${id}.md`]);
+  } catch {
+    return null;
+  }
+  return progressFrom(text);
+}
+
+// The same progress, read without blocking the event loop.
+export async function progressOfAsync(root: string, id: string): Promise<Progress | null> {
+  let text: string;
+  try {
+    text = await gitAsync(root, ['show', `${branchName(id)}:plans/${id}.md`]);
+  } catch {
+    return null;
+  }
+  return progressFrom(text);
+}
+
 // One card per plan of a repo. A card is `now` when the builder's line names its repo and plan.
-export function cardsOf(view: RepoView, builder: string | null): Card[] {
+export function cardsOf(view: RepoView, builder: string | null, withProgress: boolean = true): Card[] {
   const m = builder === null ? null : BUILDER.exec(builder);
   return view.plans.map((p) => {
     const repo = view.repo.path;
@@ -97,31 +117,49 @@ export function cardsOf(view: RepoView, builder: string | null): Card[] {
       title: titleOf(repo, p.id),
       note: p.note,
       questions: p.questions,
-      progress: state === 'Building' ? progressOf(repo, p.id) : null,
+      progress: withProgress && state === 'Building' ? progressOf(repo, p.id) : null,
       now,
       mark: markText(markOf(repo, p.id)),
     };
   });
 }
 
+// The builder's line as the board shows it: a line is kept under the home, an empty line is the line kept before, and nobody holds nothing.
+function keepLine(home: string, line: string | null): string | null {
+  if (line === null) {
+    lastLines.delete(home);
+    return null;
+  }
+  if (line !== '') {
+    lastLines.set(home, line);
+    return line;
+  }
+  return lastLines.get(home) ?? '';
+}
+
 // What the board shows, read from the home: the list, each repo, and the builder. It never knocks the daemon.
 export async function boardData(home: string = os.homedir()): Promise<BoardData> {
   const now = Date.now();
-  const builder = await knock(endpointName(home, 'worker'));
+  const knocking = knock(endpointName(home, 'worker'), BOARD_KNOCK_MS);
   let repos: Repo[];
   try {
     repos = readRepos(home);
   } catch (e) {
+    const builder = keepLine(home, await knocking);
     return { builder, listError: (e as Error).message, repos: [], cards: [], seats: seatsData(home, [], now) };
   }
-  const views = repos.map(viewRepo);
+  const [line, views] = await Promise.all([knocking, Promise.all(repos.map((r) => viewRepoAsync(r)))]);
+  const builder = keepLine(home, line);
   const boardRepos: BoardRepo[] = views.map((v) => {
     let problem: string | null = null;
     if (v.error !== null) problem = `cannot read: ${v.error}`;
     else if (v.branch !== v.repo.branch) problem = `on ${v.branch}, ships to ${v.repo.branch}: the daemon skips this repo`;
     return { path: v.repo.path, name: basename(v.repo.path), problem };
   });
-  const cards = views.flatMap((v) => cardsOf(v, builder));
+  const cards = views.flatMap((v) => cardsOf(v, builder, false));
+  await Promise.all(cards.map(async (c) => {
+    if (c.state === 'Building') c.progress = await progressOfAsync(c.repo, c.id);
+  }));
   return { builder, listError: null, repos: boardRepos, cards, seats: seatsData(home, repos.map((r) => r.path), now) };
 }
 

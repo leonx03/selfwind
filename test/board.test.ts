@@ -1,6 +1,8 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -11,7 +13,9 @@ import { claim, endpointName } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
 import { reposFile, writeRepos } from '../src/repos.ts';
 import { loadPlan } from '../src/plan.ts';
+import { viewRepo } from '../src/overview.ts';
 import type { RepoView } from '../src/overview.ts';
+import { goalFile } from '../src/align.ts';
 import type { SeatsView } from '../src/boardseats.ts';
 import { age, clock } from '../src/readings.ts';
 import { append, ledgerFile } from '../src/ledger.ts';
@@ -1383,3 +1387,170 @@ test('board look two', () => {
   assert.equal(page.some((l) => l.startsWith('.mark {')), false);
   assert.equal(page.some((l) => l.startsWith('.note, dd {')), false);
 });
+
+test('board slow', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-slow-home-'));
+  const r = makeRepo();
+  try {
+    const head = git(r, ['rev-parse', 'HEAD']).trim();
+    mkdirSync(join(r, 'plans'));
+    for (let i = 0; i < 50; i += 1) writeFileSync(join(r, 'plans', `shipped-${String(i).padStart(2, '0')}.md`), shippedPlan(head));
+    const goals: string[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const id = `goal-${String(i).padStart(2, '0')}`;
+      goals.push(id);
+      writeFileSync(join(r, goalFile(id)), `Add item ${i} to the board.`);
+    }
+    writeRepos([{ path: r, branch: git(r, ['symbolic-ref', '--short', 'HEAD']).trim() }], home);
+
+    const spy = mock.method(childProcess, 'spawnSync');
+    syncBuiltinESMExports();
+    const gaps: number[] = [];
+    let last = Date.now();
+    const timer = setInterval(() => {
+      const t = Date.now();
+      gaps.push(t - last);
+      last = t;
+    }, 5);
+    let d: BoardData;
+    let calls = 0;
+    try {
+      const before = spy.mock.callCount();
+      d = await boardData(home);
+      calls = spy.mock.callCount() - before;
+    } finally {
+      clearInterval(timer);
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+    gaps.push(Date.now() - last);
+
+    assert.equal(calls, 0);
+    assert.ok(Math.max(...gaps) < 250, `the longest gap was ${Math.max(...gaps)} ms`);
+    assert.deepEqual(d.cards.map((c) => c.id).sort(), goals);
+    assert.ok(d.cards.every((c) => c.state === 'Ready'));
+  } finally {
+    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('board busy builder', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-busy-home-'));
+  writeRepos([], home);
+  const closers: Array<() => Promise<void>> = [];
+  let held: Held | null = null;
+  try {
+    held = await claim(endpointName(home, 'worker'), { info: () => 'x 0001-a pid 1' }) as Held;
+    assert.equal((await boardData(home)).builder, 'x 0001-a pid 1');
+    await held.close();
+    held = null;
+
+    closers.push(await silent(endpointName(home, 'worker')));
+    const started = Date.now();
+    const busy = await boardData(home);
+    assert.ok(Date.now() - started < 800, `boardData took ${Date.now() - started} ms`);
+    assert.equal(busy.builder, 'x 0001-a pid 1');
+
+    await closers.pop()?.();
+    assert.equal((await boardData(home)).builder, null);
+
+    closers.push(await silent(endpointName(home, 'worker')));
+    assert.equal((await boardData(home)).builder, '');
+  } finally {
+    if (held !== null) await held.close();
+    for (const close of closers) await close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('board builder home', async () => {
+  const a = mkdtempSync(join(tmpdir(), 'selfwind-board-home-a-'));
+  const b = mkdtempSync(join(tmpdir(), 'selfwind-board-home-b-'));
+  writeRepos([], a);
+  writeRepos([], b);
+  const closers: Array<() => Promise<void>> = [];
+  let held: Held | null = null;
+  try {
+    held = await claim(endpointName(a, 'worker'), { info: () => 'x 0001-a pid 1' }) as Held;
+    assert.equal((await boardData(a)).builder, 'x 0001-a pid 1');
+
+    closers.push(await silent(endpointName(b, 'worker')));
+    assert.equal((await boardData(b)).builder, '');
+
+    await held.close();
+    held = null;
+    closers.push(await silent(endpointName(a, 'worker')));
+    assert.equal((await boardData(a)).builder, 'x 0001-a pid 1');
+  } finally {
+    if (held !== null) await held.close();
+    for (const close of closers) await close();
+    for (const dir of [a, b]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('board building progress', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-progress-home-'));
+  const r2 = makeRepo();
+  const r1 = makeRepo();
+  try {
+    branchPlan(r2, '0003-c', [true, true, false]);
+    branchPlan(r1, '0001-a', [true, false]);
+    writeFileSync(join(r1, goalFile('0002-b')), 'Add a line to the board.');
+    const b2 = git(r2, ['symbolic-ref', '--short', 'HEAD']).trim();
+    const b1 = git(r1, ['symbolic-ref', '--short', 'HEAD']).trim();
+    writeRepos([{ path: r2, branch: b2 }, { path: r1, branch: b1 }], home);
+
+    const data = await boardData(home);
+    assert.deepEqual(data.repos.map((r) => r.path), [r2, r1]);
+    assert.deepEqual(data.cards, [
+      ...cardsOf(viewRepo({ path: r2, branch: b2 }), data.builder),
+      ...cardsOf(viewRepo({ path: r1, branch: b1 }), data.builder),
+    ]);
+    assert.deepEqual(data.cards.filter((c) => c.state === 'Building').map((c) => c.progress), [{ done: 2, total: 3 }, { done: 1, total: 2 }]);
+    assert.equal(data.cards.find((c) => c.id === '0002-b')?.progress, null);
+
+    const plain = cardsOf(viewRepo({ path: r1, branch: b1 }), null, false);
+    assert.ok(plain.every((c) => c.progress === null));
+    assert.deepEqual(plain, cardsOf(viewRepo({ path: r1, branch: b1 }), null).map((c) => ({ ...c, progress: null })));
+  } finally {
+    for (const dir of [home, r1, r2]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The plan of a shipped plan in a fixture: three checkpoints, all done, with the commit given.
+function shippedPlan(commit: string): string {
+  return planOf([true, true, true]).split('abc1234').join(commit);
+}
+
+// A holder of an endpoint that accepts connections and never writes a line. It resolves with the function that closes it.
+function silent(path: string): Promise<() => Promise<void>> {
+  return new Promise((resolve, reject) => {
+    const sockets = new Set<net.Socket>();
+    const server = net.createServer((socket) => {
+      socket.on('error', () => {});
+      sockets.add(socket);
+      socket.on('close', () => { sockets.delete(socket); });
+    });
+    server.on('error', reject);
+    server.listen(path, () => {
+      resolve(() => new Promise<void>((done) => {
+        for (const s of [...sockets]) s.destroy();
+        server.close(() => done());
+      }));
+    });
+  });
+}
+
+// Puts a plan on the main branch of a repo, and the same plan with the checkpoints given on its branch selfwind/<id>.
+function branchPlan(root: string, id: string, onBranch: boolean[]): void {
+  const base = git(root, ['symbolic-ref', '--short', 'HEAD']).trim();
+  mkdirSync(join(root, 'plans'), { recursive: true });
+  writeFileSync(join(root, 'plans', `${id}.md`), planOf(onBranch.map(() => false)));
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', `plan ${id}`]);
+  git(root, ['checkout', '-q', '-b', `selfwind/${id}`]);
+  writeFileSync(join(root, 'plans', `${id}.md`), planOf(onBranch));
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', `work ${id}`]);
+  git(root, ['checkout', '-q', base]);
+}

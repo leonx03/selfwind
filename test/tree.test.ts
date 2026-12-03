@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { branchName, commit, dropScratch, dropWork, ensureWork, git, makeScratch, resetWork, stage } from '../src/tree.ts';
+import { branchName, commit, dropScratch, dropWork, ensureWork, git, gitAsync, makeScratch, resetWork, stage } from '../src/tree.ts';
 
 const HASH = /^[0-9a-f]{40}$/;
 
@@ -215,3 +215,48 @@ test('ensureWork recovers a plan worktree whose directory was removed by hand', 
   assert.equal(git(again, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(), branchName('p1'));
   assert.equal(readFileSync(join(again, 'a.txt'), 'utf8'), 'one\n');
 }));
+
+test('gitAsync: returns what git returns and rejects with the same message', () => repoAsync(async (root) => {
+  assert.equal(await gitAsync(root, ['rev-parse', 'HEAD']), git(root, ['rev-parse', 'HEAD']));
+  const bad = ['rev-parse', '--verify', 'no-such-ref'];
+  assert.equal(await messageOf(gitAsync(root, bad)), thrownBy(() => git(root, bad)));
+  const gone = join(root, 'no-such-dir');
+  assert.equal(await messageOf(gitAsync(gone, ['rev-parse', 'HEAD'])), thrownBy(() => git(gone, ['rev-parse', 'HEAD'])));
+}));
+
+async function repoAsync(fn: (root: string) => Promise<void>): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'selfwind-tree-'));
+  try {
+    git(root, ['init', '-q', '-b', 'master']);
+    git(root, ['config', 'user.name', 'test']);
+    git(root, ['config', 'user.email', 'test@example.invalid']);
+    git(root, ['config', 'core.autocrlf', 'false']);
+    writeFileSync(join(root, '.gitignore'), '.selfwind/\n');
+    writeFileSync(join(root, 'a.txt'), 'one\n');
+    git(root, ['add', '--', '.gitignore', 'a.txt']);
+    git(root, ['commit', '-q', '-m', 'first']);
+    await fn(root);
+  } finally {
+    removeDir(root);
+  }
+}
+
+async function messageOf(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    assert.ok(e instanceof Error);
+    return e.message;
+  }
+  throw new Error('expected a rejection');
+}
+
+function thrownBy(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (e) {
+    assert.ok(e instanceof Error);
+    return e.message;
+  }
+  throw new Error('expected a throw');
+}
