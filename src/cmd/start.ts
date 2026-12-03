@@ -45,7 +45,7 @@ export function outOfTime(tries: number, planMs: number): Asked {
 export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }
 export type CarryResult = { state: 'shipped' } | { state: 'parked'; questions: Question[] } | { state: 'stopped' };
 
-interface Resolved { start: Start; seats: Seat[]; config: Config; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void }
+interface Resolved { start: Start; seats: Seat[]; config: Config; given: boolean; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void }
 
 function readSeats(): Seat[] {
   const file = seatFile();
@@ -65,6 +65,7 @@ function resolveDeps(root: string, d: Deps): Resolved {
     start: d.start ?? startSession,
     seats: d.seats ?? readSeats(),
     config: d.config ?? readCfg(root),
+    given: d.config !== undefined,
     now: d.now ?? (() => Date.now()),
     sleep: d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))),
     log: d.log ?? (() => {}),
@@ -156,14 +157,19 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
     const prompt = note === null ? base : `${base}\n## Last attempt\n\n${fence(note)}`;
     let r: SessionResult;
     for (;;) {
-      let picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, planners, own);
+      let list = planners;
+      let from = own;
+      let picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, list, from);
       while (!('seat' in picked)) {
         await d.sleep(Math.max(0, picked.waitUntil - d.now()));
-        picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, planners, own);
+        if (!d.given) d.config = readCfg(root);
+        list = modelsOf(d.config, 'planner');
+        from = Math.min(level, list.length - 1);
+        picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, list, from);
       }
       const seat = picked.seat;
-      const [runModel, runEffort] = planners[picked.level];
-      if (picked.level !== own) d.log(`align limit ${model}: next model ${runModel}`);
+      const [runModel, runEffort] = list[picked.level];
+      if (picked.level !== from) d.log(`align limit ${model}: next model ${runModel}`);
       d.log(`align level ${level}`);
       const at = d.now();
       r = await d.start({ prompt, cwd: root, model: runModel, effort: runEffort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: d.config.deadlines.plan });
