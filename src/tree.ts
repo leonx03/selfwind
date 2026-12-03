@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -18,6 +18,27 @@ export function git(cwd: string, args: string[]): string {
     throw new Error(stderr || `git ${args[0]} failed`);
   }
   return r.stdout;
+}
+
+// The same git call as git, without blocking the event loop: it resolves with stdout and rejects with the same message.
+export function gitAsync(cwd: string, args: string[]): Promise<string> {
+  return new Promise((ok, fail) => {
+    execFile('git', args, {
+      cwd,
+      shell: false,
+      windowsHide: true,
+      encoding: 'utf8',
+      maxBuffer: MAX_BUFFER,
+      env: process.env,
+    }, (err, stdout, stderr) => {
+      if (err) {
+        const text = String(stderr ?? '').trim();
+        fail(new Error(text || `git ${args[0]} failed`));
+        return;
+      }
+      ok(stdout);
+    });
+  });
 }
 
 function succeeds(cwd: string, args: string[]): boolean {

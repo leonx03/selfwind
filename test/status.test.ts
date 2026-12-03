@@ -1,11 +1,12 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import childProcess, { spawn, spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STATES, statusOf } from '../src/status.ts';
+import { STATES, factsOf, factsOfAsync, statusOf } from '../src/status.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import { reposFile, writeRepos } from '../src/repos.ts';
 import type { Held } from '../src/endpoint.ts';
@@ -526,3 +527,98 @@ test('priority status: selfwind status lists the high bug first and prints the b
     drop(dir);
   }
 });
+
+test('status few git', () => withRepo((dir) => {
+  const head = git(dir, ['rev-parse', 'HEAD']);
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 50; i += 1) files[`shipped-${String(i).padStart(2, '0')}.md`] = planText(true, head);
+  files['short-shipped.md'] = planText(true, head.slice(0, 7));
+  for (let i = 0; i < 5; i += 1) files[`building-${i}.md`] = planText(false);
+  for (let i = 0; i < 4; i += 1) files[`ready-${i}.md`] = planText(false);
+  writePlans(dir, files);
+  for (let i = 0; i < 5; i += 1) git(dir, ['branch', `selfwind/building-${i}`]);
+
+  const spy = mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  let plans: ReturnType<typeof statusOf> = [];
+  let calls = 0;
+  try {
+    const before = spy.mock.callCount();
+    plans = statusOf(dir);
+    calls = spy.mock.callCount() - before;
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(calls <= 2, `statusOf made ${calls} synchronous child processes`);
+  assert.equal(plans.length, 60);
+  assert.equal(plans.filter((p) => p.state === 'Shipped').length, 51);
+  assert.equal(plans.filter((p) => p.state === 'Building').length, 5);
+  assert.equal(plans.filter((p) => p.state === 'Ready').length, 4);
+}));
+
+test('status short hash', () => withDir((dir) => {
+  const h1 = `abcd1${'2'.repeat(35)}`;
+  const h2 = `abcd2${'3'.repeat(35)}`;
+  const h3 = `ffff0${'4'.repeat(35)}`;
+  writePlans(dir, {
+    'p-five.md': planText(true, h1.slice(0, 5)),
+    'p-four.md': planText(true, h1.slice(0, 4)),
+    'p-six.md': planText(true, '000000'),
+    'p-plus.md': planText(true, `${h1}0`),
+    'p-upper.md': planText(true, h3.toUpperCase()),
+  });
+  const facts = { branches: new Set<string>(), history: new Set([h1, h2, h3]) };
+  const state = (id: string) => statusOf(dir, facts).find((p) => p.id === id)?.state;
+  assert.equal(state('p-five'), 'Shipped');
+  assert.equal(state('p-four'), 'Ready');
+  assert.equal(state('p-six'), 'Ready');
+  assert.equal(state('p-plus'), 'Ready');
+  assert.equal(state('p-upper'), 'Shipped');
+}));
+
+test('status facts empty', async () => {
+  withDir((dir) => {
+    assert.deepEqual(factsOf(dir), { branches: new Set(), history: new Set() });
+  });
+  await withDirAsync(async (dir) => {
+    assert.deepEqual(await factsOfAsync(dir), { branches: new Set(), history: new Set() });
+  });
+  const fresh = mkdtempSync(join(tmpdir(), 'status-fresh-'));
+  try {
+    git(fresh, ['init', '-q']);
+    assert.deepEqual(factsOf(fresh), { branches: new Set(), history: new Set() });
+    assert.deepEqual(await factsOfAsync(fresh), { branches: new Set(), history: new Set() });
+  } finally {
+    rmSync(fresh, { recursive: true, force: true });
+  }
+  withRepo((dir) => {
+    git(dir, ['branch', 'selfwind/x']);
+    const head = git(dir, ['rev-parse', 'HEAD']);
+    const expected = { branches: new Set(['refs/heads/selfwind/x']), history: new Set([head]) };
+    assert.deepEqual(factsOf(dir), expected);
+  });
+  await withRepoAsync(async (dir) => {
+    git(dir, ['branch', 'selfwind/x']);
+    const head = git(dir, ['rev-parse', 'HEAD']);
+    assert.deepEqual(await factsOfAsync(dir), { branches: new Set(['refs/heads/selfwind/x']), history: new Set([head]) });
+  });
+});
+
+async function withDirAsync(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'status-plain-'));
+  try {
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function withRepoAsync(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = makeRepo();
+  try {
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

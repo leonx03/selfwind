@@ -620,3 +620,144 @@ test('server intake method: a GET on an intake path gives 405 and never reaches 
     await board.close();
   }
 });
+
+test('server one refresh: changes during a refresh never run beside it, and the last text reaches the stream', async () => {
+  let text = 'v0';
+  let now = 0;
+  let peak = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async (f) => {
+      now++;
+      peak = Math.max(peak, now);
+      const t = text;
+      try { await pause(300); return `${t}|${f}`; } finally { now--; }
+    },
+  });
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events?repo=x`);
+    assert.equal(await s.next(3000), 'v0|x');
+    for (let i = 1; i <= 20; i++) {
+      text = `v${i}`;
+      board.changed();
+      await pause(50);
+    }
+    await pause(1500);
+    assert.equal(peak, 1);
+    let last: string | null = null;
+    for (;;) {
+      const ev = await s.next(300);
+      if (ev === null) break;
+      last = ev;
+    }
+    assert.equal(last, 'v20|x');
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+});
+
+test('server shared fragment: two board requests for one filter at once share one call, and another filter gets its own', async () => {
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, page: () => '',
+    fragment: async (f) => { calls++; await pause(300); return `f:${f}`; },
+  });
+  try {
+    const [x, y] = await Promise.all([fetch(`${board.url}board?repo=a`), fetch(`${board.url}board?repo=a`)]);
+    const bx = await x.text();
+    const by = await y.text();
+    assert.equal(calls, 1);
+    assert.equal(bx, 'f:a');
+    assert.equal(by, bx);
+    await Promise.all([
+      fetch(`${board.url}board?repo=a`).then((r) => r.text()),
+      fetch(`${board.url}board?repo=b`).then((r) => r.text()),
+    ]);
+    assert.equal(calls, 3);
+  } finally {
+    await board.close();
+  }
+});
+
+test('server shared stream: a first push and a refresh share the call in flight for their filter with the board requests', async () => {
+  let text = 'one';
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async (f) => { calls++; const t = text; await pause(300); return `${t}|${f}`; },
+  });
+  let a: Opened | undefined;
+  let b: Opened | undefined;
+  try {
+    const [sa, sb, body] = await Promise.all([
+      openStream(`${board.url}events?repo=a`),
+      openStream(`${board.url}events?repo=a`),
+      fetch(`${board.url}board?repo=a`).then((r) => r.text()),
+    ]);
+    a = sa;
+    b = sb;
+    assert.equal(calls, 1);
+    assert.equal(await a.next(3000), 'one|a');
+    assert.equal(await b.next(3000), 'one|a');
+    assert.equal(body, 'one|a');
+
+    text = 'two';
+    const before = calls;
+    board.changed();
+    await pause(150);
+    const fresh = await fetch(`${board.url}board?repo=a`).then((r) => r.text());
+    assert.equal(fresh, 'two|a');
+    assert.equal(calls, before + 1);
+    assert.equal(await a.next(3000), 'two|a');
+    assert.equal(await b.next(3000), 'two|a');
+  } finally {
+    a?.abort();
+    b?.abort();
+    await board.close();
+  }
+});
+
+test('server change fresh: a board request after a change never gets a fragment started before it', async () => {
+  let text = 'old';
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 10000, page: () => '',
+    fragment: async (f) => { calls++; const t = text; await pause(300); return `${t}|${f}`; },
+  });
+  try {
+    const first = fetch(`${board.url}board?repo=a`).then((r) => r.text());
+    await pause(50);
+    text = 'new';
+    board.changed();
+    const second = await fetch(`${board.url}board?repo=a`).then((r) => r.text());
+    assert.equal(await first, 'old|a');
+    assert.equal(second, 'new|a');
+    assert.equal(calls, 2);
+  } finally {
+    await board.close();
+  }
+});
+
+test('server close refresh: a close during a refresh starts no next one', async () => {
+  let calls = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async () => { calls++; await pause(300); return 'x'; },
+  });
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'x');
+    board.changed();
+    await pause(100);
+    board.changed();
+    await board.close();
+    await pause(600);
+    assert.equal(calls, 2);
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+});

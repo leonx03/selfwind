@@ -1,6 +1,7 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,7 +101,7 @@ function tree(dir: string): string[] {
   return out.sort();
 }
 
-test('plan panel numbers', () => {
+test('plan panel numbers', async () => {
   const { home, dirs } = scratch();
   const root = makeRepo();
   dirs.push(root);
@@ -116,7 +117,7 @@ test('plan panel numbers', () => {
     ];
     for (const e of entries) append(ledgerFile(root), e);
 
-    const panel = planPanel(home, root, '0001-a');
+    const panel = await planPanel(home, root, '0001-a');
     assert.equal(panel.status, 200);
     assert.ok(panel.body.includes('data-num="tokens">31,214<'));
     assert.ok(panel.body.includes('data-num="wall">1m 03s<'));
@@ -130,14 +131,14 @@ test('plan panel numbers', () => {
     assert.equal(panel.body.includes('a&b'), false);
 
     goalFileOf(root, '0003-c', 'Goal c.');
-    const none = planPanel(home, root, '0003-c');
+    const none = await planPanel(home, root, '0003-c');
     assert.equal(none.status, 200);
     assert.ok(none.body.includes('No numbers yet: the ledger has no line for this plan.'));
     assert.equal(none.body.includes('data-num'), false);
 
     goalFileOf(root, '0004-d', 'Goal d.');
     append(ledgerFile(root), touch('0004-d'));
-    const onlyTouch = planPanel(home, root, '0004-d').body;
+    const onlyTouch = (await planPanel(home, root, '0004-d')).body;
     assert.ok(onlyTouch.includes('data-num="tokens">0<'));
     assert.ok(onlyTouch.includes('data-num="wall">0s<'));
     assert.ok(onlyTouch.includes('data-num="touches">1<'));
@@ -145,7 +146,7 @@ test('plan panel numbers', () => {
 
     goalFileOf(root, '0007-g', 'Goal g.');
     append(ledgerFile(root), session('0007-g', { in: 10, wall_ms: 5000 }));
-    const onlySession = planPanel(home, root, '0007-g').body;
+    const onlySession = (await planPanel(home, root, '0007-g')).body;
     assert.ok(onlySession.includes('data-num="tokens">10<'));
     assert.ok(onlySession.includes('data-num="wall">5s<'));
     assert.ok(onlySession.includes('data-num="touches">0<'));
@@ -153,7 +154,7 @@ test('plan panel numbers', () => {
 
     // The panel writes nothing: the repo and the home stay as they are after every panel above.
     const before = [tree(root), tree(home)];
-    for (const id of ['0001-a', '0003-c', '0004-d', '0007-g']) planPanel(home, root, id);
+    for (const id of ['0001-a', '0003-c', '0004-d', '0007-g']) await planPanel(home, root, id);
     assert.deepEqual([tree(root), tree(home)], before);
     // The panel knocks no endpoint and holds no write call: its source says so.
     const source = readFileSync(new URL('../src/boardplan.ts', import.meta.url), 'utf8');
@@ -169,7 +170,7 @@ test('plan panel numbers', () => {
   }
 });
 
-test('plan panel text', () => {
+test('plan panel text', async () => {
   const example1 = [
     '# T', '', 'One', 'two **b** `c`', '', '- a', '  more', '- b', '1. x', '', `${FENCE}json`, '{"a": "<"}', FENCE,
   ].join('\n');
@@ -213,7 +214,7 @@ test('plan panel text', () => {
         FENCE,
       ].join('\n'));
     planFile(root, '0001-a', planText);
-    const p1 = planPanel(home, root, '0001-a');
+    const p1 = await planPanel(home, root, '0001-a');
     assert.equal(p1.status, 200);
     assert.ok(p1.body.includes('<h2 class="plan-title">&lt;b&gt;a&lt;/b&gt; &amp; co</h2>'));
     assert.ok(p1.body.includes('<li data-status="open"><span class="id">c1</span> Check &lt;i&gt;c1&lt;/i&gt; &amp; co <span class="cp-state">open</span></li>'));
@@ -233,12 +234,12 @@ test('plan panel text', () => {
     git(root, ['add', '-A']);
     git(root, ['commit', '-q', '-m', 'progress 0002-b']);
     git(root, ['checkout', '-q', '-']);
-    const p2 = planPanel(home, root, '0002-b');
+    const p2 = await planPanel(home, root, '0002-b');
     assert.ok(p2.body.includes('<p class="from">plans/0002-b.md on selfwind/0002-b</p>'));
     assert.ok(p2.body.includes('<li data-status="done"><span class="id">c1</span> Checkpoint c1 <span class="cp-state">done</span></li>'));
 
     goalFileOf(root, '0003-c', 'Make <b>it</b>.\n\nSecond line.');
-    const p3 = planPanel(home, root, '0003-c');
+    const p3 = await planPanel(home, root, '0003-c');
     assert.ok(p3.body.includes('<p class="from">plans/0003-c.goal.txt: no plan yet</p>'));
     assert.ok(p3.body.includes('<div class="md"><p>Make &lt;b&gt;it&lt;/b&gt;.</p><p>Second line.</p></div>'));
     assert.equal(p3.body.includes('<ol class="checkpoints"'), false);
@@ -246,7 +247,7 @@ test('plan panel text', () => {
     writeFileSync(join(root, 'plans', '0006-f.questions.json'), JSON.stringify([
       { id: 'q1', question: 'Which?', recommendation: 'Left', answer: null, asked_at: 0, answered_at: null },
     ]));
-    const p6 = planPanel(home, root, '0006-f');
+    const p6 = await planPanel(home, root, '0006-f');
     assert.equal(p6.status, 200);
     assert.ok(p6.body.includes('<span class="lane">Needs answer</span>'));
     assert.ok(p6.body.includes('<p class="from">no plan and no goal file</p>'));
@@ -254,11 +255,11 @@ test('plan panel text', () => {
     assert.equal(p6.body.includes('<div class="md">'), false);
 
     planFile(root, '0008-h', planOf([false]).replace('"checkpoint": "c1"', '"checkpoint": "c9"'));
-    const p8 = planPanel(home, root, '0008-h');
+    const p8 = await planPanel(home, root, '0008-h');
     assert.ok(p8.body.includes('<li data-status="open"><span class="id">c1</span> Checkpoint c1 <span class="cp-state">open</span></li>'));
 
     planFile(root, '0010-j', '# Plan j\n\nNo sections.');
-    const p10 = planPanel(home, root, '0010-j');
+    const p10 = await planPanel(home, root, '0010-j');
     assert.ok(p10.body.includes('<p class="from">plans/0010-j.md</p>'));
     assert.ok(p10.body.includes('<p>No sections.</p>'));
     assert.equal(p10.body.includes('<ol class="checkpoints"'), false);
@@ -267,7 +268,7 @@ test('plan panel text', () => {
   }
 });
 
-test('plan panel refuses', () => {
+test('plan panel refuses', async () => {
   const { home, dirs } = scratch();
   const root = makeRepo();
   dirs.push(root);
@@ -280,46 +281,89 @@ test('plan panel refuses', () => {
     planFile(root, '0001-a', planOf([false]));
     planFile(twin, '0001-a', planOf([false]));
 
-    let r = planPanel(home, root, null);
+    let r = await planPanel(home, root, null);
     assert.deepEqual(r, { status: 400, body: 'the request names repo and id' });
-    r = planPanel(home, null, '0001-a');
+    r = await planPanel(home, null, '0001-a');
     assert.deepEqual(r, { status: 400, body: 'the request names repo and id' });
 
-    r = planPanel(home, root, '../a');
+    r = await planPanel(home, root, '../a');
     assert.deepEqual(r, { status: 400, body: 'invalid plan id: ../a' });
-    r = planPanel(home, root, 'A1');
+    r = await planPanel(home, root, 'A1');
     assert.deepEqual(r, { status: 400, body: 'invalid plan id: A1' });
 
-    r = planPanel(home, twin, '0001-a');
+    r = await planPanel(home, twin, '0001-a');
     assert.deepEqual(r, { status: 404, body: `not on the repo list: ${twin}` });
 
     const badHome = mkdtempSync(join(tmpdir(), 'selfwind-plan-badhome-'));
     dirs.push(badHome);
     mkdirSync(join(badHome, '.selfwind'), { recursive: true });
     writeFileSync(reposFile(badHome), '{');
-    r = planPanel(badHome, root, '0001-a');
+    r = await planPanel(badHome, root, '0001-a');
     assert.equal(r.status, 404);
     assert.ok(r.body.startsWith('cannot read the repo list: '));
 
     const otherHome = scratch();
     dirs.push(otherHome.home);
     listRepos(otherHome.home, [notRepo]);
-    r = planPanel(otherHome.home, notRepo, '0001-a');
+    r = await planPanel(otherHome.home, notRepo, '0001-a');
     assert.equal(r.status, 404);
     assert.ok(r.body.startsWith('cannot read: '));
 
-    r = planPanel(home, root, '0099-x');
+    r = await planPanel(home, root, '0099-x');
     assert.deepEqual(r, { status: 404, body: 'not on the board: 0099-x' });
 
     const head = git(root, ['rev-parse', 'HEAD']).trim();
     planFile(root, '0005-e', planOf([true]).replace('abc1234', head));
-    r = planPanel(home, root, '0005-e');
+    r = await planPanel(home, root, '0005-e');
     assert.deepEqual(r, { status: 404, body: 'not on the board: 0005-e' });
 
     if (process.platform === 'win32') {
-      assert.equal(planPanel(home, root.toUpperCase(), '0001-a').status, 200);
+      assert.equal((await planPanel(home, root.toUpperCase(), '0001-a')).status, 200);
     }
   } finally {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('plan panel quick', async () => {
+  const { home, dirs } = scratch();
+  const root = makeRepo();
+  dirs.push(root);
+  try {
+    listRepos(home, [root]);
+    const head = git(root, ['rev-parse', 'HEAD']).trim();
+    for (let i = 1; i <= 50; i += 1) {
+      shippedPlanFile(root, `${String(i).padStart(4, '0')}-shipped`, head);
+    }
+    const id = '0051-asked';
+    planFile(root, id, planOf([false]));
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-q', '-m', 'plans']);
+    git(root, ['checkout', '-q', '-b', `selfwind/${id}`]);
+    planFile(root, id, planOf([false]).replace('Test goal.', 'Test goal on the branch.'));
+    git(root, ['add', '-A']);
+    git(root, ['commit', '-q', '-m', `plan ${id}`]);
+    git(root, ['checkout', '-q', '-']);
+
+    const spy = mock.method(childProcess, 'spawnSync');
+    syncBuiltinESMExports();
+    try {
+      const before = spy.mock.callCount();
+      const panel = await planPanel(home, root, id);
+      const after = spy.mock.callCount();
+      assert.equal(after - before, 0);
+      assert.equal(panel.status, 200);
+      assert.ok(panel.body.includes(`<p class="from">plans/${id}.md on selfwind/${id}</p>`));
+    } finally {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+// A shipped plan: three checkpoints, all done, each at the commit given.
+function shippedPlanFile(root: string, id: string, commit: string): void {
+  planFile(root, id, planOf([true, true, true]).replace(/abc1234/g, commit));
+}

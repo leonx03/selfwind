@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { PLAN_ID } from './cmd/answer.ts';
 import { goalFile } from './align.ts';
 import { read, ledgerFile, summary } from './ledger.ts';
-import { viewRepo } from './overview.ts';
+import { viewRepoAsync } from './overview.ts';
 import { loadPlan } from './plan.ts';
 import { readRepos, sameRepo } from './repos.ts';
-import { branchName, git } from './tree.ts';
+import { branchName, gitAsync } from './tree.ts';
 import { escapeHtml, titleOf } from './board.ts';
 
 export interface PanelReply { status: number; body: string }
@@ -120,7 +120,7 @@ export function markdownHtml(text: string): string {
 }
 
 // The panel of one plan on the board. Reads only; a refused request says why as plain text.
-export function planPanel(home: string, repo: string | null, id: string | null): PanelReply {
+export async function planPanel(home: string, repo: string | null, id: string | null): Promise<PanelReply> {
   if (repo === null || id === null) return refuse(400, 'the request names repo and id');
   if (!PLAN_ID.test(id)) return refuse(400, `invalid plan id: ${id}`);
 
@@ -133,7 +133,7 @@ export function planPanel(home: string, repo: string | null, id: string | null):
   const listed = repos.find((r) => sameRepo(r.path, repo));
   if (listed === undefined) return refuse(404, `not on the repo list: ${repo}`);
 
-  const view = viewRepo(listed);
+  const view = await viewRepoAsync(listed);
   if (view.error !== null) return refuse(404, `cannot read: ${view.error}`);
   const plan = view.plans.find((p) => p.id === id);
   if (plan === undefined) return refuse(404, `not on the board: ${id}`);
@@ -163,7 +163,7 @@ export function planPanel(home: string, repo: string | null, id: string | null):
   let isPlan: boolean;
   let branchText: string | null = null;
   try {
-    branchText = git(root, ['show', `${branchName(id)}:plans/${id}.md`]);
+    branchText = await gitAsync(root, ['show', `${branchName(id)}:plans/${id}.md`]);
   } catch {
     branchText = null;
   }
