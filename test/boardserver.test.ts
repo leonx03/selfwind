@@ -460,11 +460,13 @@ test('server plan: GET /plan hands repo and id to the plan handler and sends its
 
     const post = await fetch(`${board.url}plan`, { method: 'POST' });
     assert.equal(post.status, 405);
+    assert.equal(post.headers.get('cache-control'), 'no-store');
     assert.equal(await post.text(), 'method not allowed');
 
     const count = seen.length;
     const evil = await raw(port, 'GET', '/plan?repo=x&id=0001-a', { host: `evil.example:${port}` });
     assert.equal(evil.status, 403);
+    assert.equal(evil.headers['cache-control'], 'no-store');
     assert.equal(evil.body, 'forbidden: unknown host');
     assert.equal(seen.length, count);
 
