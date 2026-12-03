@@ -1145,3 +1145,45 @@ test('board seats data', async () => {
     for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('priority board: a card shows the bug mark and the priority', () => {
+  const root = makeRepo();
+  try {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, 'plans', '0001-a.md'), planOf([false]).replace('# Plan planof', '# Bug: a'));
+    writeFileSync(join(root, 'plans', '0001-a.priority'), 'high\n');
+    writeFileSync(join(root, 'plans', '0002-b.md'), planOf([false]));
+    const view: RepoView = {
+      repo: { path: root, branch: 'main' }, branch: 'main', error: null,
+      plans: [
+        { id: '0001-a', state: 'Ready', note: '', questions: [] },
+        { id: '0002-b', state: 'Ready', note: '', questions: [] },
+      ],
+    };
+    const cards = cardsOf(view, null);
+    assert.deepEqual(cards.map((c) => c.mark), ['bug, high', '']);
+
+    const shelf = [{ path: root, name: 'x', problem: null }];
+    const html = boardHtml(data(shelf, cards), null);
+    assert.ok(/<h3 class="title">[^<]*<\/h3><p class="mark">bug, high<\/p>/.test(html));
+    assert.equal(html.split('class="mark"').length - 1, 1);
+
+    const plainCard = { ...cards[1] };
+    delete plainCard.mark;
+    assert.equal(boardHtml(data(shelf, [cards[1]]), null), boardHtml(data(shelf, [plainCard]), null));
+
+    const alpha = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+    assert.ok(boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '<b>' })]), null).includes('<p class="mark">&lt;b&gt;</p>'));
+
+    const plain = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready')]), null);
+    assert.ok(!plain.includes('class="mark"'));
+    assert.equal(boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: '' })]), null), plain);
+    const marked = boardHtml(data(alpha, [card('/r/alpha', '0001-a', 'Ready', { mark: 'bug' })]), null);
+    assert.equal(marked.split('<p class="mark">bug</p>').length, 2);
+    assert.equal(marked.replace('<p class="mark">bug</p>', ''), plain);
+
+    assert.ok(pageHtml('tok').split('\n').includes(".mark { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 800; color: var(--coral); margin: 0; }"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
