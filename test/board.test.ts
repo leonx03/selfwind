@@ -1759,3 +1759,200 @@ test('ticket reply design: the Selected plan panel of the artboard has the repli
   assert.ok(/class="reply-item" data-read="yes"/.test(components), 'Components has the read reply item');
   assert.ok(/class="reply-item" data-read="no"/.test(components), 'Components has the waiting reply item');
 });
+
+// The example direction of the fixture, the one the board and the artboard draw.
+const EXAMPLE = JSON.parse(readFileSync(new URL('./fixtures/direction.json', import.meta.url), 'utf8'));
+
+// Every node under a drawn node, the node itself first.
+function treeOf(node: any): any[] {
+  const out: any[] = [];
+  const walk = (n: any): void => {
+    out.push(n);
+    for (const k of n.kids ?? []) walk(k);
+  };
+  walk(node);
+  return out;
+}
+
+// The nodes under a node that carry a class name.
+function classed(node: any, name: string): any[] {
+  return treeOf(node).filter((n) => String(n.className ?? '').split(' ').includes(name));
+}
+
+function buttonNamed(node: any, label: string): any {
+  return treeOf(node).find((n) => n.tag === 'button' && n.textContent === label);
+}
+
+function rowsOf(table: any): any[] {
+  return treeOf(table).filter((n) => n.tag === 'tr');
+}
+
+async function drawList(r: any, intakes: unknown[]): Promise<void> {
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes };
+  r.run.listIntakes();
+  await settle();
+}
+
+test('glance direction view: a waiting JSON direction draws its blocks in order, and a text direction stays plain', async () => {
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'v1', idea: 'a short idea', state: 'waiting', direction: JSON.stringify(EXAMPLE) }),
+    intakeRec({ id: 'v2', state: 'waiting', direction: 'Goal: z' }),
+    intakeRec({ id: 'v3', state: 'waiting', direction: '{"title": "t"' }),
+  ]);
+  const box = r.intakeList.kids[0];
+  assert.deepEqual(classed(box, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'bug', '1 plan', 'waiting for your yes']);
+  assert.equal(classed(box, 'dir-title')[0].textContent, EXAMPLE.title);
+  assert.equal(classed(box, 'dir-idea')[0].textContent, `Your idea: “${EXAMPLE.idea}”`);
+  assert.equal(classed(box, 'dir-summary')[0].textContent, EXAMPLE.summary);
+
+  const before = classed(box, 'dir-before')[0];
+  assert.deepEqual(classed(before, 'mini').map((n: any) => n.textContent), ['#44 building', '#40 waiting', '#39 waiting', '#38 waiting']);
+  assert.equal(classed(before, 'mini-run').length, 1);
+  assert.equal(classed(before, 'mini-wrong').length, 3);
+  const after = classed(box, 'dir-after')[0];
+  assert.ok(classed(after, 'mini').some((n: any) => n.textContent === '#40 ▰▰▱ 2/3'));
+
+  assert.equal(rowsOf(classed(box, 'dir-in')[0]).length, 3);
+  assert.equal(rowsOf(classed(box, 'dir-out')[0]).length, 3);
+  assert.equal(classed(box, 'dir-check')[0].kids.length, 3);
+  assert.equal(classed(box, 'dir-q').length, 2);
+  assert.deepEqual(classed(box, 'opt').map((n: any) => n.textContent), ['★ Board only', 'Both', '★ Progress bar', 'A label resumes']);
+  assert.equal(classed(box, 'dir-refs')[0].kids.filter((k: any) => k.tag === 'code').length, 4);
+  assert.deepEqual(classed(box, 'dir-btns')[0].kids.map((k: any) => k.textContent), ['Yes, start it', 'Correct it', 'Cancel']);
+
+  assert.deepEqual(box.kids.map((k: any) => k.className), [
+    'dir-labels', 'dir-title', 'dir-idea', 'dir-summary', 'dir-sec', 'dir-cols', 'dir-sec', 'dir-sec', 'dir-sec', 'correct', 'dir-btns', 'refused',
+  ]);
+  assert.equal(classed(box, 'direction').length, 0);
+  assert.equal(classed(box, 'intake-idea').length, 0);
+  assert.ok(treeOf(box).every((n) => n.innerHTML === ''));
+
+  const pill = buttonNamed(box, '★ Board only');
+  assert.equal(pill.getAttribute('type'), 'button');
+  assert.equal(pill.getAttribute('data-point'), '0');
+  assert.equal(pill.getAttribute('data-option'), '0');
+  assert.equal(buttonNamed(box, 'Both').getAttribute('data-option'), '1');
+
+  const text = r.intakeList.kids[1];
+  assert.equal(classed(text, 'direction')[0].textContent, 'Goal: z');
+  assert.equal(classed(text, 'intake-idea').length, 1);
+  const broken = r.intakeList.kids[2];
+  assert.equal(classed(broken, 'direction')[0].textContent, '{"title": "t"');
+  assert.equal(classed(broken, 'dir-title').length, 0);
+});
+
+test('glance direction edges: a JSON direction with a block of the wrong type draws what it can, and the rest stays plain', async () => {
+  const r = boardRig();
+  const direction = (d: unknown) => JSON.stringify(d);
+  await drawList(r, [
+    intakeRec({ id: 'e1', state: 'waiting', direction: direction({ title: 1, summary: 's' }) }),
+    intakeRec({ id: 'e2', state: 'waiting', direction: direction({ title: 't' }) }),
+    intakeRec({ id: 'e3', state: 'waiting', direction: direction({ title: 't', summary: 's', in: 'x', openPoints: 'x', beforeAfter: { before: null } }) }),
+    intakeRec({ id: 'e4', idea: 'abcd '.repeat(40).trim(), state: 'waiting', direction: direction({ title: 't', summary: 's' }) }),
+    intakeRec({ id: 'e5', state: 'waiting', direction: direction({ ...EXAMPLE, labels: { bug: false, plans: 3 } }) }),
+    intakeRec({ id: 'e6', state: 'waiting', direction: direction({ ...EXAMPLE, parts: ['a', 'b'] }) }),
+    intakeRec({ id: 'e7', state: 'waiting', error: 'went wrong', direction: direction(EXAMPLE) }),
+  ]);
+  const list = r.intakeList.kids;
+  assert.equal(classed(list[0], 'direction')[0].textContent, '{"title":1,"summary":"s"}');
+  assert.equal(classed(list[0], 'intake-idea').length, 1);
+  assert.equal(classed(list[1], 'direction')[0].textContent, '{"title":"t"}');
+  assert.equal(classed(list[1], 'intake-idea').length, 1);
+
+  const broken = list[2];
+  assert.equal(classed(broken, 'dir-title')[0].textContent, 't');
+  assert.equal(classed(broken, 'dir-summary')[0].textContent, 's');
+  assert.equal(classed(broken, 'dir-ba').length, 0);
+  assert.equal(classed(broken, 'dir-in').length, 0);
+  assert.equal(classed(broken, 'dir-q').length, 0);
+
+  assert.equal(classed(list[3], 'dir-idea')[0].textContent, 'Your idea: “' + 'abcd '.repeat(23) + 'abcd…”');
+
+  assert.deepEqual(classed(list[4], 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', '3 plans', 'waiting for your yes']);
+  assert.equal(classed(list[4], 'chip-bug').length, 0);
+
+  const sixth = list[5];
+  const parts = classed(sixth, 'dir-parts');
+  assert.equal(parts.length, 1);
+  assert.deepEqual(parts[0].kids.map((k: any) => [k.tag, k.textContent]), [['li', 'a'], ['li', 'b']]);
+  const secs = sixth.kids.filter((k: any) => k.className === 'dir-sec');
+  const evidence = secs.findIndex((s: any) => classed(s, 'dir-refs').length === 1);
+  assert.ok(evidence >= 0 && secs.findIndex((s: any) => classed(s, 'dir-parts').length === 1) === evidence + 1);
+
+  const failed = list[6];
+  const refusedAt = failed.kids.findIndex((k: any) => k.className === 'refused' && k.textContent === 'went wrong');
+  assert.ok(refusedAt >= 0 && refusedAt < failed.kids.findIndex((k: any) => k.className === 'dir-btns'));
+});
+
+test('glance direction code: text between backticks becomes a code element, and the rest a span', async () => {
+  const r = boardRig();
+  const direction = JSON.stringify({ title: 't', summary: 's', out: ['`answer` and `boardAnswer`: they only write and wake', 'x `y` z `w'] });
+  await drawList(r, [intakeRec({ id: 'c1', state: 'waiting', direction })]);
+  const out = classed(r.intakeList.kids[0], 'dir-out')[0];
+  const cell = (i: number) => rowsOf(out)[i].kids[1].kids.map((k: any) => [k.tag, k.textContent]);
+  assert.deepEqual(cell(0), [['code', 'answer'], ['span', ' and '], ['code', 'boardAnswer'], ['span', ': they only write and wake']]);
+  assert.deepEqual(cell(1), [['span', 'x '], ['code', 'y'], ['span', ' z `w']]);
+});
+
+test('glance direction pills: picked options go with Yes, start it and the correction, and the picks survive a redraw', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'p1', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  const pills = () => classed(r.intakeList.kids[0], 'opt').map((n: any) => [n.textContent, n.getAttribute('aria-pressed')]);
+  const yesPosts = () => r.intakePosts.filter((p: any) => p.url === '/intake/yes');
+  const press = async (label: string): Promise<void> => {
+    buttonNamed(r.intakeList.kids[0], label).listeners.click({});
+    await settle();
+  };
+
+  await press('Yes, start it');
+  assert.deepEqual(JSON.parse(yesPosts()[0].init.body), { id: 'p1' });
+
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  assert.deepEqual(pills(), [['★ Board only', 'false'], ['Both', 'true'], ['★ Progress bar', 'false'], ['A label resumes', 'false']]);
+  buttonNamed(r.intakeList.kids[0], '★ Board only').listeners.click({});
+  assert.deepEqual(pills().slice(0, 2), [['★ Board only', 'true'], ['Both', 'false']]);
+  buttonNamed(r.intakeList.kids[0], '★ Board only').listeners.click({});
+  assert.deepEqual(pills().slice(0, 2), [['★ Board only', 'false'], ['Both', 'false']]);
+
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeList.kids[0], '★ Progress bar').listeners.click({});
+  r.run.listIntakes();
+  await settle();
+  assert.deepEqual(pills().filter((p: any[]) => p[1] === 'true').map((p: any[]) => p[0]), ['Both', '★ Progress bar']);
+
+  await press('Yes, start it');
+  assert.deepEqual(JSON.parse(yesPosts()[1].init.body), { id: 'p1', choices: [{ point: 0, option: 1 }, { point: 1, option: 0 }] });
+  assert.ok(pills().every((p: any[]) => p[1] === 'false'));
+
+  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  await press('Correct it');
+  const correct = r.intakeList.kids[0].kids.find((k: any) => k.className === 'correct');
+  assert.equal(correct.hidden, false);
+  correct.kids.find((k: any) => k.tag === 'textarea').value = 'use x';
+  await press('Send');
+  const last = JSON.parse(yesPosts()[2].init.body);
+  assert.deepEqual(last, { id: 'p1', correction: 'use x', choices: [{ point: 0, option: 1 }] });
+});
+
+test('glance direction css: the view has its exact rules, and the page keeps its one address', () => {
+  const page = pageHtml('tok');
+  for (const rule of [
+    '.dir-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }',
+    '.dir-ba { display: grid; grid-template-columns: 1fr 40px 1fr; gap: 12px; align-items: center; }',
+    '.opt[aria-pressed="true"] { background: var(--yellow); color: var(--ground); border-color: var(--yellow); }',
+    '@media (max-width: 640px) { .dir-cols, .dir-ba { grid-template-columns: 1fr; } .dir-arrow { transform: rotate(90deg); } }',
+  ]) assert.ok(page.includes(rule), rule);
+  assert.equal((page.match(/https?:\/\//g) ?? []).length, 1);
+  assert.ok(page.includes('href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;800&family=IBM+Plex+Mono:wght@500;600&display=swap"'));
+});
+
+test('glance direction artboard: the Board artboard shows the direction view with a Cancel link, and keeps the bug branch', () => {
+  const art = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const count = (s: string): number => art.split(s).length - 1;
+  const waiting = art.slice(art.indexOf('{{ curNeedsYes }}'), art.indexOf('{{ curIsBug }}'));
+  for (const part of ['waiting for your yes', EXAMPLE.title, '★ Board only', '>Cancel</button>']) assert.ok(waiting.includes(part), part);
+  assert.equal(count('>No</button>'), 0);
+  assert.equal(count('The evidence shows a fault, so no yes is needed.'), 1);
+  assert.equal(count('Skip ahead'), 1);
+});
