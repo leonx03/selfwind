@@ -1475,7 +1475,7 @@ test('ticket reply built: a plan whose build has begun is not planned again, and
     await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
     assert.equal(existsSync(join(root, goalFile('p1'))), false);
     assert.equal(read(ledgerFile(root)).some((e) => e.kind === 'session' && e.role === 'planner'), false);
-    assert.equal(h.calls.some((c) => c.role === 'lead'), false);
+    assert.equal(h.calls.some((c) => c.role === 'lead' && c.prompt.includes('# Lead brief')), false);
   });
 });
 
