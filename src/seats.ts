@@ -3,11 +3,12 @@
 
 import os from 'node:os';
 import path from 'node:path';
+import type { Limit } from './ledger.ts';
 
 export interface Seat { name: string; harness: string; dir: string | null }
 // One window of a login: the share of it that is used, where 1 is all of it, and the moment it resets, in milliseconds.
 export interface Window { used: number; resetsAt: number }
-export interface SeatEvent { kind: string; at: number; seat?: string; until?: number; in?: number; out?: number; cache_read?: number; cache_write?: number; five_hour?: unknown; seven_day?: unknown }
+export interface SeatEvent { kind: string; at: number; seat?: string; until?: number; model?: string; in?: number; out?: number; cache_read?: number; cache_write?: number; five_hour?: unknown; seven_day?: unknown }
 // What the newest session line of a seat with a reading says: how full its login was, and when.
 export interface SeatReading { at: number; five_hour: Window | null; seven_day: Window | null }
 export interface SeatUse { seat: Seat; tokens: number; limitedUntil: number | null; reading: SeatReading | null; room: number }
@@ -102,7 +103,12 @@ export function roomOf(reading: SeatReading | null, now: number): number {
   return 1 - Math.max(used(reading.five_hour), used(reading.seven_day));
 }
 
-export function seatUse(seats: Seat[], events: SeatEvent[], now: number, windowMs: number): SeatUse[] {
+// Whether a limit line holds for a caller with this model. A line without a model is the seat's and holds for all; a line with one holds only for that model.
+function limitHolds(e: SeatEvent, model: string | undefined): boolean {
+  return e.model === undefined || (model !== undefined && e.model === model);
+}
+
+export function seatUse(seats: Seat[], events: SeatEvent[], now: number, windowMs: number, model?: string): SeatUse[] {
   const since = now - windowMs;
   return seats.map((seat) => {
     let tokens = 0;
@@ -121,7 +127,7 @@ export function seatUse(seats: Seat[], events: SeatEvent[], now: number, windowM
           const v = e[k];
           if (typeof v === 'number' && Number.isFinite(v)) tokens += v;
         }
-      } else if (e.kind === 'limit' && typeof e.until === 'number' && e.until > now) {
+      } else if (e.kind === 'limit' && typeof e.until === 'number' && e.until > now && limitHolds(e, model)) {
         if (limitedUntil === null || e.until > limitedUntil) limitedUntil = e.until;
       }
     }
@@ -129,11 +135,33 @@ export function seatUse(seats: Seat[], events: SeatEvent[], now: number, windowM
   });
 }
 
-export function pickSeat(seats: Seat[], events: SeatEvent[], now: number, windowMs: number): { seat: Seat } | { waitUntil: number } {
+export function pickSeat(seats: Seat[], events: SeatEvent[], now: number, windowMs: number, model?: string): { seat: Seat } | { waitUntil: number } {
   if (seats.length === 0) throw new Error('pickSeat: no seats');
-  const uses = seatUse(seats, events, now, windowMs);
+  const uses = seatUse(seats, events, now, windowMs, model);
   const free = uses.filter((u) => u.limitedUntil === null);
   if (free.length === 0) return { waitUntil: Math.min(...uses.map((u) => u.limitedUntil as number)) };
   free.sort((a, b) => b.room - a.room || a.tokens - b.tokens || (a.seat.name < b.seat.name ? -1 : a.seat.name > b.seat.name ? 1 : 0));
   return { seat: free[0].seat };
+}
+
+// The first level from `from` on, in the order of `models`, that has a free seat for its model, with that seat.
+// When no such level has one, the smallest wait among those levels.
+export function pickModel(seats: Seat[], events: SeatEvent[], now: number, windowMs: number, models: [string, string][], from: number): { seat: Seat; level: number } | { waitUntil: number } {
+  if (models.length === 0) throw new Error('pickModel: no models');
+  if (!Number.isInteger(from) || from < 0 || from >= models.length) throw new Error('pickModel: from is outside the models');
+  let waitUntil = Infinity;
+  for (let level = from; level < models.length; level++) {
+    const picked = pickSeat(seats, events, now, windowMs, models[level][0]);
+    if ('seat' in picked) return { seat: picked.seat, level };
+    waitUntil = Math.min(waitUntil, picked.waitUntil);
+  }
+  return { waitUntil };
+}
+
+// The limit line of a session that was limited: until its reset, or an hour on when the harness gave none.
+// It names the model only when the limit was the model's; otherwise it is the seat's.
+export function limitLine(seat: string, model: string, r: { limitModel?: boolean; resetAt: number | null }, now: number): Limit {
+  const line: Limit = { kind: 'limit', at: now, seat, until: r.resetAt ?? now + 3600000 };
+  if (r.limitModel === true) line.model = model;
+  return line;
 }
