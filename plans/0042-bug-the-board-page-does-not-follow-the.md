@@ -31,13 +31,14 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else. Bu
 - `src/priority.ts`: `markOf`, `markText`. `markText` gives `bug, high`, `bug`, `high` or `''`. Do not change it, because `selfwind status` prints it too.
 - `src/readings.ts`: `age`, `clock`. `src/boardseats.ts`: `SeatsView`, `SeatLine`.
 - `test/board.test.ts`, all of it:
-  - the helpers `makeRepo`, `planOf`, `card`, `data`, `boardRig`, `fakeNode`, `domNode`, `within`, `fakeEvent`, `settle`
-  - the tests `board lanes`, `board title`, `board panel`, `board select`, `board new goal`, `board seats rows`, `board seats data`, `priority board`
+  - the helpers `makeRepo`, `planOf`, `card`, `data`, `boardRig`, `fakeNode`, `domNode`, `within`, `fakeEvent`, `settle`, `intakeRec`
+  - the tests `board lanes`, `board empty`, `board title`, `board panel`, `board select`, `board new goal`, `board intake text`, `board seats rows`, `board seats data`, `priority board`
 - `test/daemon-cmd.test.ts`: the test `board seats entry`. It compares the fragment with `selfwind seats`.
 - The prototype values used everywhere:
   - colours: ground `#1D1A3A`, card `#2C2856`, text `#FFF8EE`, muted `#CFC8E8`, coral `#FF8A65`, sky `#7FD8FF`, yellow `#FFD166`, green `#7BE495`, deep shadow `#0E0C24`
   - panels: border `3px solid var(--text)`, radius `12px`, padding `18px`, `display: flex; flex-direction: column; gap: 12px`
   - cards: radius `10px`
+- Every CSS rule named in a task is one line of `CSS`, written exactly as given. The `board look one` and `board look two` tests split `pageHtml('tok')` on `\n` and look for these lines.
 
 ### Pinned lines
 
@@ -67,6 +68,7 @@ Older criteria pin these lines of `src/board.ts`. Each one stays in the file exa
 The tests of these older criteria may be changed to the new look. Each must still pass, and must still fail under its old mutation:
 
 - `board lanes` still checks the order of the lanes.
+- `board empty` still checks that the Needs answer lane alone says `Nothing waits for you.`.
 - `board seats rows` still checks coral above 80 and sky at 80.
 - `board seats data` still checks the 60% reading.
 - `board controls` still checks the Follow advice button.
@@ -201,6 +203,7 @@ For example, `# Bug: a` gives `A`, and a goal `Bug: board cards show only Bug. M
 **Tests.**
 
 - `board gap`: as above.
+- `board look one`: splits `pageHtml('tok')` on `\n` and asserts that each of these lines of this task is there exactly once, text for text: `.top { ... }`, `.top-side { ... }`, `.pill { ... }`, `.pill[data-off] .dot { background: var(--coral); }`, `.new-goal { ... }`, `.plan-label { ... }`, `#plan-close { align-self: flex-start; }`, `.seats { ... }`, `.seats-title { ... }`, `.seat { ... }`, `.seat-line { ... }`, `.seat-week { color: var(--muted); }`, `.bar-thin { height: 10px; border-width: 2px; }` and `.seats-note { ... }`, each as written above. It also asserts that the `.bar-thin` line comes after the line starting with `.bar {`, that the line starting with `.plan-meta {` contains `font-size: 11px`, and that no line is `.actions { margin: 0; }`.
 - `board title`: add these cases:
   - `# Bug: the cause` gives `The cause`.
   - A goal `Bug: cards read Bug: only. Then more` gives `Cards read Bug`.
@@ -218,8 +221,10 @@ For example, `# Bug: a` gives `A`, and a goal `Bug: board cards show only Bug. M
   - The rig: after a select, `planClose.hidden` is false. After Close, `panel.hidden` is false, `planBody.textContent` is the PICK line and `planClose.hidden` is true.
   - A push with no matching card does the same.
   - In the fragment with seats, `<section class="seats"` comes after `<div class="lanes">`.
-- `board seats compact`:
-  - The whole alpha row of the `board seats rows` data, as one exact string, including `title="week resets … · 5h 10% (resets …) · read …"`, escaped.
+- `board seats compact`, with the data of `board seats rows`:
+  - The whole alpha row as one exact string, including `title="week resets … · 5h 10% (resets …) · read …"`, escaped.
+  - The whole zeta row as one exact string: `<div class="seat" data-seat="zeta" title="` + escaped `5h - · read ${age(fresh, now)}` + `"><p class="seat-line"><span class="seat-name">zeta</span><span class="seat-week">week -</span></p></div>`.
+  - The whole eps row and the whole kappa row as exact strings, each: `<div class="seat" data-seat="NAME" title="` + escaped `5h reset since · read ${age(fresh, now)}` + `"><p class="seat-line"><span class="seat-name">NAME</span><span class="seat-week">week reset since</span></p></div>`.
   - The section starts with `<section class="seats" aria-label="Seats"><h2 class="seats-title">Seats</h2><div class="seat" data-seat="alpha"` and ends with the note and `</section>`.
 - Update the older tests to the new markup and CSS: `board lanes`, `board page`, `board panel`, `board select`, `board new goal`, `board seats rows`, `board seats data`, `board script`. Keep what the pinned criteria need, as listed in Read first.
 - `test/daemon-cmd.test.ts`, test `board seats entry`: assert `week ${P}%` and `escapeHtml(`week resets ${R}`)` in place of the `pct` line. Keep the other asserts.
@@ -274,7 +279,7 @@ followed by `answerControls(q.id)`, which does not change. Both texts are escape
 
 **New goal panel.**
 
-- `.intake` becomes `background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px;`.
+- `.intake` becomes `.intake { background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; }`.
 - The form starts with `<h2 class="panel-title">New goal</h2><label class="hint" for="intake-idea">Your idea or the bug, in a few words.</label>`.
 - The textarea becomes `<textarea id="intake-idea" name="idea" rows="4"></textarea>`.
 - Add these to `CSS`:
@@ -285,7 +290,7 @@ followed by `answerControls(q.id)`, which does not change. Both texts are escape
 **Intake record.**
 
 - In `recordOf`, the first child becomes `el('span', 'chip chip-0', nameOf(rec.repo))`, followed by `el('p', 'intake-idea', plain(rec.idea))`.
-- `.direction` becomes `font-family: 'Rubik', system-ui, sans-serif; font-size: 14px; line-height: 1.5; color: var(--muted); white-space: pre-line; max-width: 72ch; margin: 0;`.
+- `.direction` becomes `.direction { font-family: 'Rubik', system-ui, sans-serif; font-size: 14px; line-height: 1.5; color: var(--muted); white-space: pre-line; max-width: 72ch; margin: 0; }`.
 - Add `.intake-idea { font-size: 18px; font-weight: 800; line-height: 1.25; margin: 0; }` and `.intake .chip { align-self: flex-start; }`.
 - The pinned script lines stay.
 
@@ -297,7 +302,12 @@ followed by `answerControls(q.id)`, which does not change. Both texts are escape
   - A mark `<b>` is escaped.
   - Mark `''` and undefined give the same HTML, with no `chip-bug`.
 - `board building head`: Building's count is `1 at a time · 2` for two Building cards, and Ready's is a bare number.
-- Update `board controls`, `board panel`, `board new goal`, `board intake script`, `board intake text` and `priority board` to the new markup and CSS. Keep the old asserts the pinned criteria need.
+- `board look two`: splits `pageHtml('tok')` on `\n` and asserts that each of these lines of this task is there exactly once, text for text, as written above: `.chip-bug { ... }`, `.note { ... }`, `dt { ... }`, `dd { ... }`, `.card[aria-current="true"] { ... }`, `.repos a[aria-current="page"] { ... }`, `.follow, .send { ... }`, `.reply { ... }`, `.numbers { ... }`, `.num { ... }`, `.num dt { ... }`, `.num dd { ... }`, `.intake { ... }`, `.panel-title { ... }`, `.hint { ... }`, `#intake textarea { ... }`, `.direction { ... }`, `.intake-idea { ... }` and `.intake .chip { ... }`. It also asserts that the line starting with `.head {` contains `align-items: center; gap: 8px;`, that the line starting with `.count {` contains `font-size: 12px`, and that no line starts with `.mark {` or `.note, dd {`.
+- `board new goal`: besides the update to the new markup and CSS, assert that the page holds `<form id="intake-form" hidden><h2 class="panel-title">New goal</h2><label class="hint" for="intake-idea">Your idea or the bug, in a few words.</label>` and `<textarea id="intake-idea" name="idea" rows="4"></textarea>`, and that the label comes before the textarea. The old `.intake` and `.direction` asserts become the new values.
+- `board intake text`: give the record `b2` the idea `hostile` as well. Assert that the record of `b2` has as its first child a `span` with class `chip chip-0` and text `<i>r</i>`, and as its second child a `p` with class `intake-idea` and text `hostile`, set as text (its `innerHTML` stays `''`). Keep the other asserts.
+- `board lanes`: Building's count becomes `<span class="count">1 at a time · 1</span>`. Needs answer and Ready keep `<span class="count">1</span>`. Keep the check of the lane order.
+- `board empty`: the Building head becomes `<h2 class="head head-building"><span>Building</span> <span class="count">1 at a time · 0</span></h2>`. Ready keeps `0`. Keep the checks of `Nothing waits for you.`.
+- Update `board controls`, `board panel`, `board intake script` and `priority board` to the new markup and CSS. Keep the old asserts the pinned criteria need.
 
 **Older plans.**
 
@@ -336,9 +346,14 @@ followed by `answerControls(q.id)`, which does not change. Both texts are escape
   {"id":"board-pill-script","task":"t1","claim":"Each push copies the data-pill text into the header pill, and a lost stream marks the pill off.","test":["node","--test","--test-name-pattern","board pill script","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the pill text as it is on a push instead of copying the data-pill text.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-below","task":"t1","claim":"The selected plan panel stays shown and asks to pick a card when no card is chosen.","test":["node","--test","--test-name-pattern","board below","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Hide the plan panel again when the choice is cleared.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-seats-compact","task":"t1","claim":"A seat row shows the name, week N% and a thin bar, and the seats panel ends with its note.","test":["node","--test","--test-name-pattern","board seats compact","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Draw the seat bar without the bar-thin class.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-seats-detail","task":"t1","claim":"A seat with no live week window carries the five-hour text and the read age in its title.","test":["node","--test","--test-name-pattern","board seats compact","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the read AGE part out of the title of a seat whose week is null or already reset.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-look-one","task":"t1","claim":"The page's CSS holds each header, pill, plan panel and seats rule of the prototype exactly once.","test":["node","--test","--test-name-pattern","board look one","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Give the dot of a pill marked off the green background instead of coral.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-advice","task":"t2","claim":"A Needs answer card shows each question without its id and its recommendation after Advice:.","test":["node","--test","--test-name-pattern","board questions","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Write Recommendation: again in place of Advice:.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"board-card-chips","task":"t2","claim":"A marked card carries its mark as a coral chip after the id in its meta row.","test":["node","--test","--test-name-pattern","board card chips","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the bug chip out of the meta row of a card.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"board-building-head","task":"t2","claim":"The Building head says 1 at a time before its count.","test":["node","--test","--test-name-pattern","board building head","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave 1 at a time out of the Building head.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"board-building-head","task":"t2","claim":"The Building head says 1 at a time before its count.","test":["node","--test","--test-name-pattern","board building head","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave 1 at a time out of the Building head.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-look-two","task":"t2","claim":"The page's CSS holds each card, button, tab, lane head, plan number and New goal rule of the prototype exactly once.","test":["node","--test","--test-name-pattern","board look two","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Mark the selected card with an outline again instead of a yellow border.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-goal-panel","task":"t2","claim":"The New goal form opens with its title and a hint label tied to the textarea by id.","test":["node","--test","--test-name-pattern","board new goal","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Drop the for attribute that ties the hint label to the textarea.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-intake-idea","task":"t2","claim":"An intake record shows the idea as text in a bold paragraph after the repo chip.","test":["node","--test","--test-name-pattern","board intake text","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Leave the intake-idea paragraph out of the record.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
 
