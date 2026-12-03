@@ -20,7 +20,8 @@ import { escapeHtml } from '../src/board.ts';
 import { statusOf } from '../src/status.ts';
 import { readQuestions, writeQuestions } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
-import { BOARD_PORT, boardDirs, boardPort, notStarted } from '../src/cmd/daemon.ts';
+import { BOARD_PORT, boardDirs, boardPort, intakeServer, notStarted } from '../src/cmd/daemon.ts';
+import { intakeFile } from '../src/intake.ts';
 import { createServer } from 'node:net';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -899,5 +900,170 @@ test('board seats entry: through the real daemon, the board shows a seat as self
     removeDir(home);
     removeDir(empty);
     removeDir(a);
+  }
+});
+
+// Posts one request of the intake routes as the board page does: its origin and its token.
+async function intakePost(url: string, token: string, route: string, body: unknown): Promise<{ status: number; reply: Record<string, unknown> }> {
+  const res = await fetch(new URL(`intake/${route}`, url), {
+    method: 'POST',
+    headers: { Origin: url.slice(0, -1), 'X-Selfwind-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, reply: await res.json() as Record<string, unknown> };
+}
+
+// The token the board page carries.
+async function tokenOf(url: string): Promise<string> {
+  const page = await (await fetch(url)).text();
+  const m = /<meta name="selfwind-token" content="([0-9a-f]{64})">/.exec(page);
+  assert.ok(m !== null, 'the page carries the token');
+  return m?.[1] ?? '';
+}
+
+test('board intake entry: through the real daemon, the intake routes refuse a post without the page token and an unlisted repo, list a waiting direction, and a cancel removes it and writes no goal', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const repo = makeRepo({ 'README.md': 'x\n' });
+  const unlisted = tempDir('selfwind-daemon-unlisted-');
+  let child: ChildProcess | null = null;
+  try {
+    writeRepos([{ path: repo, branch: 'other' }], home);
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(intakeFile(home), JSON.stringify([{ id: 'w1', repo, idea: 'Add a thing', state: 'waiting', direction: 'Goal: a thing', answer: null, plans: [], error: null, at: 1 }]));
+
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+    const token = await tokenOf(url);
+
+    const denied = await fetch(new URL('intake/list', url), { method: 'POST', headers: { Origin: url.slice(0, -1), 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(denied.status, 403);
+
+    const listed = await intakePost(url, token, 'list', {});
+    assert.equal(listed.status, 200, JSON.stringify(listed.reply));
+    const intakes = listed.reply.intakes as { id: string; direction: string | null }[];
+    assert.deepEqual(intakes.map((x) => [x.id, x.direction]), [['w1', 'Goal: a thing']]);
+    assert.ok((listed.reply.repos as { path: string }[]).some((r) => r.path === repo));
+
+    const unknown = await intakePost(url, token, 'new', { repo: unlisted, idea: 'Nope' });
+    assert.equal(unknown.status, 409);
+    assert.ok(String(unknown.reply.reason).includes('list'), JSON.stringify(unknown.reply));
+
+    const cancelled = await intakePost(url, token, 'cancel', { id: 'w1' });
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.reply));
+    const after = await intakePost(url, token, 'list', {});
+    assert.deepEqual(after.reply.intakes, []);
+    assert.equal(existsSync(join(repo, 'plans')), false);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(repo);
+    removeDir(unlisted);
+  }
+});
+
+test('board intake restart: a daemon that starts settles the records the last one left, and a waiting direction is still listed after a second daemon starts on the same home', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const repo = makeRepo({ 'README.md': 'x\n' });
+  let child: ChildProcess | null = null;
+  let second: ChildProcess | null = null;
+  try {
+    writeRepos([{ path: repo, branch: 'other' }], home);
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(intakeFile(home), JSON.stringify([
+      { id: 'run1', repo, idea: 'Run', state: 'running', direction: null, answer: null, plans: [], error: null, at: 1 },
+      { id: 'wr1', repo, idea: 'Write', state: 'writing', direction: 'Goal: write', answer: 'yes', plans: [], error: null, at: 2 },
+      { id: 'wa1', repo, idea: 'Wait', state: 'waiting', direction: 'Goal: waits', answer: null, plans: [], error: null, at: 3 },
+    ]));
+
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+    const token = await tokenOf(url);
+    const first = await intakePost(url, token, 'list', {});
+    const recs = first.reply.intakes as { id: string; state: string; direction: string | null; error: string | null }[];
+    const run = recs.find((x) => x.id === 'run1');
+    const wr = recs.find((x) => x.id === 'wr1');
+    const wa = recs.find((x) => x.id === 'wa1');
+    assert.equal(run?.state, 'failed');
+    assert.equal(wr?.state, 'waiting');
+    assert.ok(String(wr?.error).includes('give the yes again'), JSON.stringify(wr));
+    assert.equal(wa?.state, 'waiting');
+    assert.equal(wa?.direction, 'Goal: waits');
+
+    await stopDaemon(child);
+    child = null;
+
+    const again = startDaemonCli(home, '0');
+    second = again.child;
+    const url2 = await boardUrl(again.out);
+    const token2 = await tokenOf(url2);
+    const listed = await intakePost(url2, token2, 'list', {});
+    const left = (listed.reply.intakes as { id: string; state: string; direction: string | null }[]).find((x) => x.id === 'wa1');
+    assert.equal(left?.state, 'waiting');
+    assert.equal(left?.direction, 'Goal: waits');
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    if (second !== null) await stopDaemon(second);
+    removeDir(home);
+    removeDir(repo);
+  }
+});
+
+test('board intake unreadable: a daemon whose intake.json does not read logs that the intake records were not read, still starts its board, and refuses a list with a reason that names intake.json', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const repo = makeRepo({ 'README.md': 'x\n' });
+  let child: ChildProcess | null = null;
+  try {
+    writeRepos([{ path: repo, branch: 'other' }], home);
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(intakeFile(home), '{');
+
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+    assert.ok(started.out().split('\n').some((l) => l.startsWith('intake records not read: ')), started.out());
+
+    const token = await tokenOf(url);
+    const listed = await intakePost(url, token, 'list', {});
+    assert.equal(listed.status, 409, JSON.stringify(listed.reply));
+    assert.ok(String(listed.reply.reason).includes('intake.json'), JSON.stringify(listed.reply));
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(repo);
+  }
+});
+
+test('daemon intake stop: stopping the intake server aborts the running intake session and waits until it has settled, leaving its record running for recovery', { timeout: 60000 }, async () => {
+  const home = homeDir();
+  const repo = makeRepo({ 'selfwind.config.json': '{"models":{"intake":[["haiku","low"]]}}\n' });
+  let aborted = false;
+  let markCalled: () => void = () => {};
+  const called = new Promise<void>((resolve) => { markCalled = resolve; });
+  const start = (opts: { signal?: AbortSignal }): Promise<{ ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; wallMs: number }> => {
+    markCalled();
+    return new Promise((resolve) => {
+      opts.signal?.addEventListener('abort', () => {
+        aborted = true;
+        resolve({ ok: false, text: '', timedOut: false, limited: false, resetAt: null, usage: { in: 0, out: 0, cache_read: 0, cache_write: 0 }, wallMs: 1 });
+      }, { once: true });
+    });
+  };
+  const server = intakeServer(home, { wake: () => {}, log: () => {}, start });
+  try {
+    writeRepos([{ path: repo, branch: 'other' }], home);
+    const reply = await server.handle('new', { repo, idea: 'Make it' });
+    assert.ok('intake' in reply, JSON.stringify(reply));
+    assert.equal(reply.intake.state, 'running');
+
+    await within(called, 10000, 'the intake session');
+    await within(server.stop(), 2000, 'the stop of the intake server');
+    assert.equal(aborted, true);
+    const records = JSON.parse(readFileSync(intakeFile(home), 'utf8')) as { state: string }[];
+    assert.deepEqual(records.map((x) => x.state), ['running']);
+  } finally {
+    removeDir(home);
+    removeDir(repo);
   }
 });
