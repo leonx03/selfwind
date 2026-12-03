@@ -17,7 +17,7 @@ Pinned lines: none. The fix adds a new CSS line and changes no line that an olde
 
 ```json
 [
-  {"id": "t1", "checkpoint": "c1", "title": "Space the parts of the selected plan with a 12px flex column gap", "owns": ["test/boardplanspacing.test.ts", "src/board.ts", "design/project/Board.dc.html"], "waits": [], "why": ""}
+  {"id":"t1","checkpoint":"c1","title":"Space the parts of the selected plan with a 12px flex column gap","owns":["test/boardplanspacing.test.ts","src/board.ts","design/project/Board.dc.html"],"waits":[],"why":""}
 ]
 ```
 
@@ -38,7 +38,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 
 ```json
 [
-  {"id": "c1", "title": "The selected plan panel spaces its parts", "delivers": "With a card selected, the board shows the repo path and plan id, the state, the metric boxes, the plans/<id>.md line, the checkpoint list and the plan text 12px apart, like the other panels.", "use": ["node", "--test", "--test-name-pattern", "board plan body spacing", "test/boardplanspacing.test.ts"], "status": "open", "commit": null, "evidence": null}
+  {"id":"c1","title":"The selected plan panel spaces its parts","delivers":"With a card selected, the board shows the repo path and plan id, the state, the metric boxes, the plans/<id>.md line, the checkpoint list and the plan text 12px apart, like the other panels.","use":["node","--test","--test-name-pattern","board plan body spacing","test/boardplanspacing.test.ts"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -50,7 +50,7 @@ One checkpoint, one task. The builder of `t1` writes the failing test first, see
 
 ```json
 [
-  {"id": "reproduce", "task": "t1", "claim": "The element that holds the selected plan's parts is a flex column with a 12px gap.", "test": ["node", "--test", "--test-name-pattern", "board plan body spacing", "test/boardplanspacing.test.ts"], "mutation": {"file": "src/board.ts", "intent": "Change gap: 12px to gap: 0 in the #plan-body rule, which takes the spacing away again.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+  {"id":"reproduce","task":"t1","claim":"The element that holds the selected plan's parts is a flex column with a 12px gap.","test":["node","--test","--test-name-pattern","board plan body spacing","test/boardplanspacing.test.ts"],"mutation":{"file":"src/board.ts","intent":"Change gap: 12px to gap: 0 in the #plan-body rule, which takes the spacing away again.","find":"#plan-body { display: flex; flex-direction: column; gap: 12px; }","replace":"#plan-body { display: flex; flex-direction: column; gap: 0; }"},"status":"failed","evidence":null}
 ]
 ```
 
