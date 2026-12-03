@@ -17,6 +17,7 @@ export interface BoardOptions {
   debounceMs?: number;
   tickMs?: number;
   answer?: (body: unknown) => Promise<AnswerReply>;
+  reply?: (body: unknown) => Promise<AnswerReply>;
   intake?: (action: IntakeRoute, body: unknown) => Promise<AnswerReply>;
   plan?: (repo: string | null, id: string | null) => Promise<PlanReply>;
 }
@@ -176,6 +177,9 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
 
     const answer = opts.answer;
     if (answer) routes.set('POST /answer', guarded(answer, true));
+
+    const reply = opts.reply;
+    if (reply) routes.set('POST /reply', guarded(reply, true));
 
     const intake = opts.intake;
     if (intake) {

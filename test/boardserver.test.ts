@@ -761,3 +761,27 @@ test('server close refresh: a close during a refresh starts no next one', async 
     await board.close();
   }
 });
+
+test('ticket reply route: POST /reply runs the reply handler behind the guard of the board page', async () => {
+  const bodies: unknown[] = [];
+  const board = await startBoard({
+    port: 0, page: (token) => token, fragment: async () => '',
+    reply: async (body) => { bodies.push(body); return { ok: true }; },
+  });
+  const port = Number(new URL(board.url).port);
+  const body = JSON.stringify({ repo: 'r', plan: 'p', text: 'x' });
+  try {
+    const ok = await raw(port, 'POST', '/reply', { ...good(port, board.token), 'content-length': String(Buffer.byteLength(body)) }, body);
+    assert.equal(ok.status, 200, ok.body);
+    assert.deepEqual(bodies, [JSON.parse(body)]);
+
+    const refused = await raw(port, 'POST', '/reply', { ...good(port, 'wrong'), 'content-length': String(Buffer.byteLength(body)) }, body);
+    assert.equal(refused.status, 403);
+    assert.equal(bodies.length, 1);
+
+    const get = await raw(port, 'GET', '/reply', {});
+    assert.equal(get.status, 405);
+  } finally {
+    await board.close();
+  }
+});
