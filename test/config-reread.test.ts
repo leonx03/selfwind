@@ -124,9 +124,13 @@ test('config reread: a planner that waits for a seat reads the config again, and
     const calls: Call[] = [];
     const start = fakeStart(
       calls,
-      (o) => (o.model === 'claude-fable-5-2'
-        ? reply('', { ok: false, limited: true, limitModel: true, resetAt: clock + 5000 })
-        : reply(planOne())),
+      (o, n) => {
+        // A carry that keeps the old config would ask fable again and again: stop it instead of looping.
+        if (n > 3) throw new Error('the carry asked the lead again after the wait');
+        return o.model === 'claude-fable-5-2'
+          ? reply('', { ok: false, limited: true, limitModel: true, resetAt: clock + 5000 })
+          : reply(planOne());
+      },
     );
     const { plan } = await startGoal({ root, goal: 'Add a thing' });
     const sleep = async (ms: number): Promise<void> => {
@@ -192,6 +196,45 @@ test('wait keeps tries: a wait between align tries keeps the try level, the note
     assert.equal(calls.filter((c) => c.role === 'lead').length, 3);
     if (result.state !== 'parked') return;
     assert.equal(result.questions[0].question, outOfTime(2, config.deadlines.plan).question);
+  });
+
+  // Case 3: try 0 fails the check, so not every try timed out; try 1 is limited once and then times out.
+  // The carry keeps that across the wait and parks with the no-plan question, not the out-of-time one.
+  await withRepo({}, async (root) => {
+    const clock = { now: 1000000 };
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (o, n) => (n === 1
+      ? reply(badPlan())
+      : n === 2 ? reply('', { ok: false, limited: true, resetAt: clock.now + 5000 })
+      : reply('', { ok: false, timedOut: true })));
+    const { plan } = await startGoal({ root, goal: 'Add a thing' });
+    const sleep = async (ms: number): Promise<void> => { clock.now += ms; };
+    const result = await carry({ root, planId: plan, start, seats: SEAT, config, now: () => clock.now, sleep });
+    assert.equal(result.state, 'parked');
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 3);
+    if (result.state !== 'parked') return;
+    assert.notEqual(result.questions[0].question, outOfTime(2, config.deadlines.plan).question);
+    assert.match(result.questions[0].question, /passes the check/);
+  });
+
+  // Case 4: the config that the wait reads has two tries, so the third try the wait was for is past them:
+  // no try runs, and the carry parks as after its last try.
+  await withRepo({ [CONFIG_FILE]: configFile({ planner: [['p1', 'high'], ['p2', 'high'], ['p3', 'high']] }) }, async (root) => {
+    const clock = { now: 1000000 };
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (o, n) => (n === 3
+      ? reply('', { ok: false, limited: true, resetAt: clock.now + 5000 })
+      : reply(badPlan())));
+    const { plan } = await startGoal({ root, goal: 'Add a thing' });
+    const sleep = async (ms: number): Promise<void> => {
+      clock.now += ms;
+      writeFileSync(join(root, CONFIG_FILE), configFile({ planner: [['p1', 'high'], ['p2', 'high']] }));
+    };
+    const result = await carry({ root, planId: plan, start, seats: SEAT, now: () => clock.now, sleep });
+    assert.equal(result.state, 'parked');
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 3);
+    if (result.state !== 'parked') return;
+    assert.match(result.questions[0].question, /passes the check/);
   });
 });
 
