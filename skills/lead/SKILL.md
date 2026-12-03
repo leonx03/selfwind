@@ -61,6 +61,12 @@ A step is `run` (a command as a list), `open` (a web address and the values to f
 
 A step runs in the human's own shell, where an agent's credentials can be set too. A step that reads a secret from a password manager uses the human's own login: it clears the agent's variable for that one command (for 1Password `OP_SERVICE_ACCOUNT_TOKEN`) and names the human's account. A `run` step is no shell, so a pipe or a variable needs a shell named in the command (`powershell -NoProfile -Command` on Windows, `bash -c` elsewhere). A secret already in a password manager goes from there straight into the command that needs it through that pipe, never through `ask`, an argument or a file, and the step stops before it writes anything when it read nothing; `ask` is for what no manager holds, such as a one-time code.
 
+## Images
+
+A line `Image: <full path>` in the goal, a reply or an answer names a screenshot the owner pasted. Read that file with Read before you plan.
+
+A builder reads only its brief: copy the `Image: ` line of each image a task needs into that task's `### <task id>` section. Never copy an image into the repo.
+
 ## Plan rules
 
 Never write code. Use the fewest tasks that do the job. A new plan has at most 2 checkpoints and at most 5 tasks, and `selfwind add` refuses one with more. Tasks run side by side unless `waits` says why. A plan the check rejects is your failed proof.

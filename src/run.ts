@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSession } from './adapters/claude-code.ts';
 import { actionQuestion } from './actions.ts';
+import { attachmentsDir } from './attachments.ts';
 import { addQuestions, readQuestions, writeQuestions } from './align.ts';
 import type { Role, SessionResult } from './adapters/claude-code.ts';
 import { builderBrief, fence, reviewerBrief } from './brief.ts';
@@ -30,8 +31,14 @@ import { parseActions, parsePins, parseSkipped, parseVerdict } from './verdict.t
 
 export type Start = (opts: {
   prompt: string; cwd: string; model: string; effort: string; role: Role;
-  seat: { name: string; dir: string | null }; deadlineMs: number;
+  seat: { name: string; dir: string | null }; deadlineMs: number; read?: string[];
 }) => Promise<SessionResult>;
+
+// The attachments folder of a plan, as the one folder a session of that plan may read, when it exists.
+function attachmentsRead(root: string, planId: string): string[] | undefined {
+  const dir = attachmentsDir(root, planId);
+  return existsSync(dir) ? [dir] : undefined;
+}
 
 export interface RunOpts {
   root: string; planFile: string; start?: Start; seats?: Seat[]; config?: Config;
@@ -199,6 +206,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       const r = await start({
         prompt: l.prompt, cwd: l.dir, model, effort, role: 'builder',
         seat: { name: l.seat.name, dir: l.seat.dir }, deadlineMs: move.deadlineMs,
+        read: attachmentsRead(root, planId),
       });
       return { l, at, r, model, effort };
     }));
@@ -311,6 +319,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const r = await start({
       prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff, said)}\n${shown}`,
       cwd: work, model, effort, role: 'reviewer', seat: { name: picked.seat.name, dir: picked.seat.dir }, deadlineMs,
+      read: attachmentsRead(root, planId),
     });
     pending = [];
     record(cp.id, '', 'reviewer', picked.seat, model, effort, at, r);
@@ -419,6 +428,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
           prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
+          read: attachmentsRead(root, planId),
         });
         pending = [];
         record(cp.id, '', 'lead', picked.seat, model, effort, at, r);
