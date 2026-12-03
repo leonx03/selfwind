@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
+import { failingTests } from './failing.ts';
 import { append, ledgerFile, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
 import { safePath } from './paths.ts';
@@ -143,7 +144,14 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
   }
   log(`ship ${planId} suite`);
   const suiteRun = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
-  if (suiteRun.code !== 0) return { state: 'red', output: suiteRun.output };
+  if (suiteRun.code !== 0) {
+    // A red run is proof only when the same suite on the same work tree is red again.
+    const again = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
+    if (again.code !== 0) return { state: 'red', output: `${suiteRun.output}\n${again.output}` };
+    const names = failingTests(suiteRun.output).join('; ');
+    log(`ship ${planId} flaky: ${names === '' ? 'no test named' : names}`);
+    append(ledgerFile(root), { kind: 'flaky', at: now(), plan: planId, where: 'ship', tests: names });
+  }
 
   // 5. The gate. A plan shipped before and reverted merges again only when a human says so.
   const ledgerPath = ledgerFile(root);

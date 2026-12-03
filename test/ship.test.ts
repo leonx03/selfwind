@@ -674,3 +674,39 @@ test('in place, push refused: failed at push, no shipped line, and the next call
   assert.equal(again.state, 'shipped');
   assert.equal(shippedLines(f).length, 1);
 }));
+
+// A suite red on its first run only: it leaves a file in the counter's directory and fails once.
+function flakySuite(counter: string): string[] {
+  const code = "const fs=require('node:fs');const c=process.argv[1];if(fs.existsSync(c))process.exit(0);fs.writeFileSync(c,'1');console.log('not ok 1 - the flaky one');process.exit(1)";
+  return [process.execPath, '-e', code, counter];
+}
+
+// A suite that is always red and prints its run number, taken from the counter file.
+function countingSuite(counter: string): string[] {
+  const code = "const fs=require('node:fs');const c=process.argv[1];const n=Number(fs.readFileSync(c,'utf8'))+1;fs.writeFileSync(c,String(n));console.log('run-'+n);process.exit(1)";
+  return [process.execPath, '-e', code, counter];
+}
+
+test('flaky: a ship suite red once then green merges', () => withRepo(async (f) => {
+  makeBranch(f);
+  const counter = join(f.dir, 'counter.txt');
+  const lines: string[] = [];
+  const r = await ship(opts(f, { config: cfg(flakySuite(counter)), now: () => 9000, log: (l) => lines.push(l) }));
+  assert.equal(r.state, 'shipped');
+  assert.ok(lines.includes('ship p1 flaky: the flaky one'));
+  const flaky = read(ledgerFile(f.root)).filter((e) => e.kind === 'flaky');
+  assert.deepEqual(flaky, [{ kind: 'flaky', at: 9000, plan: 'p1', where: 'ship', tests: 'the flaky one' }]);
+}));
+
+test('red twice: a ship suite red twice is red with the output of both runs', () => withRepo(async (f) => {
+  makeBranch(f);
+  const counter = join(f.dir, 'count.txt');
+  writeFileSync(counter, '0');
+  const before = mainHead(f);
+  const r = await ship(opts(f, { config: cfg(countingSuite(counter)) }));
+  assert.equal(r.state, 'red');
+  if (r.state !== 'red') return;
+  assert.ok(r.output.indexOf('run-1') >= 0);
+  assert.ok(r.output.indexOf('run-2') > r.output.indexOf('run-1'));
+  assert.equal(mainHead(f), before);
+}));
