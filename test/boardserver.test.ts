@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import { startBoard, MAX_BODY } from '../src/boardserver.ts';
-import type { BoardServer } from '../src/boardserver.ts';
+import type { BoardServer, PlanReply } from '../src/boardserver.ts';
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -413,5 +413,97 @@ test('server host: a request under another host name is refused on every route',
     assert.equal(root.body, `<p>${board.token}</p>`);
   } finally {
     await board.close();
+  }
+});
+
+test('server plan: GET /plan hands repo and id to the plan handler and sends its status, with HTML only for 200 and plain text for a refusal', async () => {
+  const seen: Array<[string | null, string | null]> = [];
+  let reply: PlanReply = { status: 200, body: '<p>x</p>' };
+  let fail = false;
+  let fragments = 0;
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: () => '',
+    fragment: async () => { fragments++; return 'f'; },
+    plan: async (repo, id) => {
+      seen.push([repo, id]);
+      if (fail) throw new Error('plan failed');
+      return reply;
+    },
+  });
+  const port = Number(new URL(board.url).port);
+  let s: Opened | undefined;
+  try {
+    const ok = await fetch(`${board.url}plan?repo=C%3A%5Cr&id=0001-a`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(ok.headers.get('cache-control'), 'no-store');
+    assert.equal(await ok.text(), '<p>x</p>');
+    assert.deepEqual(seen[0], ['C:\\r', '0001-a']);
+
+    assert.equal(await (await fetch(`${board.url}plan`)).status, 200);
+    assert.deepEqual(seen[1], [null, null]);
+
+    reply = { status: 404, body: 'not on the repo list: x' };
+    const no = await fetch(`${board.url}plan?repo=x&id=0001-a`);
+    assert.equal(no.status, 404);
+    assert.equal(no.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(no.headers.get('cache-control'), 'no-store');
+    assert.equal(await no.text(), 'not on the repo list: x');
+
+    fail = true;
+    const boom = await fetch(`${board.url}plan?repo=x&id=0001-a`);
+    assert.equal(boom.status, 500);
+    assert.equal(boom.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(boom.headers.get('cache-control'), 'no-store');
+    assert.equal(await boom.text(), 'plan failed');
+    fail = false;
+
+    const post = await fetch(`${board.url}plan`, { method: 'POST' });
+    assert.equal(post.status, 405);
+    assert.equal(post.headers.get('cache-control'), 'no-store');
+    assert.equal(await post.text(), 'method not allowed');
+
+    const count = seen.length;
+    const evil = await raw(port, 'GET', '/plan?repo=x&id=0001-a', { host: `evil.example:${port}` });
+    assert.equal(evil.status, 403);
+    assert.equal(evil.headers['cache-control'], 'no-store');
+    assert.equal(evil.body, 'forbidden: unknown host');
+    assert.equal(seen.length, count);
+
+    // The body is never sent: the reply must still come, and it must not wait for one.
+    reply = { status: 200, body: '<p>held</p>' };
+    const held = httpRequest({ host: '127.0.0.1', port, method: 'GET', path: '/plan?repo=r&id=i', headers: { host: `127.0.0.1:${port}`, 'content-length': '10' } });
+    held.on('error', () => { /* destroyed below */ });
+    held.flushHeaders();
+    const heldStatus = await Promise.race([
+      new Promise<number>((resolve) => { held.on('response', (res) => { res.resume(); resolve(res.statusCode ?? 0); }); }),
+      pause(3000).then(() => -1),
+    ]);
+    held.destroy();
+    assert.equal(heldStatus, 200);
+
+    // A reply of GET /plan does not refresh the open event streams.
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'f');
+    const frozen = fragments;
+    reply = { status: 200, body: '<p>y</p>' };
+    const fresh = await fetch(`${board.url}plan?repo=r&id=i`);
+    assert.equal(fresh.status, 200);
+    await fresh.text();
+    assert.equal(await s.next(1000), null);
+    await pause(600);
+    assert.equal(fragments, frozen);
+  } finally {
+    s?.abort();
+    await board.close();
+  }
+
+  const plain = await startBoard({ port: 0, page: () => '', fragment: async () => '' });
+  try {
+    const r = await fetch(`${plain.url}plan`);
+    assert.equal(r.status, 404);
+    await r.text();
+  } finally {
+    await plain.close();
   }
 });

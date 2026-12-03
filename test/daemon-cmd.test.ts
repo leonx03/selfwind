@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { branchOf, logFile, runQueue } from '../src/cmd/daemon.ts';
+import { append, ledgerFile, read, summary } from '../src/ledger.ts';
+import type { Session } from '../src/ledger.ts';
 import { claim, endpointName, knock } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
 import { writeRepos } from '../src/repos.ts';
@@ -783,5 +785,61 @@ test('board answer entry: an answer posted as the board page posts it is written
         }
       }
     }
+  }
+});
+
+test('board plan entry: through the daemon, GET /plan gives the ledger numbers and the escaped plan of a listed plan, the goal without numbers, and refuses an unlisted repo and a bad id', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const a = makeRepo({ 'plans/0001-a.md': planFor('t1').replace('Test goal.', 'Ship <b>it</b> & more.'), 'plans/0002-b.goal.txt': 'Make <i>this</i>.\n' });
+  const unlisted = mkdtempSync(join(tmpdir(), 'selfwind-daemon-unlisted-'));
+  let child: ChildProcess | null = null;
+  try {
+    writeRepos([{ path: a, branch: 'other' }], home);
+    const session = (plan: string, tokens: number, at: number): Session => ({
+      kind: 'session', at, plan, checkpoint: 'c1', task: 't1', role: 'builder', seat: 'seat', model: 'haiku', effort: 'low',
+      in: tokens, out: 0, cache_read: 0, cache_write: 0, wall_ms: 1000, outcome: 'ok',
+    });
+    const ledger = ledgerFile(a);
+    append(ledger, session('0001-a', 1200, 1));
+    append(ledger, session('0001-a', 3400, 2));
+    append(ledger, { kind: 'touch', at: 3, plan: '0001-a', what: 'answer q1' });
+    append(ledger, session('0009-z', 999, 4));
+    const s = summary(read(ledger), '0001-a');
+
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+
+    const planRes = await fetch(`${url}plan?repo=${encodeURIComponent(a)}&id=0001-a`);
+    const planBody = await planRes.text();
+    assert.equal(planRes.status, 200, planBody);
+    assert.ok((planRes.headers.get('content-type') ?? '').includes('text/html'));
+    assert.ok(planBody.includes('<h2 class="plan-title">Plan t1</h2>'), planBody);
+    assert.ok(planBody.includes('Ready'), planBody);
+    assert.ok(planBody.includes(`data-num="tokens">${s.tokens.toLocaleString('en-US')}<`), planBody);
+    assert.ok(planBody.includes(`data-num="sessions">${s.sessions}<`), planBody);
+    assert.ok(planBody.includes(`data-num="touches">${s.touches}<`), planBody);
+    assert.ok(planBody.includes('<p>Ship &lt;b&gt;it&lt;/b&gt; &amp; more.</p>'), planBody);
+    assert.equal(planBody.includes('<b>'), false, planBody);
+
+    const goalRes = await fetch(`${url}plan?repo=${encodeURIComponent(a)}&id=0002-b`);
+    const goalBody = await goalRes.text();
+    assert.equal(goalRes.status, 200, goalBody);
+    assert.ok(goalBody.includes('Make &lt;i&gt;this&lt;/i&gt;.'), goalBody);
+    assert.ok(goalBody.includes('No numbers yet'), goalBody);
+    assert.equal(goalBody.includes('data-num'), false, goalBody);
+
+    const unlistedRes = await fetch(`${url}plan?repo=${encodeURIComponent(unlisted)}&id=0001-a`);
+    assert.equal(unlistedRes.status, 404);
+    assert.ok((await unlistedRes.text()).startsWith('not on the repo list: '));
+
+    const badRes = await fetch(`${url}plan?repo=${encodeURIComponent(a)}&id=..%2Fx`);
+    assert.equal(badRes.status, 400);
+    assert.equal(await badRes.text(), 'invalid plan id: ../x');
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(a);
+    removeDir(unlisted);
   }
 });
