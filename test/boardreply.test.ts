@@ -120,6 +120,7 @@ test('ticket reply board: a reply on a Ready goal is kept and wakes the daemon o
 
 test('ticket reply refused: a wrong shape, a bad id, an unreadable repo list, an unlisted repo, an unknown plan, a blank text and a Shipped plan are refused, nothing is written and nothing wakes', async () => {
   const { home, repo } = world();
+  const other = fresh('sw-reply-other-');
   try {
     writeFileSync(join(repo, 'plans', 'g-goal.goal.txt'), 'Do a goal.\n');
     writeFileSync(join(repo, 'plans', 's-done.md'), planText(true, 'a'.repeat(40)));
@@ -137,7 +138,7 @@ test('ticket reply refused: a wrong shape, a bad id, an unreadable repo list, an
       ['an extra key', { ...good, extra: 1 }, shape],
       ['a number text', { ...good, text: 3 }, shape],
       ['a bad id', { ...good, plan: 'Bad' }, 'invalid plan id: Bad'],
-      ['an unlisted repo', { ...good, repo: fresh('sw-reply-other-') }, /^not on the repo list: /],
+      ['an unlisted repo', { ...good, repo: other }, /^not on the repo list: /],
       ['an unknown plan', { ...good, plan: 'nope' }, 'not on the board: nope'],
       ['a blank text', { ...good, text: '  ' }, 'a reply needs a text'],
       ['a shipped plan', { repo, plan: 's-done', text: 'late' }, 's-done has shipped: a reply reaches no lead'],
@@ -155,26 +156,18 @@ test('ticket reply refused: a wrong shape, a bad id, an unreadable repo list, an
     assert.equal(read(ledgerFile(repo)).length, ledgerBefore);
     assert.equal(wakes, 0);
     assert.equal(readRepos(home).length, 1);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
 
-test('ticket reply refused: a repo list that is not JSON gives a reason that names the list', async () => {
-  const home = fresh('sw-reply-badlist-');
-  try {
-    const repo = fresh('sw-reply-badrepo-');
-    writeRepos([{ path: repo, branch: 'main' }], home);
-    const file = join(home, '.selfwind', 'repos.json');
-    writeFileSync(file, 'not json');
-    let wakes = 0;
-    const r = await boardReply(home, { repo, plan: 'g-goal', text: 'x' }, () => { wakes++; }, () => 1);
-    assert.equal(r.ok, false);
-    if (!r.ok) assert.ok(r.reason.startsWith('cannot read the repo list: '), r.reason);
+    // A repo list that is not JSON.
+    writeFileSync(join(home, '.selfwind', 'repos.json'), 'not json');
+    const broken = await boardReply(home, good, wake, () => 1);
+    assert.equal(broken.ok, false);
+    if (!broken.ok) assert.ok(broken.reason.startsWith('cannot read the repo list: '), broken.reason);
     assert.equal(wakes, 0);
-    rmSync(repo, { recursive: true, force: true });
+    assert.equal(read(ledgerFile(repo)).length, ledgerBefore);
+    assert.equal(existsSync(join(repo, repliesFile('g-goal'))), false);
   } finally {
     rmSync(home, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
   }
 });
