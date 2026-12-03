@@ -614,7 +614,7 @@ test('board panel', () => {
   assert.ok(page.includes([
     '<div class="view">',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
-    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>',
+    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>',
     '</div>',
   ].join('\n')));
 
@@ -895,7 +895,7 @@ test('board pill script', () => {
 
 test('board below', () => {
   const page = pageHtml('tok');
-  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>'));
+  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>'));
 
   const r = boardRig();
   const a = cardA();
