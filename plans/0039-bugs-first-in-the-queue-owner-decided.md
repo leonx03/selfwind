@@ -272,3 +272,7 @@ Left out on purpose, with the reason:
 - `selfwind status --all` keeps its lines as they are. It already lists high plans first through `statusOf`, but it shows no mark. The goal named `selfwind status` and the board.
 - The board's title of a bug goal without a plan is still cut at its first `: `. `titleOf` is pinned, and the goal did not ask about it.
 - A priority cannot be set on a plan that already exists, or through `selfwind add`. The goal did not ask for that.
+
+## Replaced
+
+- priority-board, replaced by 0042-bug-the-board-page-does-not-follow-the: A board card shows the bug mark and the priority as a coral chip after the id in its meta row, with · in place of the comma.

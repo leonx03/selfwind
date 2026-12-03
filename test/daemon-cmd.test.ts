@@ -883,7 +883,8 @@ test('board seats entry: through the real daemon, the board shows a seat as self
     assert.ok(betaLine.includes('0 tokens in window'), cli.stdout);
 
     const board = await (await fetch(new URL('board', url))).text();
-    assert.ok(board.includes(`<span class="pct">${P}%</span> of the week, resets ${R}`), board);
+    assert.ok(board.includes(`<span class="seat-week">week ${P}%</span>`), board);
+    assert.ok(board.includes(escapeHtml(`week resets ${R}`)), board);
     assert.ok(board.includes('5h reset since'), board);
     const start = board.indexOf('data-seat="beta"');
     assert.ok(start >= 0, board);
