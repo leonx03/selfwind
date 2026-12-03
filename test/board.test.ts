@@ -405,6 +405,24 @@ function boardRig(): any {
   const panelHandlers: Record<string, (e: any) => void> = {};
   panel.addEventListener = (type: string, f: (e: any) => void) => { panelHandlers[type] = f; };
   const planBody = fakeNode();
+  // The panel's body: its forms and its toggles are found by selector, and a body names its toggles by data-keep.
+  const planForms: any[] = [];
+  planBody.querySelector = (sel: string) => (sel === 'form:not([hidden])' ? planForms.find((f) => !f.hidden) ?? null : null);
+  planBody.details = [] as any[];
+  planBody.querySelectorAll = (sel: string) => (sel === 'details[data-keep]' ? planBody.details : []);
+  let planHtml = '';
+  Object.defineProperty(planBody, 'innerHTML', {
+    get: () => planHtml,
+    set: (v: string) => {
+      planHtml = v;
+      planBody.details = [...v.matchAll(/data-keep="(\w+)"/g)].map((m) => {
+        const d = fakeNode({ 'data-keep': m[1] });
+        d.open = false;
+        return d;
+      });
+    },
+    configurable: true,
+  });
   const offline = fakeNode();
   offline.hidden = true;
   const said = fakeNode();
@@ -476,11 +494,11 @@ function boardRig(): any {
   vm.runInNewContext(m[1], context);
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
-    handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
+    handlers, sources, posts, state, cards, panel, panelHandlers, planBody, planForms, plans, heldPlans, timers,
     newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
     run: context as any,
-    clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
-    submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
+    clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, '[data-repo]': card, 'article.card': card })),
+    submitOn: () => fakeEvent(within({ '[data-question]': dd, '[data-repo]': card, 'article.card': card })),
   };
 }
 
@@ -1710,4 +1728,83 @@ test('compact card: the meta row shows the number with the id in its title, and 
     questions: [{ id: 'park-c1', question: 'Parked.', recommendation: 'Look.', answer: null, asked_at: 0, answered_at: null }],
   });
   assert.ok(boardHtml(data(repos, [parked]), null).includes('<span class="badge">review failed</span>'));
+});
+
+test('glance script: a refresh keeps the toggles the owner opened', async () => {
+  const r = boardRig();
+  const c1 = cardB();
+  r.cards.push(c1);
+  r.state.plan = { ok: true, body: '<details class="plan-text" data-keep="plan"><summary>Show plan</summary></details>' };
+  r.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  await settle();
+  assert.equal(r.planBody.details.length, 1);
+  assert.equal(r.planBody.details[0].open, false);
+
+  r.planBody.details[0].open = true;
+  r.state.plan = { ok: true, body: '<details class="plan-text" data-keep="plan"><summary>Show plan</summary><div class="md">new</div></details>' };
+  r.timers[0].f();
+  await settle();
+  assert.equal(r.planBody.details.length, 1);
+  assert.equal(r.planBody.details[0].open, true);
+
+  const c2 = cardA();
+  r.cards.push(c2);
+  r.handlers.click(fakeEvent(within({ 'article.card': c2 })));
+  await settle();
+  assert.equal(r.planBody.details[0].open, false);
+});
+
+test('glance script: an answer from the panel posts with the plan\'s repo and id', async () => {
+  const r = boardRig();
+  const holder = fakeNode({ 'data-repo': 'C:\r', 'data-id': '0001-a' });
+  r.state.reply = { ok: true, said: 'answered 0001-a q1', steps: [] };
+  r.panelHandlers.click(fakeEvent(within({ 'button[data-act]': r.follow, '[data-question]': r.dd, '[data-repo]': holder })));
+  assert.equal(r.posts.length, 1);
+  assert.equal(r.posts[0].url, '/answer');
+  assert.equal(r.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(r.posts[0].init.body), { repo: 'C:\r', plan: '0001-a', question: 'q1', accept: true });
+
+  const c1 = cardA();
+  r.cards.push(c1);
+  r.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  await settle();
+  const before = r.plans.length;
+  r.form.hidden = false;
+  r.planForms.push(r.form);
+  r.timers[0].f();
+  assert.equal(r.plans.length, before);
+});
+
+test('glance script: the panel form opens, cancels, sends text and reloads the panel', async () => {
+  const r = boardRig();
+  const c1 = cardB();
+  r.cards.push(c1);
+  r.state.plan = { ok: true, body: '<p>B</p>' };
+  r.handlers.click(fakeEvent(within({ 'article.card': c1 })));
+  await settle();
+  const holder = fakeNode({ 'data-repo': 'C:\r', 'data-id': '0002-b' });
+  r.planForms.push(r.form);
+  const click = (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': r.dd, '[data-repo]': holder }));
+
+  r.panelHandlers.click(click(r.open));
+  assert.equal(r.form.hidden, false);
+  assert.equal(r.textarea.focusCalls, 1);
+
+  r.panelHandlers.click(click(r.cancel));
+  assert.equal(r.form.hidden, true);
+  assert.equal(r.textarea.value, '');
+
+  r.form.hidden = false;
+  r.textarea.value = 'Use left';
+  r.state.reply = { ok: true, said: 'answered 0002-b q1', steps: [] };
+  const plansBefore = r.plans.length;
+  const submit = fakeEvent(within({ '[data-question]': r.dd, '[data-repo]': holder }));
+  r.panelHandlers.submit(submit);
+  assert.equal(submit.calls, 1);
+  assert.equal(r.posts.length, 1);
+  assert.equal(r.posts[0].init.headers['X-Selfwind-Token'], 'tok');
+  assert.deepEqual(JSON.parse(r.posts[0].init.body), { repo: 'C:\r', plan: '0002-b', question: 'q1', text: 'Use left' });
+  await settle();
+  assert.equal(r.plans.length, plansBefore + 1);
+  assert.equal(r.plans[r.plans.length - 1].url, `/plan?repo=${encodeURIComponent('C:\\r')}&id=0002-b`);
 });
