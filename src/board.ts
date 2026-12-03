@@ -584,7 +584,7 @@ const SCRIPT = [
   "    intakeIdea.value = '';",
   '    intakeRefused.hidden = true;',
   '    showSection();',
-  '    listIntakes();',
+  '    intakes();',
   '  }, function () {',
   "    intakeRefused.textContent = 'The board cannot reach the daemon.';",
   '    intakeRefused.hidden = false;',

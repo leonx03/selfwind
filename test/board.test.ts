@@ -909,13 +909,60 @@ test('board intake script', async () => {
   await settle();
   assert.equal(line.textContent, 'The board cannot reach the daemon.');
   r.state.intakeReject = false;
+  assert.deepEqual(JSON.parse(posted('/intake/cancel')[0].init.body), { id: 'b2' });
 
   // Cancel on a waiting record posts its id; a started intake names its plans.
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'started', plans: ['0040-a', '0041-b'] })] };
   r.run.listIntakes();
   await settle();
   assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Started 0040-a, 0041-b: the new cards are in Ready.'));
-  assert.ok(btn(r.intakeList.kids[0], 'Dismiss'));
+  const dismissBefore = posted('/intake/cancel').length;
+  btn(r.intakeList.kids[0], 'Dismiss').listeners.click({});
+  await settle();
+  const dismissed = posted('/intake/cancel');
+  assert.equal(dismissed.length, dismissBefore + 1);
+  assert.deepEqual(JSON.parse(dismissed[dismissed.length - 1].init.body), { id: 'b2' });
+
+  // A waiting intake's Cancel posts its id to cancel.
+  const repoOf = [{ path: 'C:\\r', name: 'r' }];
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'e5', state: 'waiting', direction: 'Goal: q' })] };
+  r.run.listIntakes();
+  await settle();
+  const cancelBefore = posted('/intake/cancel').length;
+  btn(r.intakeList.kids[0], 'Cancel').listeners.click({});
+  await settle();
+  const cancelled = posted('/intake/cancel');
+  assert.equal(cancelled.length, cancelBefore + 1);
+  assert.deepEqual(JSON.parse(cancelled[cancelled.length - 1].init.body), { id: 'e5' });
+
+  // While a correction is open, a list that arrives is kept; Cancel on the correction draws the newest one.
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'h8', state: 'waiting', direction: 'Goal: one' })] };
+  r.run.listIntakes();
+  await settle();
+  const open = r.intakeList.kids[0];
+  btn(open, 'Correct it').listeners.click({});
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'h8', state: 'waiting', direction: 'Goal: two' })] };
+  r.run.listIntakes();
+  await settle();
+  assert.equal(r.intakeList.kids[0], open);
+  assert.equal(open.kids.find((k: any) => k.className === 'direction').textContent, 'Goal: one');
+  const openCorrect = open.kids.find((k: any) => k.className === 'correct');
+  assert.equal(openCorrect.hidden, false);
+  btn(openCorrect, 'Cancel').listeners.click({});
+  assert.equal(r.intakeList.kids[0].kids.find((k: any) => k.className === 'direction').textContent, 'Goal: two');
+
+  // A writing intake shows its line; with the form shut, the section shows while a record exists and hides with none.
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'g7', state: 'writing' })] };
+  r.run.listIntakes();
+  await settle();
+  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Writing the goals…'));
+  assert.equal(r.intakeForm.hidden, true);
+  assert.equal(r.intakeSection.hidden, false);
+  r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  assert.equal(r.intakeList.kids.length, 0);
+  assert.equal(r.intakeSection.hidden, true);
 });
 
 test('board intake poll', async () => {
