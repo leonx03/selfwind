@@ -14,7 +14,7 @@ import { loadPlan } from '../plan.ts';
 import { buildBegun, reviewPlan } from '../planreview.ts';
 import { runPlan, skillBody } from '../run.ts';
 import type { Start } from '../run.ts';
-import { loadSeats, pickSeat, seatFile } from '../seats.ts';
+import { limitLine, loadSeats, pickModel, seatFile } from '../seats.ts';
 import type { Seat } from '../seats.ts';
 import { handOver, readyLine } from '../signal.ts';
 import { git } from '../tree.ts';
@@ -24,7 +24,6 @@ export const summary = 'start "<goal>": write a goal down for the queue';
 
 const USAGE = 'usage: selfwind start "<goal>"';
 const PLAN_ID = /^[a-z0-9][a-z0-9.-]*$/;
-const HOUR_MS = 60 * 60 * 1000;
 const SLUG_MAX = 40;
 const NO_PLAN: Asked = {
   id: 'no-plan',
@@ -152,26 +151,29 @@ async function align(root: string, planId: string, d: Resolved, ledger: string):
   const tries = Math.max(2, planners.length);
   let everyTimeout = true;
   for (let level = 0; level < tries; level++) {
+    const own = Math.min(level, planners.length - 1);
     const [model, effort] = planners[Math.min(level, planners.length - 1)];
     const prompt = note === null ? base : `${base}\n## Last attempt\n\n${fence(note)}`;
     let r: SessionResult;
     for (;;) {
-      let picked = pickSeat(d.seats, read(ledger), d.now(), d.config.window_ms);
+      let picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, planners, own);
       while (!('seat' in picked)) {
         await d.sleep(Math.max(0, picked.waitUntil - d.now()));
-        picked = pickSeat(d.seats, read(ledger), d.now(), d.config.window_ms);
+        picked = pickModel(d.seats, read(ledger), d.now(), d.config.window_ms, planners, own);
       }
       const seat = picked.seat;
+      const [runModel, runEffort] = planners[picked.level];
+      if (picked.level !== own) d.log(`align limit ${model}: next model ${runModel}`);
       d.log(`align level ${level}`);
       const at = d.now();
-      r = await d.start({ prompt, cwd: root, model, effort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: d.config.deadlines.plan });
+      r = await d.start({ prompt, cwd: root, model: runModel, effort: runEffort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: d.config.deadlines.plan });
       const u = r.usage;
       append(ledger, {
-        kind: 'session', at, plan: planId, checkpoint: '', task: '', role: 'lead', seat: seat.name, model, effort,
+        kind: 'session', at, plan: planId, checkpoint: '', task: '', role: 'lead', seat: seat.name, model: runModel, effort: runEffort,
         in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       });
       if (!r.limited) break;
-      append(ledger, { kind: 'limit', at: d.now(), seat: seat.name, until: r.resetAt ?? d.now() + HOUR_MS });
+      append(ledger, limitLine(seat.name, runModel, r, d.now()));
     }
     if (outcomeOf(r) !== 'timeout') everyTimeout = false;
 
