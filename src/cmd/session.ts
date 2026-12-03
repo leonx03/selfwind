@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { startSession } from '../adapters/claude-code.ts';
 import type { Role } from '../adapters/claude-code.ts';
 import { append, ledgerFile, read } from '../ledger.ts';
-import { loadSeats, pickSeat, seatFile, WINDOW_MS } from '../seats.ts';
+import { limitLine, loadSeats, pickSeat, seatFile, WINDOW_MS } from '../seats.ts';
 
 export const summary = 'session: run one session on a picked seat and log it (--role, --prompt)';
 
@@ -13,7 +13,6 @@ const EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL_RE = /^[A-Za-z0-9._[\]-]+$/;
 const DEFAULT_DEADLINE = 600000;
 const MAX_DEADLINE = 2147483647;
-const HOUR_MS = 60 * 60 * 1000;
 
 interface Opts { role: Role; prompt: string; model: string; effort: string; deadline: number; bin: string[] | undefined }
 
@@ -71,7 +70,7 @@ export async function main(args: string[]): Promise<number> {
   if (errors.length > 0) return fail(errors, 1);
 
   const ledger = ledgerFile(process.cwd());
-  const picked = pickSeat(seats, read(ledger), Date.now(), WINDOW_MS);
+  const picked = pickSeat(seats, read(ledger), Date.now(), WINDOW_MS, o.model);
   if ('waitUntil' in picked) {
     return fail([`every seat is limited until ${new Date(picked.waitUntil).toISOString()}`], 1);
   }
@@ -98,7 +97,7 @@ export async function main(args: string[]): Promise<number> {
   };
   append(ledger, sessionLine);
   if (result.limited) {
-    append(ledger, { kind: 'limit', at: Date.now(), seat: seat.name, until: result.resetAt ?? Date.now() + HOUR_MS });
+    append(ledger, limitLine(seat.name, o.model, result, Date.now()));
   }
 
   process.stdout.write(result.text.endsWith('\n') ? result.text : `${result.text}\n`);

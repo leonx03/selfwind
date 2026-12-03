@@ -14,7 +14,7 @@ import { append, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
 import { skillBody } from './run.ts';
 import type { Start } from './run.ts';
-import { pickSeat } from './seats.ts';
+import { limitLine, pickModel } from './seats.ts';
 import type { Seat } from './seats.ts';
 import { branchName, git } from './tree.ts';
 import { parseVerdict } from './verdict.ts';
@@ -27,7 +27,6 @@ export interface ReviewOpts {
 }
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const HOUR_MS = 60 * 60 * 1000;
 const FILES_MAX = 200000;
 const UNREADABLE = 'unreadable verdict';
 
@@ -56,16 +55,26 @@ function outcomeOf(r: SessionResult): 'ok' | 'error' | 'timeout' | 'limited' {
   return r.limited ? 'limited' : r.timedOut ? 'timeout' : r.ok ? 'ok' : 'error';
 }
 
-// One session on the seat with the least use, written to the ledger under the role `as`.
-// A limited session writes its limit line and is asked again.
-async function session(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: string, model: string, effort: string): Promise<SessionResult> {
+// One session on the first model from `from` that has a free seat, written to the ledger under the role `as`.
+// It gives the result and the level that ran. A limited session writes its limit line and picks again from `from`.
+async function session(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: string, pairs: [string, string][], from: number): Promise<{ r: SessionResult; level: number }> {
+  const ran = { level: from };
+  const r = await sessionRun(o, as, prompt, pairs, from, ran);
+  return { r, level: ran.level };
+}
+
+// The loop of session: `ran` takes the level of the session that gives the result.
+async function sessionRun(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: string, pairs: [string, string][], from: number, ran: { level: number }): Promise<SessionResult> {
   for (;;) {
-    let picked = pickSeat(o.seats, read(o.ledger), o.now(), o.config.window_ms);
+    let picked = pickModel(o.seats, read(o.ledger), o.now(), o.config.window_ms, pairs, from);
     while (!('seat' in picked)) {
       await o.sleep(Math.max(0, picked.waitUntil - o.now()));
-      picked = pickSeat(o.seats, read(o.ledger), o.now(), o.config.window_ms);
+      picked = pickModel(o.seats, read(o.ledger), o.now(), o.config.window_ms, pairs, from);
     }
     const seat = picked.seat;
+    const level = picked.level;
+    ran.level = level;
+    const [model, effort] = pairs[level];
     const at = o.now();
     const r = await o.start({
       prompt, cwd: o.root, model, effort, role: as === 'lead' ? 'lead' : 'reviewer',
@@ -78,7 +87,7 @@ async function session(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
     });
     if (!r.limited) return r;
-    append(o.ledger, { kind: 'limit', at: o.now(), seat: seat.name, until: r.resetAt ?? o.now() + HOUR_MS });
+    append(o.ledger, limitLine(seat.name, model, r, o.now()));
   }
 }
 
@@ -87,10 +96,11 @@ async function session(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
 async function rewrite(o: ReviewOpts, planFile: string, text: string, reasons: string[]): Promise<boolean> {
   const prompt = `${skillBody('lead')}\n\n${planFixBrief(text, reasons)}`;
   const planners = modelsOf(o.config, 'planner');
-  for (let level = 0; level < planners.length; level++) {
-    const [model, effort] = planners[level];
+  let level = 0;
+  while (level < planners.length) {
     o.log(`plan fix level ${level}`);
-    const r = await session(o, 'lead', prompt, model, effort);
+    const { r, level: ran } = await session(o, 'lead', prompt, planners, level);
+    level = ran + 1;
     if (!r.ok) continue;
     const got = readReply(r.text, true);
     if (got.kind !== 'plan') continue;
@@ -161,7 +171,7 @@ export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
   const owned = ownedFiles(o.root, text);
   o.log(`plan review round 1: files shown ${owned.shown.length}, not there yet ${owned.fresh.length}, not shown ${owned.left.length}`);
   const shown = filesSection(owned, 'The files the tasks own, as they stand before the build.', 'Not there yet');
-  const r = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}\n${shown}`, model, effort);
+  const { r } = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}\n${shown}`, modelsOf(o.config, 'reviewer'), 0);
   const verdict = r.ok ? parseVerdict(r.text) : null;
   if (verdict !== null && verdict.pass) {
     o.log('plan review passed');
