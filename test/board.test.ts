@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import vm from 'node:vm';
-import { boardData, boardHtml, cardsOf, escapeHtml, pageHtml, progressOf, seatsHtml, titleOf } from '../src/board.ts';
+import { boardData, boardHtml, cardsOf, escapeHtml, pageHtml, progressOf, progressOfAsync, seatsHtml, titleOf } from '../src/board.ts';
 import type { BoardData, BoardRepo, Card } from '../src/board.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import type { Held } from '../src/endpoint.ts';
@@ -1605,5 +1605,50 @@ test('board knock waits about 300 ms for a silent builder', async () => {
   } finally {
     if (close !== null) await close();
     for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('board knock runs alongside the repo reads', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'selfwind-board-alongside-home-'));
+  const r = makeRepo();
+  let close: (() => Promise<void>) | null = null;
+  try {
+    mkdirSync(join(r, 'plans'), { recursive: true });
+    writeFileSync(join(r, goalFile('0001-a')), 'Fix the first thing.');
+    writeRepos([{ path: r, branch: git(r, ['symbolic-ref', '--short', 'HEAD']).trim() }], home);
+    close = await silent(endpointName(home, 'worker'));
+    const spy = mock.method(childProcess, 'execFile');
+    syncBuiltinESMExports();
+    const started = Date.now();
+    let firstGit = -1;
+    try {
+      const before = spy.mock.callCount();
+      const pending = boardData(home);
+      // the repo reads start at once, not after the 300 ms the silent builder takes
+      const timer = setInterval(() => {
+        if (firstGit < 0 && spy.mock.callCount() > before) firstGit = Date.now() - started;
+      }, 1);
+      await pending;
+      clearInterval(timer);
+      if (firstGit < 0 && spy.mock.callCount() > before) firstGit = 0;
+    } finally {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.ok(firstGit >= 0 && firstGit < 150, `the first git call came after ${firstGit} ms`);
+  } finally {
+    if (close !== null) await close();
+    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('board progress of a branch that cannot be read is null', async () => {
+  const r = makeRepo();
+  try {
+    assert.equal(await progressOfAsync(r, '0001-a'), null);
+    git(r, ['branch', 'selfwind/0001-a']);
+    assert.equal(await progressOfAsync(r, '0001-a'), null);
+  } finally {
+    rmSync(r, { recursive: true, force: true });
   }
 });
