@@ -119,14 +119,8 @@ test('board lanes', () => {
   assert.ok(sections[2].includes('<p class="note">branch</p>'));
   assert.ok(sections[2].includes('<span class="count">1</span>'));
 
-  assert.ok(html.startsWith('<header class="top"><span class="dot"></span> <span>daemon: running</span> <span>builder: building, C:\\r b0001 pid 9</span></header>'));
+  assert.ok(html.startsWith('<p data-pill hidden>daemon running · build 1/1</p>'));
   assert.ok(html.includes('<nav class="repos" aria-label="Repos"><a href="/" aria-current="page">All repos</a><a href="/?repo=%2Fr%2Falpha" title="/r/alpha">alpha</a><a href="/?repo=%2Fr%2Fbeta" title="/r/beta">beta</a></nav>'));
-  assert.ok(html.includes('daemon: running'));
-  assert.ok(html.includes('builder: building, C:\\r b0001 pid 9'));
-  assert.ok(boardHtml(data(repos, [], null), null).includes('builder: idle'));
-  const none = boardHtml(data(repos, [], ''), null);
-  assert.ok(none.includes('builder: building'));
-  assert.equal(none.includes('builder: building,'), false);
 
   const withProblem = boardHtml(data([{ path: '/r/beta', name: 'beta', problem: 'cannot read: x' }], []), null);
   assert.ok(withProblem.includes('<p class="problem">beta: cannot read: x</p>'));
@@ -192,6 +186,10 @@ test('board title', () => {
     writeFileSync(join(dir, 'plans', '0003-c.goal.txt'), 'Fix  the\n  page. Then: more');
     writeFileSync(join(dir, 'plans', '0004-d.goal.txt'), 'a'.repeat(200));
     writeFileSync(join(dir, 'plans', '0006-f.md'), '# Plain title\n\nText.\n');
+    writeFileSync(join(dir, 'plans', '0007-g.md'), '# Bug: the cause\n\nText.\n');
+    writeFileSync(join(dir, 'plans', '0008-h.goal.txt'), 'Bug: cards read Bug: only. Then more');
+    assert.equal(titleOf(dir, '0007-g'), 'The cause');
+    assert.equal(titleOf(dir, '0008-h'), 'Cards read Bug');
     assert.equal(titleOf(dir, '0006-f'), 'Plain title');
     assert.equal(titleOf(dir, '0001-a'), 'the queue');
     assert.equal(titleOf(dir, '0002-b'), 'Board part 1 of 5, the page (issue #57)');
@@ -391,13 +389,14 @@ function boardRig(): any {
   dd.querySelector = (sel: string) => ({ form, textarea, '.refused': refused } as Record<string, unknown>)[sel] ?? null;
   dd.querySelectorAll = (sel: string) => (sel === 'button' ? buttons : []);
   const board = fakeNode();
-  board.querySelector = (sel: string) => (sel === 'form:not([hidden])' && !form.hidden ? form : null);
+  const pillNode = fakeNode();
+  board.querySelector = (sel: string) => (sel === '[data-pill]' ? pillNode : (sel === 'form:not([hidden])' && !form.hidden ? form : null));
   const handlers: Record<string, (e: any) => void> = {};
   board.addEventListener = (type: string, f: (e: any) => void) => { handlers[type] = f; };
   const cards: any[] = [];
   board.querySelectorAll = (sel: string) => (sel === 'article.card' ? cards : []);
   const panel = fakeNode();
-  panel.hidden = true;
+  panel.hidden = false;
   const panelHandlers: Record<string, (e: any) => void> = {};
   panel.addEventListener = (type: string, f: (e: any) => void) => { panelHandlers[type] = f; };
   const planBody = fakeNode();
@@ -417,8 +416,12 @@ function boardRig(): any {
   intakeForm.querySelector = (sel: string) => ({ select: intakeSelect, textarea: intakeIdea, '.refused': intakeRefused } as Record<string, unknown>)[sel] ?? null;
   const intakeCancel = fakeNode();
   const intakeList = domNode();
+  const pillBox = fakeNode();
+  const pillText = fakeNode();
+  const planClose = fakeNode();
+  planClose.hidden = true;
   const elements: Record<string, unknown> = {
-    board, offline, said, plan: panel, 'plan-body': planBody,
+    board, offline, said, plan: panel, 'plan-body': planBody, pill: pillBox, 'pill-text': pillText, 'plan-close': planClose,
     'new-goal': newGoal, intake: intakeSection, 'intake-form': intakeForm, 'intake-cancel': intakeCancel, 'intake-list': intakeList,
   };
 
@@ -467,7 +470,7 @@ function boardRig(): any {
   };
   vm.runInNewContext(m[1], context);
   return {
-    card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said,
+    card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
     newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
     run: context as any,
@@ -596,7 +599,7 @@ test('board panel', () => {
   assert.ok(page.includes([
     '<div class="view">',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
-    '<aside id="plan" class="plan" aria-label="Plan" hidden><button type="button" class="reply" data-act="close">Close</button><div id="plan-body"></div></aside>',
+    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>',
     '</div>',
   ].join('\n')));
 
@@ -604,12 +607,13 @@ test('board panel', () => {
   const css = [
     `.card { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: 5px 5px 0 #0E0C24; cursor: pointer; }`,
     `.card[aria-current="true"] { outline: 4px solid var(--yellow); outline-offset: 3px; }`,
-    `.view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }`,
-    `.view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); }`,
-    `.plan { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 16px; box-shadow: 5px 5px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; overflow-wrap: anywhere; }`,
-    `@media (max-width: 900px) { .view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr); } .plan { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 60vh; border-radius: 10px 10px 0 0; z-index: 10; } }`,
+    `.view { display: flex; flex-wrap: wrap; gap: 24px 22px; align-items: stretch; }`,
+    `#board { display: contents; }`,
+    `#board > * { flex: 1 1 100%; min-width: 0; }`,
+    `#board > .seats { flex: 1 1 300px; order: 2; }`,
+    `.plan { flex: 999 1 520px; order: 1; min-width: 0; background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 #0E0C24; display: flex; flex-direction: column; gap: 12px; max-height: 80vh; overflow-y: auto; overflow-wrap: anywhere; }`,
     `.plan-title { font-size: 20px; font-weight: 800; margin: 0; }`,
-    `.plan-meta { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }`,
+    `.plan-meta { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }`,
     `.numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }`,
     `.num dt { font-size: 12px; color: var(--muted); }`,
     `.num dd { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 600; color: var(--text); margin: 0; }`,
@@ -621,12 +625,12 @@ test('board panel', () => {
     `.md code { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; }`,
     `.md pre { background: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow: auto; max-height: 16em; }`,
   ];
-  assert.equal(css.length, 18);
+  assert.equal(css.length, 19);
   for (const line of css) assert.equal(lines.filter((l) => l === line).length, 1, line);
-  const planRule = lines.findIndex((l) => l.startsWith('.plan {'));
-  const media = lines.findIndex((l) => l.startsWith('@media (max-width: 900px)'));
-  assert.ok(planRule >= 0 && media > planRule);
+  assert.equal(lines.filter((l) => l.startsWith('.plan {')).length, 1);
 });
+
+const PICK = 'Pick a card to see its plan here.';
 
 function cardA(): any { return fakeNode({ 'data-repo': 'C:\\r', 'data-id': '0001-a' }); }
 function cardB(): any { return fakeNode({ 'data-repo': 'C:\\r', 'data-id': '0002-b' }); }
@@ -650,6 +654,7 @@ test('board select', async () => {
   click.handlers.click(fakeEvent(within({ 'article.card': a })));
   assert.equal(a.getAttribute('aria-current'), 'true');
   assert.equal(click.panel.hidden, false);
+  assert.equal(click.planClose.hidden, false);
   assert.deepEqual(click.plans, [{ url: '/plan?repo=C%3A%5Cr&id=0001-a', count: 1 }]);
   await settle();
   assert.equal(click.planBody.innerHTML, '<h2>T</h2>');
@@ -737,7 +742,7 @@ test('board select', async () => {
   assert.equal(failing.planBody.textContent, 'Loading the plan…');
   assert.equal(failing.planBody.innerHTML, '');
 
-  // Push: the selected plan's new card is rung and fetched; an empty list closes the panel.
+  // Push: the selected plan's new card is rung and fetched; an empty list clears the choice and the panel stays.
   const push = boardRig();
   const p1 = cardB();
   push.cards.push(p1);
@@ -753,7 +758,9 @@ test('board select', async () => {
   assert.deepEqual(push.plans[1], { url: '/plan?repo=C%3A%5Cr&id=0002-b', count: 1 });
   push.cards.length = 0;
   push.sources[0].onmessage({ data: 'S' });
-  assert.equal(push.panel.hidden, true);
+  assert.equal(push.panel.hidden, false);
+  assert.equal(push.planBody.textContent, PICK);
+  assert.equal(push.planClose.hidden, true);
   assert.equal(push.plans.length, 2);
 
   // Interval: every 10 s it fetches the selected plan.
@@ -766,7 +773,7 @@ test('board select', async () => {
   timer.timers[0].f();
   assert.equal(timer.plans.length, 2);
 
-  // Close: the button hides the panel, unrings the card, empties the text, and stops the interval.
+  // Close: the button clears the choice, unrings the card, asks for a card again, and stops the interval.
   const close = boardRig();
   const c1 = cardB();
   close.cards.push(c1);
@@ -775,12 +782,124 @@ test('board select', async () => {
   await settle();
   assert.equal(close.planBody.innerHTML, '<h2>B</h2>');
   close.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
-  assert.equal(close.panel.hidden, true);
+  assert.equal(close.panel.hidden, false);
   assert.equal(c1.getAttribute('aria-current'), null);
-  assert.equal(close.planBody.textContent, '');
+  assert.equal(close.planBody.textContent, PICK);
+  assert.equal(close.planClose.hidden, true);
   const before = close.plans.length;
   close.timers[0].f();
   assert.equal(close.plans.length, before);
+});
+
+test('board gap', () => {
+  const page = pageHtml('tok').split('\n');
+  for (const line of [
+    '.view { display: flex; flex-wrap: wrap; gap: 24px 22px; align-items: stretch; }',
+    '#board { display: contents; }',
+    '#board > * { flex: 1 1 100%; min-width: 0; }',
+    '#board > .seats { flex: 1 1 300px; order: 2; }',
+  ]) assert.equal(page.filter((l) => l === line).length, 1, line);
+  const plan = page.find((l) => l.startsWith('.plan {')) ?? '';
+  assert.ok(plan.includes('flex: 999 1 520px; order: 1;'), plan);
+});
+
+test('board look one', () => {
+  const page = pageHtml('tok').split('\n');
+  const lines = [
+    '.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }',
+    '.top-side { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }',
+    ".pill { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 8px 12px; display: flex; gap: 8px; align-items: center; }",
+    '.pill[data-off] .dot { background: var(--coral); }',
+    ".new-goal { font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; box-shadow: 4px 4px 0 var(--coral); }",
+    ".plan-label { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }",
+    '#plan-close { align-self: flex-start; }',
+    '.seats { background: var(--card); border: 3px solid var(--text); border-radius: 12px; box-shadow: 6px 6px 0 #0E0C24; padding: 18px; display: flex; flex-direction: column; gap: 12px; }',
+    '.seats-title { font-size: 18px; font-weight: 800; margin: 0; }',
+    '.seat { display: flex; flex-direction: column; gap: 5px; }',
+    ".seat-line { display: flex; justify-content: space-between; gap: 8px; font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; margin: 0; }",
+    '.seat-week { color: var(--muted); }',
+    '.bar-thin { height: 10px; border-width: 2px; }',
+    '.seats-note { font-size: 12px; color: var(--muted); line-height: 1.4; margin: 0; }',
+  ];
+  for (const line of lines) assert.equal(page.filter((l) => l === line).length, 1, line);
+  const barAt = page.findIndex((l) => l.startsWith('.bar {'));
+  assert.ok(barAt >= 0 && page.indexOf('.bar-thin { height: 10px; border-width: 2px; }') > barAt);
+  assert.ok(page.find((l) => l.startsWith('.plan-meta {'))?.includes('font-size: 11px'));
+  assert.equal(page.includes('.actions { margin: 0; }'), false);
+});
+
+test('board now building', () => {
+  const root = makeRepo();
+  try {
+    const repo = { path: root, branch: 'main' };
+    const ready = (): RepoView => ({ repo, branch: 'main', error: null, plans: [{ id: '0001-a', state: 'Ready', note: '', questions: [] }] });
+    const named = cardsOf(ready(), `${root} 0001-a pid 5`);
+    assert.equal(named[0].state, 'Building');
+    assert.equal(named[0].now, true);
+    assert.equal(cardsOf(ready(), null)[0].state, 'Ready');
+    assert.equal(cardsOf(ready(), null)[0].now, false);
+    const asked: RepoView = { repo, branch: 'main', error: null, plans: [{ id: '0001-a', state: 'Needs answer', note: '', questions: [] }] };
+    assert.equal(cardsOf(asked, `${root} 0001-a pid 5`)[0].state, 'Needs answer');
+
+    const html = boardHtml(data([{ path: root, name: 'x', problem: null }], named, `${root} 0001-a pid 5`), null);
+    assert.ok(html.includes('<section class="lane" data-lane="Building"><h2 class="head head-building"><span>Building</span> <span class="count">1</span></h2>'), html);
+    assert.ok(html.includes('<section class="lane" data-lane="Ready"><h2 class="head head-ready"><span>Ready</span> <span class="count">0</span></h2>'), html);
+    assert.ok(html.includes('on the line now'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('board pill text', () => {
+  const repos = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const head = (builder: string | null) => boardHtml(data(repos, [], builder), null);
+  assert.ok(head('C:\\r 0001-a pid 5').startsWith('<p data-pill hidden>daemon running · build 1/1</p>'));
+  assert.ok(head('').startsWith('<p data-pill hidden>daemon running · build 1/1</p>'));
+  assert.ok(head(null).startsWith('<p data-pill hidden>daemon running · build 0/1</p>'));
+  assert.equal(head(null).includes('<header'), false);
+});
+
+test('board pill script', () => {
+  const r = boardRig();
+  r.pillNode.textContent = 'daemon running · build 1/1';
+  r.sources[0].onerror();
+  assert.equal(r.pillText.textContent, 'daemon not reachable');
+  assert.equal(r.pillBox.getAttribute('data-off'), '');
+  r.sources[0].onmessage({ data: 'P' });
+  assert.equal(r.pillText.textContent, 'daemon running · build 1/1');
+  assert.equal(r.pillBox.getAttribute('data-off'), null);
+});
+
+test('board below', () => {
+  const page = pageHtml('tok');
+  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>'));
+
+  const r = boardRig();
+  const a = cardA();
+  r.cards.push(a);
+  r.state.plan = { ok: true, body: '<p>a</p>' };
+  r.handlers.click(fakeEvent(within({ 'article.card': a })));
+  assert.equal(r.planClose.hidden, false);
+  r.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
+  assert.equal(r.panel.hidden, false);
+  assert.equal(r.planBody.textContent, PICK);
+  assert.equal(r.planClose.hidden, true);
+  assert.equal(a.getAttribute('aria-current'), null);
+
+  // A push with no matching card does the same.
+  const p = boardRig();
+  const b = cardB();
+  p.cards.push(b);
+  p.handlers.click(fakeEvent(within({ 'article.card': b })));
+  p.cards.length = 0;
+  p.sources[0].onmessage({ data: 'S' });
+  assert.equal(p.panel.hidden, false);
+  assert.equal(p.planBody.textContent, PICK);
+  assert.equal(p.planClose.hidden, true);
+
+  // In the fragment with seats, the seats come after the lanes.
+  const withSeats = boardHtml({ ...data([{ path: '/r/alpha', name: 'alpha', problem: null }], [], null, null), seats: { now: 1, error: null, seats: [] } }, null);
+  assert.ok(withSeats.indexOf('<section class="seats"') > withSeats.indexOf('<div class="lanes">'));
 });
 
 const RUNNING_LINE = 'The intake reads the repo. This takes minutes; you can close the page and come back.';
@@ -792,7 +911,7 @@ function intakeRec(over: Record<string, unknown>): any {
 
 test('board new goal', () => {
   const page = pageHtml('tok');
-  assert.ok(page.includes('<p class="actions"><button type="button" id="new-goal" class="follow">+ New goal</button></p>'));
+  assert.ok(page.includes('<button type="button" id="new-goal" class="new-goal">+ New goal</button>'));
 
   const said = page.indexOf('<div id="said" class="said" role="status" hidden></div>');
   const section = page.indexOf('<section id="intake" class="intake" aria-label="New goal" hidden>');
@@ -811,7 +930,7 @@ test('board new goal', () => {
   assert.ok(page.indexOf('<p class="refused" role="alert" hidden></p>') < page.indexOf('</form>'));
   assert.ok(page.indexOf('<div id="intake-list"></div>') < page.indexOf('</section>'));
 
-  assert.ok(page.includes('.actions { margin: 0; }'));
+  assert.ok(page.includes('.new-goal { font-family'));
   assert.match(page, /\.intake \{ background: var\(--card\);[^}]*box-shadow: 5px 5px 0 var\(--yellow\);/);
   assert.match(page, /\.direction \{[^}]*white-space: pre-wrap;[^}]*\}/);
   assert.match(page, /\.direction \{[^}]*'IBM Plex Mono'[^}]*monospace/);
@@ -1045,19 +1164,15 @@ test('board seats rows', () => {
 
   // Each row, from its opening tag to the next row (or the end of the section).
   const rowOf = (escapedName: string): string => {
-    const start = html.indexOf(`<div class="seat" data-seat="${escapedName}">`);
+    const start = html.indexOf(`<div class="seat" data-seat="${escapedName}" title="`);
     assert.ok(start >= 0, `no row for ${escapedName}`);
     const next = html.indexOf('<div class="seat" data-seat="', start + 1);
     return html.slice(start, next === -1 ? html.indexOf('</section>', start) : next);
   };
 
-  // Alpha: the whole row, with its bar, week, five-hour window and age, and no limit.
-  const alphaRow = `<div class="seat" data-seat="alpha"><p class="seat-name">alpha</p>`
-    + `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42"><span class="fill-sky" style="width: 42%"></span></div>`
-    + `<p class="seat-week"><span class="pct">42%</span> of the week, resets ${clock(now + 3 * DAY, now)}</p>`
-    + `<p class="seat-meta"><span class="five">5h 10% (resets ${clock(now + 2 * HOUR, now)})</span> <span class="age">read ${age(fresh, now)}</span></p>`
-    + `</div>`;
-  assert.ok(html.includes(alphaRow + '<div class="seat" data-seat="beta">'), html);
+  // Alpha: its week and its thin bar; the whole row is checked in board seats compact.
+  assert.ok(html.includes('<div class="seat" data-seat="alpha" title="week resets '), html);
+  assert.ok(html.includes('<span class="seat-week">week 42%</span>'), html);
 
   assert.ok(rowOf('beta').includes('fill-coral'), rowOf('beta'));
   assert.ok(rowOf('beta').includes('aria-valuenow="81"'), rowOf('beta'));
@@ -1084,42 +1199,51 @@ test('board seats rows', () => {
   assert.ok(rowOf('theta').includes(`limited until ${clock(now + HOUR, now)}`), rowOf('theta'));
 
   const escaped = 'x&lt;y&amp;z';
-  assert.ok(rowOf(escaped).startsWith(`<div class="seat" data-seat="${escaped}"><p class="seat-name">${escaped}</p>`), rowOf(escaped));
+  assert.ok(rowOf(escaped).startsWith(`<div class="seat" data-seat="${escaped}" title="`), rowOf(escaped));
+  assert.ok(rowOf(escaped).includes(`<span class="seat-name">${escaped}</span>`), rowOf(escaped));
   assert.equal(html.includes('x<y'), false);
 
-  // The section: its heading and count, its rows, and its place before the lanes.
+  // The section comes after the lanes.
   const at = html.indexOf('<section class="seats"');
-  const seatsPart = html.slice(at, html.indexOf('</section>', at) + '</section>'.length);
-  assert.ok(seatsPart.startsWith('<section class="seats" aria-label="Seats"><h2 class="head head-seats"><span>Seats</span> <span class="count">10</span></h2><div class="seat-list"><div class="seat" data-seat="alpha">'), seatsPart);
-  assert.ok(seatsPart.endsWith('</div></div></section>'), seatsPart);
-  assert.ok(at >= 0 && at < html.indexOf('<div class="lanes">'));
+  assert.ok(at > html.indexOf('<div class="lanes">'));
   const filtered = boardHtml(d, '/r/alpha');
-  assert.ok(filtered.indexOf('<section class="seats"') < filtered.indexOf('<div class="lanes">'));
-  assert.ok(filtered.includes(alphaRow + '<div class="seat" data-seat="beta">'));
-
-  // Error: the text is escaped and the count is 0.
-  const failed = boardHtml({ ...data([], [], null, null), seats: { now, error: '<x>', seats: [] } }, null);
-  assert.ok(failed.includes('<section class="seats" aria-label="Seats"><h2 class="head head-seats"><span>Seats</span> <span class="count">0</span></h2><p class="problem">cannot read the seats: &lt;x&gt;</p></section>'), failed);
+  assert.ok(filtered.indexOf('<section class="seats"') > filtered.indexOf('<div class="lanes">'));
 
   // No seats: the fragment holds no seats section.
   assert.equal(boardHtml(data([], [], null, null), null).includes('class="seats"'), false);
+});
 
-  // CSS: each rule is one line of the page.
-  const page = pageHtml('tok').split('\n');
-  const rules = [
-    `.seats { display: flex; flex-direction: column; gap: 12px; }`,
-    `.head-seats { background: var(--card); }`,
-    `.seat-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }`,
-    `.seat { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; box-shadow: 5px 5px 0 #0E0C24; }`,
-    `.seat-name { font-weight: 800; margin: 0; }`,
-    `.seat-week, .seat-meta { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 13px; margin: 0; }`,
-    `.seat-meta { font-size: 11px; color: var(--muted); }`,
-    `.pct { font-size: 22px; font-weight: 600; }`,
-    `.seat-limited { color: var(--coral); font-weight: 600; font-size: 13px; margin: 0; }`,
-    `.bar span.fill-sky { background: var(--sky); }`,
-    `.bar span.fill-coral { background: var(--coral); }`,
-  ];
-  for (const rule of rules) assert.ok(page.includes(rule), rule);
+test('board seats compact', () => {
+  const HOUR = 3600000;
+  const DAY = 86400000;
+  const now = 1800000000000;
+  const fresh = now - 300000;
+  const win = (used: number, resetsAt: number) => ({ used, resetsAt });
+  const lines = [
+    { name: 'alpha', reading: { seat: 'alpha', at: fresh, five_hour: win(0.1, now + 2 * HOUR), seven_day: win(0.42, now + 3 * DAY) }, limitedUntil: null, tokens: 0 },
+    { name: 'eps', reading: { seat: 'eps', at: fresh, five_hour: win(0.2, now), seven_day: win(0.5, now) }, limitedUntil: null, tokens: 0 },
+    { name: 'kappa', reading: { seat: 'kappa', at: fresh, five_hour: win(0.2, now - 60000), seven_day: win(0.5, now - 60000) }, limitedUntil: null, tokens: 0 },
+    { name: 'zeta', reading: { seat: 'zeta', at: fresh, five_hour: null, seven_day: null }, limitedUntil: null, tokens: 0 },
+  ] as SeatsView['seats'];
+  const listed = [{ path: '/r/alpha', name: 'alpha', problem: null }];
+  const html = boardHtml({ ...data(listed, [], null, null), seats: { now, error: null, seats: lines } }, null);
+
+  // Alpha: a live week, its title with the week reset, the five-hour window and the read age, and a thin bar.
+  const alphaTitle = `week resets ${clock(now + 3 * DAY, now)} · 5h 10% (resets ${clock(now + 2 * HOUR, now)}) · read ${age(fresh, now)}`;
+  const alphaRow = `<div class="seat" data-seat="alpha" title="${escapeHtml(alphaTitle)}"><p class="seat-line"><span class="seat-name">alpha</span><span class="seat-week">week 42%</span></p>`
+    + `<div class="bar bar-thin" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42"><span class="fill-sky" style="width: 42%"></span></div></div>`;
+  const epsRow = `<div class="seat" data-seat="eps" title="${escapeHtml(`5h reset since · read ${age(fresh, now)}`)}"><p class="seat-line"><span class="seat-name">eps</span><span class="seat-week">week reset since</span></p></div>`;
+  const kappaRow = `<div class="seat" data-seat="kappa" title="${escapeHtml(`5h reset since · read ${age(fresh, now)}`)}"><p class="seat-line"><span class="seat-name">kappa</span><span class="seat-week">week reset since</span></p></div>`;
+  const zetaRow = `<div class="seat" data-seat="zeta" title="${escapeHtml(`5h - · read ${age(fresh, now)}`)}"><p class="seat-line"><span class="seat-name">zeta</span><span class="seat-week">week -</span></p></div>`;
+  const note = `<p class="seats-note">Logging a seat in from here comes later. The board keeps the seat's name, never its token.</p></section>`;
+  const at = html.indexOf('<section class="seats"');
+  const seatsPart = html.slice(at);
+  assert.ok(seatsPart.startsWith('<section class="seats" aria-label="Seats"><h2 class="seats-title">Seats</h2><div class="seat" data-seat="alpha"'), seatsPart);
+  assert.ok(seatsPart.includes(`<h2 class="seats-title">Seats</h2>${alphaRow}${epsRow}${kappaRow}${zetaRow}${note}`), seatsPart);
+
+  // Error: the text is escaped and no rows show.
+  const failed = boardHtml({ ...data([], [], null, null), seats: { now, error: '<x>', seats: [] } }, null);
+  assert.ok(failed.includes('<section class="seats" aria-label="Seats"><h2 class="seats-title">Seats</h2><p class="problem">cannot read the seats: &lt;x&gt;</p></section>'), failed);
 });
 
 test('board seats data', async () => {
@@ -1135,7 +1259,7 @@ test('board seats data', async () => {
     const d = await boardData(home);
     assert.equal(d.seats?.seats[0]?.name, 'alpha');
     assert.equal(d.seats?.seats[0]?.reading?.seven_day?.used, 0.6);
-    assert.ok(boardHtml(d, null).includes('<span class="pct">60%</span>'));
+    assert.ok(boardHtml(d, null).includes('<span class="seat-week">week 60%</span>'));
 
     writeFileSync(reposFile(home), '{');
     const broken = await boardData(home);

@@ -11,7 +11,7 @@ import { viewRepo } from './overview.ts';
 import type { RepoView } from './overview.ts';
 import { loadPlan } from './plan.ts';
 import { age, clock } from './readings.ts';
-import type { Reading, Window as Usage } from './readings.ts';
+import type { Window as Usage } from './readings.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import type { Repo } from './repos.ts';
 import { markOf, markText } from './priority.ts';
@@ -40,17 +40,24 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+// A bug's title is the sentence after `Bug: `, its first letter upper-cased. Other text is returned as it is.
+function bugTitle(text: string): string {
+  if (!text.startsWith('Bug: ')) return text;
+  const rest = text.slice('Bug: '.length);
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
 // The title of a plan: its `# ` line, else the start of its goal, else its id.
 export function titleOf(root: string, id: string): string {
   const planPath = join(root, 'plans', `${id}.md`);
   if (existsSync(planPath)) {
     const line = readFileSync(planPath, 'utf8').split(/\r?\n/).find((l) => l.startsWith('# '));
-    const title = line === undefined ? '' : line.slice(2).replace(/^Plan \S+: /, '').trim();
+    const title = line === undefined ? '' : bugTitle(line.slice(2).replace(/^Plan \S+: /, '').trim());
     if (title !== '') return title;
   }
   const goalPath = join(root, goalFile(id));
   if (existsSync(goalPath)) {
-    let text = readFileSync(goalPath, 'utf8').replace(/\s+/g, ' ').trim();
+    let text = bugTitle(readFileSync(goalPath, 'utf8').replace(/\s+/g, ' ').trim());
     const cuts = [text.indexOf(': '), text.indexOf('. ')].filter((i) => i >= 0);
     if (cuts.length > 0) text = text.slice(0, Math.min(...cuts));
     if (text.length > TITLE_MAX) text = `${text.slice(0, TITLE_MAX - 1)}…`;
@@ -81,15 +88,17 @@ export function cardsOf(view: RepoView, builder: string | null): Card[] {
   const m = builder === null ? null : BUILDER.exec(builder);
   return view.plans.map((p) => {
     const repo = view.repo.path;
+    const now = m !== null && sameRepo(m[1], repo) && m[2] === p.id;
+    const state: Lane = now && p.state === 'Ready' ? 'Building' : (p.state as Lane);
     return {
       repo,
       id: p.id,
-      state: p.state as Lane,
+      state,
       title: titleOf(repo, p.id),
       note: p.note,
       questions: p.questions,
-      progress: p.state === 'Building' ? progressOf(repo, p.id) : null,
-      now: m !== null && sameRepo(m[1], repo) && m[2] === p.id,
+      progress: state === 'Building' ? progressOf(repo, p.id) : null,
+      now,
       mark: markText(markOf(repo, p.id)),
     };
   });
@@ -123,35 +132,34 @@ function fiveText(w: Usage | null, now: number): string {
   return `5h ${Math.round(w.used * 100)}% (resets ${clock(w.resetsAt, now)})`;
 }
 
-// The weekly window with its bar and the five-hour window, for a seat with a reading.
-function readingBody(r: Reading, now: number): string {
+// A seat's week as the row shows it, its thin bar, and the title of the row: the week, the five-hour window and the read age.
+function seatParts(s: SeatLine, now: number): { week: string; bar: string; detail: string } {
+  if (s.reading === null) return { week: 'not read yet', bar: '', detail: `${s.tokens.toLocaleString('en-US')} tokens by Selfwind in the last 5 h` };
+  const r = s.reading;
+  const five = fiveText(r.five_hour, now);
+  const read = `read ${age(r.at, now)}`;
   const w = r.seven_day;
-  let week: string;
-  if (w === null) week = '<p class="seat-week">week -</p>';
-  else if (w.resetsAt <= now) week = '<p class="seat-week">week reset since</p>';
-  else {
-    const p = Math.round(w.used * 100);
-    const fill = p > 80 ? 'fill-coral' : 'fill-sky';
-    week = `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><span class="${fill}" style="width: ${Math.min(100, p)}%"></span></div><p class="seat-week"><span class="pct">${p}%</span> of the week, resets ${clock(w.resetsAt, now)}</p>`;
-  }
-  return `${week}<p class="seat-meta"><span class="five">${fiveText(r.five_hour, now)}</span> <span class="age">read ${age(r.at, now)}</span></p>`;
+  if (w === null || w.resetsAt <= now) return { week: w === null ? 'week -' : 'week reset since', bar: '', detail: `${five} · ${read}` };
+  const p = Math.round(w.used * 100);
+  const fill = p > 80 ? 'fill-coral' : 'fill-sky';
+  const bar = `<div class="bar bar-thin" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><span class="${fill}" style="width: ${Math.min(100, p)}%"></span></div>`;
+  return { week: `week ${p}%`, bar, detail: `week resets ${clock(w.resetsAt, now)} · ${five} · ${read}` };
 }
 
 function seatRow(s: SeatLine, now: number): string {
   const name = escapeHtml(s.name);
-  const body = s.reading === null
-    ? `<p class="seat-week none">not read yet</p><p class="seat-meta">${s.tokens.toLocaleString('en-US')} tokens by Selfwind in the last 5 h</p>`
-    : readingBody(s.reading, now);
+  const { week, bar, detail } = seatParts(s, now);
   const limit = s.limitedUntil === null ? '' : `<p class="seat-limited">limited until ${clock(s.limitedUntil, now)}</p>`;
-  return `<div class="seat" data-seat="${name}"><p class="seat-name">${name}</p>${body}${limit}</div>`;
+  return `<div class="seat" data-seat="${name}" title="${escapeHtml(detail)}"><p class="seat-line"><span class="seat-name">${name}</span><span class="seat-week">${week}</span></p>${bar}${limit}</div>`;
 }
 
 // The Seats panel: every seat of the seats file with how full its login is this week.
 export function seatsHtml(view: SeatsView): string {
-  const head = `<h2 class="head head-seats"><span>Seats</span> <span class="count">${view.seats.length}</span></h2>`;
+  const head = '<h2 class="seats-title">Seats</h2>';
   if (view.error !== null) return `<section class="seats" aria-label="Seats">${head}<p class="problem">cannot read the seats: ${escapeHtml(view.error)}</p></section>`;
   const rows = view.seats.map((s) => seatRow(s, view.now)).join('');
-  return `<section class="seats" aria-label="Seats">${head}<div class="seat-list">${rows}</div></section>`;
+  const note = `<p class="seats-note">Logging a seat in from here comes later. The board keeps the seat's name, never its token.</p>`;
+  return `<section class="seats" aria-label="Seats">${head}${rows}${note}</section>`;
 }
 
 function link(path: string, name: string, current: boolean): string {
@@ -193,8 +201,7 @@ export function boardHtml(data: BoardData, filter: string | null): string {
   const index = (path: string): number => Math.max(0, data.repos.findIndex((r) => r.path === path));
 
   const out: string[] = [];
-  const builder = data.builder === null ? 'builder: idle' : data.builder === '' ? 'builder: building' : `builder: building, ${data.builder}`;
-  out.push(`<header class="top"><span class="dot"></span> <span>daemon: running</span> <span>${escapeHtml(builder)}</span></header>`);
+  out.push(`<p data-pill hidden>daemon running · build ${data.builder === null ? '0/1' : '1/1'}</p>`);
   const links = [`<a href="/"${chosen === undefined ? ' aria-current="page"' : ''}>All repos</a>`];
   for (const r of data.repos) links.push(link(r.path, r.name, chosen !== undefined && r.path === chosen.path));
   out.push(`<nav class="repos" aria-label="Repos">${links.join('')}</nav>`);
@@ -211,8 +218,8 @@ export function boardHtml(data: BoardData, filter: string | null): string {
     const empty = lane === 'Needs answer' && shown.length === 0 ? `<p class="empty">${NO_WAIT}</p>` : '';
     return `<section class="lane" data-lane="${lane}"><h2 class="head ${LANE_HEAD[lane]}"><span>${lane}</span> <span class="count">${shown.length}</span></h2>${body}${empty}</section>`;
   });
-  if (data.seats !== undefined) out.push(seatsHtml(data.seats));
   out.push(`<div class="lanes">${lanes.join('')}</div>`);
+  if (data.seats !== undefined) out.push(seatsHtml(data.seats));
   return out.join('');
 }
 
@@ -221,7 +228,11 @@ const CSS = [
   'body { margin: 0; background: var(--ground); color: var(--text); font-family: \'Rubik\', system-ui, sans-serif; padding: 28px max(16px, 3vw) 48px; }',
   '.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }',
   '.brand { font-size: 38px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }',
-  '.top { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 8px 12px; font-size: 12px; display: flex; align-items: center; gap: 8px; }',
+  '.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }',
+  '.top-side { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }',
+  '.pill { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 8px 12px; display: flex; gap: 8px; align-items: center; }',
+  '.pill[data-off] .dot { background: var(--coral); }',
+  '.new-goal { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; box-shadow: 4px 4px 0 var(--coral); }',
   '.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); display: inline-block; }',
   '.repos { display: flex; flex-wrap: wrap; gap: 8px; }',
   '.repos a { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--text); background: transparent; border: 3px solid var(--text); border-radius: 999px; padding: 7px 14px; text-decoration: none; }',
@@ -238,12 +249,15 @@ const CSS = [
   '.card[data-state="Needs answer"] { box-shadow: 5px 5px 0 var(--coral); }',
   '.card[data-state="Building"] { box-shadow: 5px 5px 0 var(--sky); }',
   '.card[aria-current="true"] { outline: 4px solid var(--yellow); outline-offset: 3px; }',
-  '.view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }',
-  '.view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); }',
-  '.plan { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 16px; box-shadow: 5px 5px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; overflow-wrap: anywhere; }',
-  '@media (max-width: 900px) { .view:has(> .plan:not([hidden])) { grid-template-columns: minmax(0, 1fr); } .plan { position: fixed; left: 0; right: 0; bottom: 0; top: auto; max-height: 60vh; border-radius: 10px 10px 0 0; z-index: 10; } }',
+  '.view { display: flex; flex-wrap: wrap; gap: 24px 22px; align-items: stretch; }',
+  '#board { display: contents; }',
+  '#board > * { flex: 1 1 100%; min-width: 0; }',
+  '#board > .seats { flex: 1 1 300px; order: 2; }',
+  '.plan { flex: 999 1 520px; order: 1; min-width: 0; background: var(--card); border: 3px solid var(--text); border-radius: 12px; padding: 18px; box-shadow: 6px 6px 0 #0E0C24; display: flex; flex-direction: column; gap: 12px; max-height: 80vh; overflow-y: auto; overflow-wrap: anywhere; }',
   '.plan-title { font-size: 20px; font-weight: 800; margin: 0; }',
-  '.plan-meta { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); margin: 0; }',
+  '.plan-meta { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }',
+  '.plan-label { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin: 0; }',
+  '#plan-close { align-self: flex-start; }',
   '.numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }',
   '.num dt { font-size: 12px; color: var(--muted); }',
   '.num dd { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 600; color: var(--text); margin: 0; }',
@@ -268,15 +282,14 @@ const CSS = [
   'dd { font-size: 13px; margin: 0; }',
   '.rec { color: var(--yellow); font-weight: 600; }',
   '.bar { height: 12px; border: 3px solid var(--text); border-radius: 999px; background: var(--ground); overflow: hidden; }',
+  '.bar-thin { height: 10px; border-width: 2px; }',
   '.bar span { display: block; height: 100%; background: var(--sky); }',
-  '.seats { display: flex; flex-direction: column; gap: 12px; }',
-  '.head-seats { background: var(--card); }',
-  '.seat-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }',
-  '.seat { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; box-shadow: 5px 5px 0 #0E0C24; }',
-  '.seat-name { font-weight: 800; margin: 0; }',
-  '.seat-week, .seat-meta { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; margin: 0; }',
-  '.seat-meta { font-size: 11px; color: var(--muted); }',
-  '.pct { font-size: 22px; font-weight: 600; }',
+  '.seats { background: var(--card); border: 3px solid var(--text); border-radius: 12px; box-shadow: 6px 6px 0 #0E0C24; padding: 18px; display: flex; flex-direction: column; gap: 12px; }',
+  '.seats-title { font-size: 18px; font-weight: 800; margin: 0; }',
+  '.seat { display: flex; flex-direction: column; gap: 5px; }',
+  '.seat-line { display: flex; justify-content: space-between; gap: 8px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; margin: 0; }',
+  '.seat-week { color: var(--muted); }',
+  '.seats-note { font-size: 12px; color: var(--muted); line-height: 1.4; margin: 0; }',
   '.seat-limited { color: var(--coral); font-weight: 600; font-size: 13px; margin: 0; }',
   '.bar span.fill-sky { background: var(--sky); }',
   '.bar span.fill-coral { background: var(--coral); }',
@@ -290,7 +303,6 @@ const CSS = [
   'textarea { width: 100%; box-sizing: border-box; background: var(--ground); color: var(--text); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font: inherit; }',
   'button:disabled { opacity: 0.5; cursor: default; }',
   '.refused { color: var(--coral); font-weight: 600; margin: 0; }',
-  '.actions { margin: 0; }',
   '.intake { background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 16px; box-shadow: 5px 5px 0 var(--yellow); display: flex; flex-direction: column; gap: 12px; }',
   '.direction { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; white-space: pre-wrap; margin: 0; }',
   '.said { background: var(--card); border: 3px solid var(--green); border-radius: 10px; padding: 12px 18px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; white-space: pre-line; box-shadow: 5px 5px 0 #0E0C24; margin: 0; }',
@@ -307,6 +319,10 @@ const SCRIPT = [
   "var panel = document.getElementById('plan');",
   "var planBody = document.getElementById('plan-body');",
   "var newGoal = document.getElementById('new-goal');",
+  "var pill = document.getElementById('pill');",
+  "var pillText = document.getElementById('pill-text');",
+  "var planClose = document.getElementById('plan-close');",
+  "var PICK = 'Pick a card to see its plan here.';",
   "var intakeSection = document.getElementById('intake');",
   "var intakeForm = document.getElementById('intake-form');",
   "var intakeSelect = intakeForm.querySelector('select');",
@@ -328,13 +344,20 @@ const SCRIPT = [
   "  if (board.querySelector('form:not([hidden])')) held = e.data;",
   '  else paint(e.data);',
   '};',
-  'events.onerror = function () { offline.hidden = false; };',
+  "events.onerror = function () { offline.hidden = false; pillText.textContent = 'daemon not reachable'; pill.setAttribute('data-off', ''); };",
   'function showHeld() {',
   '  if (held !== null) { paint(held); held = null; }',
   '}',
   'function paint(html) {',
   '  board.innerHTML = html;',
+  '  showPill();',
   '  mark();',
+  '}',
+  'function showPill() {',
+  "  var p = board.querySelector('[data-pill]');",
+  '  if (p === null) return;',
+  '  pillText.textContent = p.textContent;',
+  "  pill.removeAttribute('data-off');",
   '}',
   'function mark() {',
   '  if (pick === null) return;',
@@ -356,7 +379,7 @@ const SCRIPT = [
   "  card.setAttribute('aria-current', 'true');",
   '  chosen = card;',
   "  pick = { repo: card.getAttribute('data-repo'), id: card.getAttribute('data-id') };",
-  '  panel.hidden = false;',
+  '  planClose.hidden = false;',
   "  planBody.textContent = 'Loading the plan…';",
   '  load();',
   '}',
@@ -378,8 +401,8 @@ const SCRIPT = [
   "  if (chosen !== null) chosen.removeAttribute('aria-current');",
   '  chosen = null;',
   '  pick = null;',
-  '  panel.hidden = true;',
-  "  planBody.textContent = '';",
+  '  planClose.hidden = true;',
+  '  planBody.textContent = PICK;',
   '}',
   'function setButtons(dd, on) {',
   "  var buttons = dd.querySelectorAll('button');",
@@ -617,8 +640,10 @@ export function pageHtml(token: string): string {
     '</head>',
     '<body>',
     '<div class="wrap">',
+    '<header class="top">',
     '<h1 class="brand">selfwind</h1>',
-    '<p class="actions"><button type="button" id="new-goal" class="follow">+ New goal</button></p>',
+    '<div class="top-side"><span id="pill" class="pill"><span class="dot"></span><span id="pill-text">daemon running</span></span><button type="button" id="new-goal" class="new-goal">+ New goal</button></div>',
+    '</header>',
     '<p id="offline" class="offline" role="alert" hidden>The board cannot reach the daemon. It shows what it last got and comes back by itself when the daemon runs again.</p>',
     '<div id="said" class="said" role="status" hidden></div>',
     '<section id="intake" class="intake" aria-label="New goal" hidden>',
@@ -632,7 +657,7 @@ export function pageHtml(token: string): string {
     '</section>',
     '<div class="view">',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
-    '<aside id="plan" class="plan" aria-label="Plan" hidden><button type="button" class="reply" data-act="close">Close</button><div id="plan-body"></div></aside>',
+    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div></aside>',
     '</div>',
     '</div>',
     '<script>',

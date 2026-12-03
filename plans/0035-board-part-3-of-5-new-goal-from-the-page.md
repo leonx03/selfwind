@@ -511,3 +511,7 @@ The reviewer gets the checkpoint's records and the diff, and answers:
 - Does any reply text reach `innerHTML` on the page?
 
 The driver runs the proof and the whole suite, and ships. After the ship, the owner tries it once for real, as How it runs says.
+
+## Replaced
+
+- board-new-goal, replaced by 0042-bug-the-board-page-does-not-follow-the: The + New goal button sits in the header row after the daemon pill, as <button type="button" id="new-goal" class="new-goal">+ New goal</button>, yellow with a coral shadow.
