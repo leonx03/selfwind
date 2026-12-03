@@ -6,6 +6,7 @@ import { goalFile } from './align.ts';
 import { read, ledgerFile, summary } from './ledger.ts';
 import { viewRepoAsync } from './overview.ts';
 import { loadPlan } from './plan.ts';
+import { readReplies } from './replies.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { branchName, gitAsync } from './tree.ts';
 import { escapeHtml, titleOf } from './board.ts';
@@ -119,6 +120,23 @@ export function markdownHtml(text: string): string {
   return out.join('');
 }
 
+// The replies of a plan or goal, oldest first, each with its time and whether a lead read it. A file that does not read says why.
+export function repliesHtml(root: string, id: string): string {
+  try {
+    const replies = readReplies(root, id);
+    if (replies.length === 0) return '';
+    const items = replies.map((r) => {
+      const read = r.used_at === undefined ? 'no' : 'yes';
+      const state = r.used_at === undefined ? 'waiting for the lead' : 'read by the lead';
+      const when = new Date(r.at).toISOString().slice(0, 16).replace('T', ' ');
+      return `<li class="reply-item" data-read="${read}"><p class="reply-meta"><time>${when} UTC · ${state}</time></p><p class="reply-text">${escapeHtml(r.text)}</p></li>`;
+    });
+    return `<section class="replies" aria-label="Replies"><h3 class="replies-title">Replies</h3><ol class="reply-list">${items.join('')}</ol></section>`;
+  } catch (e) {
+    return `<p class="none">The replies do not read: ${escapeHtml((e as Error).message)}</p>`;
+  }
+}
+
 // The panel of one plan on the board. Reads only; a refused request says why as plain text.
 export async function planPanel(home: string, repo: string | null, id: string | null): Promise<PanelReply> {
   if (repo === null || id === null) return refuse(400, 'the request names repo and id');
@@ -182,6 +200,7 @@ export async function planPanel(home: string, repo: string | null, id: string | 
     parts.push(`<p class="from">${escapeHtml(`plans/${id}.goal.txt: no plan yet`)}</p>`);
   } else {
     parts.push('<p class="from">no plan and no goal file</p>');
+    parts.push(repliesHtml(root, id));
     return { status: 200, body: parts.join('') };
   }
 
@@ -197,5 +216,6 @@ export async function planPanel(home: string, repo: string | null, id: string | 
   }
 
   parts.push(`<div class="md">${markdownHtml(text)}</div>`);
+  parts.push(repliesHtml(root, id));
   return { status: 200, body: parts.join('') };
 }
