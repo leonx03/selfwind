@@ -586,6 +586,10 @@ test('bug plan reproduce: a bug plan without the criterion reproduce is refused,
   assert.deepEqual(checkNewPlan(broken), errors);
   assert.ok(!checkNewPlan(broken).includes(R1));
 
+  // The bug error comes after the errors of the actions block.
+  const badActions = bugPlan([BUG_TASK], [CP], noRepro).replace('It runs.', '```actions\nnot json\n```');
+  assert.deepEqual(checkNewPlan(badActions), ['actions: the actions block is not JSON', R1]);
+
   // The limit errors stay last, after the bug error.
   const cps3 = ['c1', 'c2', 'c3'].map((id) => ({ ...CP, id }));
   const tasks3 = [
