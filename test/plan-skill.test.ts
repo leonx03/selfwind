@@ -64,6 +64,8 @@ Write one goal for the direction, or one for each part. A goal is one paragraph 
 
 A bug goal is one goal. It starts with \`Bug: \`, says in one sentence what goes wrong, and then gives each part of the evidence as \`<part>: <what you found>.\`, in your own words and without the quote marks of a log line.
 
+When the bug stops the line, so that no plan can ship until it is fixed, end its goal with the sentence \`Priority: high.\` The queue then takes it before every feature.
+
 ## 3. Start
 
 Run the start command of the session brief once for each goal, in build order, with the goal as its one argument. Each run prints the id of a plan, and the queue takes the goals in that order.
@@ -152,4 +154,20 @@ test('plan skill bug: a bug report gathers five parts of evidence, goes on witho
     goalPart.some((line) => line.startsWith('A bug goal is one goal. It starts with `Bug: `,')),
     'a bug goal is one goal that starts with Bug:',
   );
+});
+
+test('plan skill priority: a bug that stops the line ends its goal with Priority: high.', () => {
+  const lines = read().split('\n');
+  const sentence =
+    'When the bug stops the line, so that no plan can ship until it is fixed, end its goal with the sentence `Priority: high.` The queue then takes it before every feature.';
+  const goalsAt = lines.indexOf('## 2. Goals');
+  const startAt = lines.indexOf('## 3. Start');
+  const bugAt = lines.findIndex((line) => line.startsWith('A bug goal is one goal.'));
+  const at = lines.indexOf(sentence);
+  assert.equal(lines.filter((line) => line === sentence).length, 1, 'the sentence stands once');
+  assert.ok(goalsAt >= 0 && startAt > goalsAt, 'the goals section is found');
+  assert.ok(bugAt > goalsAt && bugAt < startAt, 'the bug goal line is in the goals section');
+  assert.equal(at, bugAt + 2, 'the sentence follows the bug goal line after one empty line');
+  assert.equal(lines[at - 1], '', 'the line before the sentence is empty');
+  assert.ok(at > goalsAt && at < startAt, 'the sentence is between ## 2. Goals and ## 3. Start');
 });
