@@ -122,8 +122,15 @@ test('config reread: a planner that waits for a seat reads selfwind.config.json 
         planner: [['claude-sonnet-5-5', 'high']], reviewer: [['rev-new', 'low']], builder: [['b-new', 'low']],
       }));
     };
+    let limited = false;
     const h = recorder((c) => {
-      if (c.role === 'lead') return c.model === 'claude-fable-5-2' ? LIMITED(clock + 5000, { limitModel: true }) : reply(planOne());
+      if (c.role === 'lead') {
+        if (c.model === 'claude-fable-5-2' && !limited) {
+          limited = true;
+          return LIMITED(clock + 5000, { limitModel: true });
+        }
+        return reply(planOne());
+      }
       if (c.role === 'reviewer') return reply(verdict(true, []));
       throw new Error('builder reached');
     });
@@ -191,6 +198,42 @@ test('wait keeps tries: a wait between align tries keeps the try level, the note
     assert.equal(result.questions[0].id, 'no-plan');
     assert.equal(result.questions[0].question, outOfTime(2, defaults().deadlines.plan).question);
     assert.equal(h.calls.length, 3);
+  });
+
+  // Case 3: try 0 fails the check, so not every try timed out; try 1 is limited, waits, and then times out.
+  // The wait must keep that, so the goal parks on the check's question and not on the out-of-time one.
+  await withRepo({}, async (root) => {
+    let clock = 1000000;
+    const sleep = async (ms: number): Promise<void> => { clock += ms; };
+    const h = recorder((c, n) => (n === 0 ? reply('I cannot plan this') : n === 1 ? LIMITED(clock + 5000) : TIMED_OUT()));
+    const { plan } = await startGoal({ root, goal: 'Add a thing' });
+    const deps: Deps = { start: h.start, seats: SEAT, config: given(planner), sleep, now: () => clock, log: () => {} };
+    const result = await carry({ root, planId: plan, ...deps });
+    assert.equal(result.state, 'parked');
+    if (result.state !== 'parked') return;
+    assert.equal(result.questions[0].id, 'no-plan');
+    assert.ok(result.questions[0].question.startsWith('No lead wrote a plan that passes the check'));
+    assert.equal(h.calls.length, 3);
+  });
+});
+
+test('wait keeps tries: a resumed align whose level is past the tries of a shorter config runs no try and parks as after its last try', async () => {
+  await withRepo({ 'selfwind.config.json': configText({ planner: [['p1', 'high'], ['p2', 'high'], ['p3', 'high']] }) }, async (root) => {
+    let clock = 1000000;
+    const sleep = async (ms: number): Promise<void> => {
+      clock += ms;
+      writeFileSync(join(root, 'selfwind.config.json'), configText({ planner: [['p-new', 'high']] }));
+    };
+    // Tries 0 and 1 time out; try 2 is limited for the seat and waits. The config then has one planner, so tries is 2.
+    const h = recorder((_c, n) => (n === 2 ? LIMITED(clock + 5000) : TIMED_OUT()));
+    const { plan } = await startGoal({ root, goal: 'Add a thing' });
+    const deps: Deps = { start: h.start, seats: SEAT, sleep, now: () => clock, log: () => {} };
+    const result = await carry({ root, planId: plan, ...deps });
+    assert.equal(result.state, 'parked');
+    if (result.state !== 'parked') return;
+    assert.equal(result.questions[0].id, 'no-plan');
+    assert.equal(result.questions[0].question, outOfTime(2, defaults().deadlines.plan).question);
+    assert.deepEqual(h.calls.map((c) => c.model), ['p1', 'p2', 'p3']);
   });
 });
 
