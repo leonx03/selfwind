@@ -7,6 +7,7 @@ import { URL } from 'node:url';
 export interface Watcher { on(event: 'error', listener: (e: Error) => void): unknown; close(): void }
 export interface AnswerReply { ok: boolean }
 export interface PlanReply { status: number; body: string }
+export type IntakeRoute = 'list' | 'new' | 'yes' | 'cancel';
 export interface BoardOptions {
   port: number;
   page: (token: string) => string;
@@ -16,6 +17,7 @@ export interface BoardOptions {
   debounceMs?: number;
   tickMs?: number;
   answer?: (body: unknown) => Promise<AnswerReply>;
+  intake?: (action: IntakeRoute, body: unknown) => Promise<AnswerReply>;
   plan?: (repo: string | null, id: string | null) => Promise<PlanReply>;
 }
 export interface BoardServer { url: string; token: string; changed(): void; close(): Promise<void> }
@@ -118,36 +120,47 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       });
     }
 
-    const answer = opts.answer;
-    if (answer) {
-      routes.set('POST /answer', async (req, res) => {
-        const refuse = (status: number, reason: string): void => { send(res, status, JSON_TYPE, JSON.stringify({ ok: false, reason })); };
-        const got = req.headers[TOKEN_HEADER];
-        const given = Buffer.from(typeof got === 'string' ? got : '');
-        const want = Buffer.from(token);
-        if (req.headers.origin !== `http://${req.headers.host ?? ''}` || given.length !== want.length || !timingSafeEqual(given, want)) {
-          refuse(403, 'forbidden: the request does not come from the board page');
-          return;
-        }
-        const media = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
-        if (media !== 'application/json') { refuse(415, 'a request must be JSON'); return; }
-        const chunks: Buffer[] = [];
-        let size = 0;
-        for await (const chunk of req as AsyncIterable<Buffer>) {
-          size += chunk.length;
-          if (size <= MAX_BODY) chunks.push(chunk);
-        }
-        if (size > MAX_BODY) { refuse(413, 'the request is too large'); return; }
-        let body: unknown;
-        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { refuse(400, 'the request is not JSON'); return; }
-        const reply = await answer(body);
-        if (reply.ok === true) {
-          send(res, 200, JSON_TYPE, JSON.stringify(reply));
+    // The guard of the board page: origin, token, JSON type, body size and parse, then the handler.
+    const guarded = (handle: (body: unknown) => Promise<AnswerReply>, refresh: boolean): Handler => async (req, res) => {
+      const refuse = (status: number, reason: string): void => { send(res, status, JSON_TYPE, JSON.stringify({ ok: false, reason })); };
+      const got = req.headers[TOKEN_HEADER];
+      const given = Buffer.from(typeof got === 'string' ? got : '');
+      const want = Buffer.from(token);
+      if (req.headers.origin !== `http://${req.headers.host ?? ''}` || given.length !== want.length || !timingSafeEqual(given, want)) {
+        refuse(403, 'forbidden: the request does not come from the board page');
+        return;
+      }
+      const media = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+      if (media !== 'application/json') { refuse(415, 'a request must be JSON'); return; }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size <= MAX_BODY) chunks.push(chunk);
+      }
+      if (size > MAX_BODY) { refuse(413, 'the request is too large'); return; }
+      let body: unknown;
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { refuse(400, 'the request is not JSON'); return; }
+      const reply = await handle(body);
+      if (reply.ok === true) {
+        send(res, 200, JSON_TYPE, JSON.stringify(reply));
+        if (refresh) {
           changed();
-        } else {
-          send(res, 409, JSON_TYPE, JSON.stringify(reply));
         }
-      });
+      } else {
+        send(res, 409, JSON_TYPE, JSON.stringify(reply));
+      }
+    };
+
+    const answer = opts.answer;
+    if (answer) routes.set('POST /answer', guarded(answer, true));
+
+    const intake = opts.intake;
+    if (intake) {
+      const actions: IntakeRoute[] = ['list', 'new', 'yes', 'cancel'];
+      for (const action of actions) {
+        routes.set(`POST /intake/${action}`, guarded((body) => intake(action, body), action !== 'list'));
+      }
     }
 
     const allowedHost = (host: string | undefined): boolean => {
