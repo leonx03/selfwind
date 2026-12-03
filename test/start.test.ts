@@ -18,6 +18,8 @@ import type { Seat } from '../src/seats.ts';
 import { answer } from '../src/cmd/answer.ts';
 import { summary as answerSummary } from '../src/cmd/answer.ts';
 import { carry, outOfTime, planIdFor, startGoal, summary as startSummary } from '../src/cmd/start.ts';
+import { revertShip } from '../src/heal.ts';
+import { markOf } from '../src/priority.ts';
 import type { CarryResult, Deps } from '../src/cmd/start.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -1376,5 +1378,41 @@ test('bug rewrite: a rewrite after a failed review that drops the bug mark is no
     assert.equal(onDisk.split('\n')[0], '# Bug: p1');
     assert.equal(onDisk.includes('Rewritten goal.'), false);
     assert.equal(git(root, ['log', '--all', '-p']).includes('Rewritten goal.'), false);
+  });
+});
+
+test('priority start: a bug goal with Priority: high. gets the priority file, and no other goal does', async () => {
+  await withRepo({}, async (root) => {
+    const { plan: id } = await startGoal({ root, goal: '  Bug: run returns two. Priority: high.' });
+    assert.equal(readFileSync(join(root, goalFile(id)), 'utf8'), 'Bug: run returns two. Priority: high.\n');
+    assert.equal(readFileSync(join(root, `plans/${id}.priority`), 'utf8'), 'high\n');
+    const plain = await startGoal({ root, goal: 'Bug: run returns two.' });
+    assert.equal(existsSync(join(root, `plans/${plain.plan}.priority`)), false);
+    const feature = await startGoal({ root, goal: 'Add x. Priority: high.' });
+    assert.equal(existsSync(join(root, `plans/${feature.plan}.priority`)), false);
+  });
+});
+
+test('priority kept: the priority file is committed with the plan and outlives a revert of the ship', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const h = harness([bugOne()], (c) => {
+      writeBuild(c.cwd, c.task, moduleSource(1));
+      return reply(json([{ id: 'reproduce', find: 'return 1;', replace: 'return 2;' }]));
+    });
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Bug: run returns two. Priority: high.', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const planCommits = git(root, ['log', '--format=%H%x09%s']).split('\n').filter((l) => l.endsWith(`\tselfwind: plan ${id}`));
+    assert.equal(planCommits.length, 1);
+    const hash = planCommits[0].split('\t')[0];
+    assert.deepEqual(
+      git(root, ['show', '--name-only', '--format=', hash]).split('\n').filter((l) => l !== '').sort(),
+      [`plans/${id}.md`, `plans/${id}.priority`].sort(),
+    );
+    assert.equal(git(root, ['show', `HEAD:plans/${id}.priority`]), 'high\n');
+    const reverted = revertShip(root, 'test', 0);
+    assert.equal('error' in reverted, false);
+    assert.equal(readFileSync(join(root, `plans/${id}.priority`), 'utf8'), 'high\n');
+    assert.deepEqual(markOf(root, id), { bug: true, high: true });
   });
 });
