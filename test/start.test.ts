@@ -12,6 +12,7 @@ import type { Config } from '../src/config.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
 import { writeRepos } from '../src/repos.ts';
+import { readReplies, writeReplies } from '../src/replies.ts';
 import { loadPlan } from '../src/plan.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
@@ -1414,5 +1415,123 @@ test('priority kept: the priority file is committed with the plan and outlives a
     assert.equal('error' in reverted, false);
     assert.equal(readFileSync(join(root, `plans/${id}.priority`), 'utf8'), 'high\n');
     assert.deepEqual(markOf(root, id), { bug: true, high: true });
+  });
+});
+
+// A kept goal of a plan, written where the accept of a plan keeps it.
+function keepGoalText(root: string, planId: string, text: string): void {
+  mkdirSync(join(root, '.selfwind', 'goals'), { recursive: true });
+  writeFileSync(join(root, '.selfwind', 'goals', `${planId}.txt`), `${text}\n`);
+}
+
+const planCommit = (root: string, id: string): string => git(root, ['log', '-1', '--format=%H', `--grep=selfwind: plan ${id}`]).trim();
+
+test('ticket reply goal: a goal is planned with all its replies, read ones too, and the accepted plan commits the replies marked read', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()]);
+    const { plan: id } = await startGoal({ root, goal: 'Add a thing' });
+    writeReplies(root, id, [{ text: 'Old reply.', at: 1, used_at: 2 }, { text: 'New reply.', at: 3 }]);
+    const result = await carry({ root, planId: id, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const prompt = leadCalls(h)[0].prompt;
+    assert.ok(prompt.includes('Old reply.') && prompt.includes('New reply.'));
+    const commit = planCommit(root, id);
+    const kept = JSON.parse(git(root, ['show', `${commit}:plans/${id}.replies.json`]));
+    assert.equal(kept[0].used_at, 2);
+    assert.equal(typeof kept[1].used_at, 'number');
+  });
+});
+
+test('ticket reply ready: a Ready plan whose build has not begun is planned again from its kept goal and its unread replies', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    keepGoalText(root, 'p1', 'Kept goal of p1.');
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const h = harness([planOne()]);
+    const result = await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const prompt = leadCalls(h)[0].prompt;
+    assert.ok(prompt.includes('Kept goal of p1.') && prompt.includes('Also do X.'));
+    assert.ok(planCommit(root, 'p1') !== '');
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(typeof readReplies(root, 'p1')[0].used_at, 'number');
+  });
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const h = harness([planOne()]);
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.ok(leadCalls(h)[0].prompt.includes('Test goal.'));
+  });
+});
+
+test('ticket reply built: a plan whose build has begun is not planned again, and its goal file is not written', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    git(root, ['branch', 'selfwind/p1']);
+    keepGoalText(root, 'p1', 'Kept goal of p1.');
+    writeReplies(root, 'p1', [{ text: 'Late reply.', at: 5 }]);
+    const h = harness([]);
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(read(ledgerFile(root)).some((e) => e.kind === 'session' && e.role === 'planner'), false);
+    assert.equal(h.calls.some((c) => c.role === 'lead'), false);
+  });
+});
+
+test('ticket reply parks: when the planning again parks on questions, the plan and the goal file stay, the reply stays unread, and the carry after the answer plans again', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    keepGoalText(root, 'p1', 'Kept goal of p1.');
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const before = readFileSync(join(root, 'plans/p1.md'), 'utf8');
+    const h = harness([questionJson('q1'), planOne()]);
+    const parked = await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.equal(parked.state, 'parked');
+    assert.equal(readFileSync(join(root, 'plans/p1.md'), 'utf8'), before);
+    assert.equal(readFileSync(join(root, goalFile('p1')), 'utf8').trim(), 'Kept goal of p1.');
+    assert.equal(readReplies(root, 'p1')[0].used_at, undefined);
+
+    const answered = await answerAndCarry({ root, planId: 'p1', questionId: 'q1', text: 'split it in two', ...depsOf(h, s.config, []) });
+    assert.deepEqual(answered, { state: 'shipped' });
+    const prompt = leadCalls(h)[1].prompt;
+    assert.ok(prompt.includes('Also do X.') && prompt.includes('split it in two'));
+    assert.equal(typeof readReplies(root, 'p1')[0].used_at, 'number');
+  });
+});
+
+test('ticket reply needs answer: a reply never unparks a plan with an open question', async () => {
+  const s = settings();
+  const open = { id: 'q1', question: 'Which?', recommendation: 'A', answer: null, asked_at: 1, answered_at: null };
+  await withRepo({ ...s.files, 'plans/p1.md': planOne(), 'plans/p1.questions.json': JSON.stringify([open]) }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'Also do X.', at: 5 }]);
+    const h = harness([]);
+    const result = await carry({ root, planId: 'p1', ...depsOf(h, s.config, []) });
+    assert.equal(result.state, 'parked');
+    assert.equal(h.calls.length, 0);
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(readReplies(root, 'p1')[0].used_at, undefined);
+  });
+});
+
+test('ticket reply none: a Ready plan without unread replies is not planned again, and a goal file that stands is not written over', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'plans/p1.md': planOne() }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'Old one.', at: 1, used_at: 2 }]);
+    const h = harness([]);
+    const lines: string[] = [];
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, lines) });
+    assert.equal(existsSync(join(root, goalFile('p1'))), false);
+    assert.equal(h.calls.some((c) => c.role === 'lead'), false);
+    assert.equal(read(ledgerFile(root)).some((e) => e.kind === 'session' && e.role === 'planner'), false);
+    assert.equal(lines.includes('replan p1: replies'), false);
+  });
+  await withRepo({ ...s.files, 'plans/p1.md': planOne(), 'plans/p1.goal.txt': 'Other text.\n' }, async (root) => {
+    writeReplies(root, 'p1', [{ text: 'New one.', at: 5 }]);
+    const h = harness([planOne()]);
+    const lines: string[] = [];
+    await carry({ root, planId: 'p1', ...depsOf(h, s.config, lines) });
+    assert.equal(lines.includes('replan p1: replies'), false);
+    assert.ok(leadCalls(h)[0].prompt.includes('Other text.'));
   });
 });

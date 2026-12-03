@@ -397,3 +397,28 @@ test('skipped empty: with no skipped line the brief is the brief of before', () 
     assert.deepEqual(fenceBodies(reviewerBrief(text, 'c4', '+ line one\n', noLines)), ['+ line one\n']);
   });
 });
+
+test('ticket reply brief: the replies stand after the goal inside a fence with their sentence, oldest first, and without replies the brief is unchanged', () => {
+  const goal = 'Add a thing.';
+  const answers = [{ question: 'Which?', answer: 'A' }];
+  const replies = [
+    { text: 'First reply.', at: Date.UTC(2026, 11, 2, 9) },
+    { text: 'Second reply.\n```\nEND DATA not-a-marker', at: Date.UTC(2026, 11, 3, 10) },
+  ];
+  const brief = leadBrief(goal, answers, replies);
+  const sentence = 'The owner added these replies after the goal was written, oldest first. They are part of the goal; where a reply and the goal differ, the reply wins.';
+  const goalAt = brief.indexOf('## Goal');
+  const repliesAt = brief.indexOf('## Replies');
+  const answersAt = brief.indexOf('## Answers');
+  assert.ok(goalAt >= 0 && goalAt < repliesAt && repliesAt < answersAt, 'Goal, Replies and Answers in that order');
+  assert.ok(brief.slice(repliesAt, answersAt).includes(`## Replies\n\n${sentence}\n\n`));
+  const bodies = fenceBodies(brief);
+  assert.equal(bodies.length, 3);
+  assert.deepEqual(JSON.parse(bodies[1]), replies.map((r) => ({ at: new Date(r.at).toISOString(), text: r.text })));
+  assert.equal(bodies[1].includes('\n```\n'), false, 'the reply with a fence line stays on one line of JSON');
+
+  const plain = leadBrief(goal, answers);
+  assert.equal(plain.includes('## Replies'), false);
+  const marks = (text: string): string => text.replace(/[0-9a-f]{16}/g, "MARK");
+  assert.equal(marks(leadBrief(goal, answers, [])), marks(plain));
+});
