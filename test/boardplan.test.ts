@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { escapeHtml } from '../src/board.ts';
@@ -86,6 +86,20 @@ function listRepos(home: string, paths: string[]): void {
   writeRepos(paths.map((path) => ({ path, branch: 'main' })), home);
 }
 
+// Every file under a directory, with its bytes, as one sorted list: a write anywhere shows as a change.
+function tree(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string): void => {
+    for (const entry of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else out.push(`${p}\n${readFileSync(p).toString('base64')}`);
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
 test('plan panel numbers', () => {
   const { home, dirs } = scratch();
   const root = makeRepo();
@@ -137,6 +151,14 @@ test('plan panel numbers', () => {
     assert.ok(onlySession.includes('data-num="touches">0<'));
     assert.ok(onlySession.includes('data-num="sessions">1<'));
 
+    // The panel writes nothing: the repo and the home stay as they are after every panel above.
+    const before = [tree(root), tree(home)];
+    for (const id of ['0001-a', '0003-c', '0004-d', '0007-g']) planPanel(home, root, id);
+    assert.deepEqual([tree(root), tree(home)], before);
+    // The panel knocks no endpoint and holds no write call: its source says so.
+    const source = readFileSync(new URL('../src/boardplan.ts', import.meta.url), 'utf8');
+    assert.equal(/writeFileSync|appendFileSync|mkdirSync|renameSync|unlinkSync|rmSync|knock|endpoint/.test(source), false);
+
     assert.equal(duration(0), '0s');
     assert.equal(duration(59499), '59s');
     assert.equal(duration(61000), '1m 01s');
@@ -164,6 +186,12 @@ test('plan panel text', () => {
   assert.equal(markdownHtml(example2.join('\r\n')), expected2);
   assert.equal(markdownHtml(example2.join('\n')), expected2);
   assert.equal(markdownHtml(example2.join('\n')).includes('<a'), false);
+
+  // A heading or a fence ends an open paragraph or list; a list ends at a heading or a fence.
+  assert.equal(markdownHtml(['One', '## Two', 'three'].join('\n')), '<p>One</p><h4>Two</h4><p>three</p>');
+  assert.equal(markdownHtml(['- a', '# H'].join('\n')), '<ul><li>a</li></ul><h3>H</h3>');
+  assert.equal(markdownHtml(['- a', FENCE, 'x', FENCE].join('\n')), '<ul><li>a</li></ul><pre><code>x</code></pre>');
+  assert.equal(markdownHtml(['One', FENCE, 'x', FENCE].join('\n')), '<p>One</p><pre><code>x</code></pre>');
 
   const { home, dirs } = scratch();
   const root = makeRepo();
