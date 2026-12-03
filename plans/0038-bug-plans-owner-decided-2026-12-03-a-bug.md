@@ -31,13 +31,13 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `skills/lead/SKILL.md`: `name: lead`, `A new plan has at most 2 checkpoints`, the line that starts with `Plan the smallest change that reaches the goal.`, the fence line that opens the `actions` block, the line that starts with `A plan that changes a line a criterion of an older plan pins`, and `Read the code first, and ask about it only when`.
   - `skills/plan/SKILL.md`: `## 1. Intent`, `Then stop and wait. Go on only after the human says yes.`, `## 3. Start`, `- **Open points**: what you do not know.` and `What you do not know is an open point for the planner, never a question and never a guess.`
 - What exists, read on 2026-12-03 with main at commit 6f72c19:
-  - `src/align.ts`: `checkNewPlan(text)` gives the errors of `loadPlan` when the plan does not read. Otherwise it gives the load errors, the errors of a checkpoint that is not open and a criterion that is not failed, the errors of the actions block, and last the limit errors of 2 checkpoints and 5 tasks. `goalFile(planId)` is `plans/<plan id>.goal.txt`. `readReply` takes a plan from its first line that starts with `# `.
+  - `src/align.ts`: `checkNewPlan(text)` gives the errors of `loadPlan` when the plan does not read (`loadPlan` gives `plan: null`, as for sections in the wrong order). Otherwise it gives the load errors, the errors of a checkpoint that is not open and a criterion that is not failed, the errors of the actions block, and last the limit errors of 2 checkpoints and 5 tasks. A plan that reads can still have load errors, such as `<criterion id>: names unknown task <task id>`. `goalFile(planId)` is `plans/<plan id>.goal.txt`. `readReply` takes a plan from its first line that starts with `# `.
   - `src/cmd/start.ts`: `startGoal` writes the trimmed goal to the goal file. `align(root, planId, d, ledger)` reads the goal with `.trim()`, gives the planner the lead skill and the goal, and tries the planner's pairs in turn, at least twice. A reply that is a plan is checked with `const errors = checkNewPlan(got.text);`. A plan with errors goes to the next try with the errors under `## Last attempt`. A plan without errors is accepted and committed as `selfwind: plan <id>`. `src/cmd/add.ts` and `src/planreview.ts` check with `checkNewPlan` too. `src/replan.ts` does not use it.
   - `src/planreview.ts`: `rewrite(o, planFile, text, reasons)` gives a lead the plan and the reasons, on each pair of the planner in turn. It skips a reply that is no plan, that equals `text` or that fails `checkNewPlan`, and commits the first other reply as `selfwind: plan <id> after review`. When no reply is taken it logs `plan review: no rewrite, building as it is`.
-  - `test/align.test.ts` has the helper `planText(tasks, cps, crits)`, whose title line is `# Test plan`, and the constants `TASK`, `CP` and `CRIT`.
+  - `test/align.test.ts` has the helper `planText(tasks, cps, crits)`, whose title line is `# Test plan`, and the constants `TASK`, `CP` and `CRIT`. Its import from `../src/align.ts` spans lines 6 to 9 today, and it imports `loadPlan` from `../src/plan.ts`.
   - `test/add.test.ts` has `planOne()` with the title `# Plan p1`, the criterion `"id": "t1-run"` (as `JSON.stringify(value, null, 2)` writes it), task `t1` owning `src/t1.js` and `test/t1.test.js`, test `['node', '--test', '--test-name-pattern', 't1 returns', 'test/t1.test.js']` and mutation file `src/t1.js`. It also has the constant `DRAFT` (`.selfwind/drafts/0001-a.md`) and the helpers `inRepo`, `draft` and `cli`.
-  - `test/start.test.ts` has `planOne()` like that of `test/add.test.ts`, `settings()` (planner list of two pairs), `withRepo`, `harness(leads, builder)`, `depsOf`, `startAndCarry`, `failingPlanReview`, `leadCalls`, `builderCalls`, `inOrder`, `writeBuild`, `moduleSource`, `reply`, `json` and `git`. The default builder pins the criterion `<task>-run`.
-  - `skills/lead/SKILL.md` has 69 lines. Its section `## Start` ends with item 4, then one empty line and `## Reply with questions`. `test/skills.test.ts` holds it to 80 lines.
+  - `test/start.test.ts` has `planOne()` like that of `test/add.test.ts`, `settings()` (planner list of two pairs), `withRepo`, `harness(leads, builder)`, `depsOf`, `startAndCarry`, `failingPlanReview`, `leadCalls`, `builderCalls`, `inOrder`, `writeBuild`, `moduleSource`, `reply`, `json` and `git`. The default builder pins the criterion `<task>-run`. The prompt of a builder holds the text of the plan file as it is on disk.
+  - `skills/lead/SKILL.md` has 68 lines. Its section `## Start` ends with item 4, then one empty line and `## Reply with questions`. `test/skills.test.ts` holds it to 80 lines.
   - `skills/plan/SKILL.md` has 50 lines. `test/plan-skill.test.ts` holds it line for line in `AGREED`, with each backtick written as a backslash and a backtick. `plan skill steps` asks for exactly the `## ` headings `## 1. Intent`, `## 2. Goals`, `## 3. Start` and `## Rules`. `plan skill intent` reads the text from `## 1. Intent` to `## 2. Goals`. `plan skill shape` holds the file to 80 lines and a front matter of two lines.
 
 ## Tasks
@@ -53,7 +53,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ### t1
 
-`src/align.ts` gets three exported functions and lines in `checkNewPlan`. No line of `src/align.ts` that exists changes. `test/align.test.ts` gets the three new names on its import from `../src/align.ts` and five tests at its end. `test/add.test.ts` gets one test at its end.
+`src/align.ts` gets three exported functions and lines in `checkNewPlan`. No line of `src/align.ts` that exists changes. `test/align.test.ts` gets the three new names on its import from `../src/align.ts` and five tests at its end. That import keeps its several lines: one new line `  bugGoalErrors, isBugGoal, isBugPlan,` goes directly before `} from '../src/align.ts';`, and no other line of it changes. `scripts/build.ts` rewrites only the files of `bin/` and `src/`, so the one-line rule for imports does not reach a test file. `test/add.test.ts` gets one test at its end.
 
 ```ts
 export function isBugGoal(goal: string): boolean
@@ -64,21 +64,30 @@ export function bugGoalErrors(goal: string, text: string): string[]
 - `isBugGoal(goal)` is true when the goal, with the white space at its start trimmed, starts with `Bug: ` (capital B, a colon, a space). (`bug marks`)
 - `isBugPlan(text)` reads `\r\n` as `\n`. It is true when the first line that starts with `# ` starts with `# Bug: `. A text without such a line is no bug plan. (`bug marks`)
 - `bugGoalErrors(goal, text)` is exactly `['a bug goal needs a bug plan: its title line starts with # Bug:']` when `isBugGoal(goal)` is true and `isBugPlan(text)` is false. Otherwise it is `[]`. (`bug goal errors`)
-- `checkNewPlan(text)` adds the rules of a bug plan only when the plan reads and `isBugPlan(text)` is true. It adds their errors to `errors` after the errors of the actions block, so the limit errors stay last. A plan that is no bug plan gets exactly the errors it gets today. (`bug plan reproduce`)
+- `checkNewPlan(text)` adds the rules of a bug plan only when the plan reads (`loadPlan` gives a plan that is not `null`) and `isBugPlan(text)` is true. A bug plan that does not read gets exactly the errors of `loadPlan`, as today. It adds their errors to `errors` after the errors of the actions block, so the limit errors stay last. A plan that is no bug plan gets exactly the errors it gets today. (`bug plan reproduce`)
 - The rules of a bug plan, with their errors word for word:
   1. A criterion with the id `reproduce` exists. Without it, the one bug error is `a bug plan needs the criterion reproduce: a test that fails on main because of the bug`, and rules 2 to 4 are not checked. (`bug plan reproduce`)
   2. The task of `reproduce` is the first task of the first checkpoint: the first record of the Tasks list whose `checkpoint` is the id of the first record of the Checkpoints list. Otherwise: `reproduce: the bug is reproduced in the first task of the first checkpoint`. (`bug plan first task`)
   3. Its `test` list holds a string that is one of the `owns` of its task. Otherwise, and also when its task is not found: `reproduce: its test names no file that its task owns`. (`bug plan fix`)
   4. Its `test` list does not hold its `mutation.file`. Otherwise: `reproduce: its mutation changes a file its test names, not the fix`. (`bug plan fix`)
-  The errors of rules 2, 3 and 4 come in that order when more than one applies.
+  The errors of rules 2, 3 and 4 come in that order when more than one applies. (`bug plan fix`)
 
-The tests in `test/align.test.ts` build their plans with `planText`. The good bug plan is `planText([{ ...TASK, owns: ['src/a.ts', 'test/a.test.ts'] }], [CP], [{ ...CRIT, id: 'reproduce', test: ['node', '--test', 'test/a.test.ts'] }])` with its title `# Test plan` replaced by `# Bug: test plan`.
+The tests in `test/align.test.ts` build their plans with `planText`. The good bug plan is `planText([{ ...TASK, owns: ['src/a.ts', 'test/a.test.ts'] }], [CP], [{ ...CRIT, id: 'reproduce', test: ['node', '--test', 'test/a.test.ts'] }])` with its title `# Test plan` replaced by `# Bug: test plan`. Below, `R1`, `R2`, `R3` and `R4` are the errors of rules 1 to 4.
 
-- `bug marks`: `isBugGoal` is true for `Bug: run fails` and `  Bug: run fails`. It is false for `Bug plans (owner decided)`, `bug: run fails`, `Bug:run fails` and `A Bug: run fails`. `isBugPlan` is true for the good bug plan, for the same text with `\r\n` line ends, and for `words\n# Bug: x\n`. It is false for `planText` as it is, for `# Plan 1: Bug: x\n`, for `## Bug: x\n# Plan\n`, and for `# Plan\n# Bug: x\n`.
+- `bug marks`: `isBugGoal` is true for `Bug: run fails` and `  Bug: run fails`. It is false for `Bug plans (owner decided)`, `bug: run fails`, `Bug:run fails` and `A Bug: run fails`. `isBugPlan` is true for the good bug plan, for the same text with `\r\n` line ends, and for `words\n# Bug: x\n`. It is false for `planText` as it is, for `# Plan 1: Bug: x\n`, for `## Bug: x\n# Plan\n`, for `# Plan\n# Bug: x\n`, and for the texts without a line that starts with `# `: `''` and `words\n## Bug: x\n`.
 - `bug goal errors`: `bugGoalErrors('Bug: x', planText([TASK], [CP], [CRIT]))` is the one error above. `bugGoalErrors('Bug: x', <the good bug plan>)` and `bugGoalErrors('Add x', planText([TASK], [CP], [CRIT]))` are `[]`.
-- `bug plan reproduce`: `checkNewPlan` of the good bug plan is `[]`. With the criterion id `c1-a` in place of `reproduce` it is exactly the rule 1 error. That same text with the title `# Test plan` is `[]`.
-- `bug plan first task`: two tasks of `c1`, `t1` owning `src/b.ts` with a criterion `c1-b`, then `t2` owning `src/a.ts` and `test/a.test.ts` with `reproduce`, give exactly the rule 2 error. The checkpoints `c1` and `c2`, with `reproduce` on the one task of `c2`, give exactly the rule 2 error too.
-- `bug plan fix`: `reproduce` with the test `['node', '--test']` gives exactly the rule 3 error. `reproduce` with the mutation file `test/a.test.ts` gives exactly the rule 4 error.
+- `bug plan reproduce`:
+  - `checkNewPlan` of the good bug plan is `[]`. With the criterion id `c1-a` in place of `reproduce` it is exactly `[R1]`. That same text with the title `# Test plan` is `[]`.
+  - Not read: that text with the criterion id `c1-a` and its line `## Tasks` removed is a bug plan that does not read. `checkNewPlan` of it deep-equals `loadPlan` of it `.errors`, which has one error, and does not hold `R1`.
+  - Limits last: three checkpoints `c1`, `c2` and `c3` (`CP` with each id), the tasks `t1` of `c1` owning `src/a.ts` and `test/a.test.ts`, `t2` of `c2` owning `src/b.ts` and `t3` of `c3` owning `src/c.ts`, and the criteria `c1-a` of `t1` (as `CRIT`), `c2-a` of `t2` with the mutation file `src/b.ts` and `c3-a` of `t3` with the mutation file `src/c.ts`, titled `# Bug: test plan`. `checkNewPlan` of it is exactly `[R1, 'a new plan has 3 checkpoints; the limit is 2']`.
+- `bug plan first task`:
+  - One checkpoint `c1` with two tasks: `t1` owning `src/b.ts`, with the criterion `c1-b` of `t1` (test `['node', '--test']`, mutation file `src/b.ts`), then `t2` owning `src/a.ts` and `test/a.test.ts`, with `reproduce` of `t2` (test `['node', '--test', 'test/a.test.ts']`, mutation file `src/a.ts`). This gives exactly `[R2]`.
+  - The checkpoints `c1` and `c2`: the task `t1` of `c1` owning `src/b.ts`, with the criterion `c1-b` of `t1` (test `['node', '--test']`, mutation file `src/b.ts`), and the task `t2` of `c2` owning `src/a.ts` and `test/a.test.ts`, with `reproduce` of `t2` (test `['node', '--test', 'test/a.test.ts']`, mutation file `src/a.ts`). This gives exactly `[R2]` too.
+- `bug plan fix`, each on the good bug plan with the changes named:
+  - `reproduce` with the test `['node', '--test']` gives exactly `[R3]`.
+  - `reproduce` with the mutation file `test/a.test.ts` gives exactly `[R4]`.
+  - Task not found and the order: `reproduce` of the task `t9`, with the test `['node', '--test', 'src/a.ts']` and the mutation file `src/a.ts`. The plan reads with load errors. `checkNewPlan` of it deep-equals `[...loadPlan(text).errors, R2, R3, R4]`.
+  - Order of 2 and 3: the plan of the first case of `bug plan first task`, with the test of `reproduce` set to `['node', '--test']`, gives exactly `[R2, R3]`.
 
 The test in `test/add.test.ts` (`bug add`, the `use` command of c1):
 
@@ -99,12 +108,12 @@ The new test names:
 `src/cmd/start.ts` and `src/planreview.ts` each get one new line and one name or two on their import from the align module. Nothing else in them changes. `test/start.test.ts` gets `bugGoalErrors` on its import from `../src/align.ts` and two tests at its end.
 
 - In `align` of `src/cmd/start.ts`, the line directly after `const errors = checkNewPlan(got.text);` adds `bugGoalErrors(goal, got.text)` to `errors`. An unmarked plan of a bug goal is not accepted: it goes to the next try with the error under `## Last attempt`, as any plan the check rejects does. The plan of a goal that is no bug goal is checked as today. (`bug goal plan`)
-- In `rewrite` of `src/planreview.ts`, the line directly after `if (checkNewPlan(got.text).length > 0) continue;` skips a reply when `isBugPlan(text)` is true and `isBugPlan(got.text)` is false. A rewrite of a bug plan that loses the mark is never written or committed. (`bug rewrite`)
+- In `rewrite` of `src/planreview.ts`, the line directly after `if (checkNewPlan(got.text).length > 0) continue;` skips a reply when `isBugPlan(text)` is true and `isBugPlan(got.text)` is false. A rewrite of a bug plan that loses the mark is never written to the plan file and never committed. (`bug rewrite`)
 
 Both tests use `bugOne`: `planOne()` with `# Plan p1` replaced by `# Bug: p1` and `"id": "t1-run"` replaced by `"id": "reproduce"`. They also use a builder written in the test that calls `writeBuild(c.cwd, c.task, moduleSource(1))` and replies with the pins `json([{ id: 'reproduce', find: 'return 1;', replace: 'return 2;' }])`.
 
 - `bug goal plan`: with `settings()`, the leads reply `planOne()` and then `bugOne`. `startAndCarry` with the goal `Bug: run returns two` ends `shipped`. Two lead sessions ran. `checkNewPlan(planOne())` is `[]`. The prompt of the second lead holds `## Last attempt` and `bugGoalErrors('Bug: x', planOne()).join('\n')`. The first line of `git show HEAD:plans/<id>.md` is `# Bug: p1`.
-- `bug rewrite`: with `settings()` and a repo whose `plans/0001-bug.md` is `bugOne`, the harness is `failingPlanReview(harness([r, r], <the builder>), ['t1: a rule has no test.'])`. Here `r` is `bugOne` with `# Bug: p1` replaced by `# Plan p1` and `Test goal.` replaced by `Rewritten goal.`. `carry` of `0001-bug` ends `shipped`. The log lines hold `plan fix level 0`, `plan fix level 1` and `plan review: no rewrite, building as it is`, in that order. No commit subject is `selfwind: plan 0001-bug after review`, and the first line of `git show HEAD:plans/0001-bug.md` is `# Bug: p1`.
+- `bug rewrite`: with `settings()` and a repo whose `plans/0001-bug.md` is `bugOne`, the harness is `failingPlanReview(harness([r, r], <the builder>), ['t1: a rule has no test.'])`. Here `r` is `bugOne` with `# Bug: p1` replaced by `# Plan p1` and `Test goal.` replaced by `Rewritten goal.`. `carry` of `0001-bug` ends `shipped`. The log lines hold `plan fix level 0`, `plan fix level 1` and `plan review: no rewrite, building as it is`, in that order. No commit subject is `selfwind: plan 0001-bug after review`. The first line of `git show HEAD:plans/0001-bug.md` is `# Bug: p1`. The rewrite was never written either: the prompt of the first builder call does not hold `Rewritten goal.`, the file `plans/0001-bug.md` in the working tree starts with `# Bug: p1` and does not hold `Rewritten goal.`, and `git log --all -p` does not hold `Rewritten goal.`.
 
 The new test names in `test/start.test.ts`:
 
@@ -113,7 +122,7 @@ The new test names in `test/start.test.ts`:
 
 ### t3
 
-`skills/lead/SKILL.md` gets eight lines between the empty line after item 4 of `## Start` and the heading `## Reply with questions`. The new lines, in this order, are: the heading, an empty line, the intro line, an empty line, the three numbered lines and an empty line. Nothing else in the file changes, and it then has 77 lines. (`lead bug goal`)
+`skills/lead/SKILL.md` gets eight lines between the empty line after item 4 of `## Start` and the heading `## Reply with questions`. The new lines, in this order, are: the heading, an empty line, the intro line, an empty line, the three numbered lines and an empty line. Nothing else in the file changes, and it then has 76 lines. (`lead bug goal`)
 
 ```text
 ## A bug goal
@@ -125,7 +134,7 @@ A goal that starts with `Bug: ` is a bug goal. Its plan is a bug plan: the title
 3. When you cannot make the bug show in a test, ask one question about it instead of a plan, with your recommendation.
 ```
 
-`test/lead-limits.test.ts` gets one test at its end, which reads the skill as `lead smallest change` does. It asserts that each of the four text lines above stands in the file exactly once. It asserts that the heading `## A bug goal` stands once, after the line `## Start` and directly before `## Reply with questions` (as the first `## ` heading after `## Start`), and that the intro line and the three numbered lines stand between those two headings in the order above.
+`test/lead-limits.test.ts` gets one test at its end, which reads the skill as `lead smallest change` does. It asserts that each of the four text lines above stands in the file exactly once. It asserts that the heading `## A bug goal` stands once and is the first `## ` heading after the line `## Start`. It also asserts that the next `## ` heading after `## A bug goal` is `## Reply with questions`. The intro line and the three numbered lines stand between those two headings in the order above. The line before `## Reply with questions` is empty, and the line before that is the third numbered line.
 
 The new test name: `lead bug goal: the lead skill says that a bug goal is planned from its cause, with a reproducing test in the first task, or asked about`
 
