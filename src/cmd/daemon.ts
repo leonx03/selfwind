@@ -51,7 +51,14 @@ export function intakeServer(home: string, opts: { wake: () => void; log: (line:
   } catch (e) {
     opts.log(`intake records not read: ${(e as Error).message}`);
   }
-  const deps = { wake: opts.wake, log: opts.log, signal: ctl.signal, ...(opts.start === undefined ? {} : { start: opts.start }) };
+  // A seat wait ends at the stop, and its timer is cleared there, so the timer does not keep the daemon alive.
+  const sleep = (ms: number): Promise<void> => new Promise<void>((done) => {
+    const timer = setTimeout(done, ms);
+    const end = (): void => { clearTimeout(timer); done(); };
+    if (ctl.signal.aborted) end();
+    else ctl.signal.addEventListener('abort', end, { once: true });
+  });
+  const deps = { wake: opts.wake, log: opts.log, signal: ctl.signal, sleep, ...(opts.start === undefined ? {} : { start: opts.start }) };
   return {
     handle: async (action, body) => {
       try {

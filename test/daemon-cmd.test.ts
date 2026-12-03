@@ -5,7 +5,7 @@ import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { branchOf, logFile, runQueue } from '../src/cmd/daemon.ts';
@@ -1062,6 +1062,32 @@ test('daemon intake stop: stopping the intake server aborts the running intake s
     assert.equal(aborted, true);
     const records = JSON.parse(readFileSync(intakeFile(home), 'utf8')) as { state: string }[];
     assert.deepEqual(records.map((x) => x.state), ['running']);
+
+    // A session that waits for a seat ends at the stop too, and the process of the intake server then exits on its own.
+    append(ledgerFile(repo), { kind: 'limit', at: Date.now(), seat: 'default', until: Date.now() + 3600000 });
+    const daemonUrl = pathToFileURL(join(ROOT, 'src', 'cmd', 'daemon.ts')).href;
+    const code = [
+      `const { intakeServer } = await import(${JSON.stringify(daemonUrl)});`,
+      `const server = intakeServer(${JSON.stringify(home)}, { wake: () => {}, log: () => {}, start: async () => { console.log('session'); throw new Error('no session'); } });`,
+      `const reply = await server.handle('new', { repo: ${JSON.stringify(repo)}, idea: 'Wait' });`,
+      `console.log(reply.ok ? reply.intake.state : reply.reason);`,
+      `await new Promise((r) => setTimeout(r, 300));`,
+      `await server.stop();`,
+      `console.log('stopped');`,
+    ].join('\n');
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { windowsHide: true });
+    let out = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => { out += d; });
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', () => {});
+    try {
+      const exited = new Promise<number | null>((resolve) => { child.once('exit', (exitCode) => resolve(exitCode)); });
+      assert.equal(await within(exited, 30000, 'the exit of the intake server process'), 0);
+      assert.equal(out, 'running\nstopped\n');
+    } finally {
+      if (child.exitCode === null) child.kill();
+    }
   } finally {
     removeDir(home);
     removeDir(repo);
