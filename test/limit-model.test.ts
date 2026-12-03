@@ -98,6 +98,30 @@ test('limit model planner: a planner limited on one model moves to the next mode
   }
 });
 
+test('limit model role: the align session line has the role planner, and the harness call keeps the role lead', async () => {
+  const root = makeRepo();
+  try {
+    const config: Config = { ...defaults(), models: { planner: [['p1', 'high']] } };
+    const roles: string[] = [];
+    const start: Start = async (o) => {
+      roles.push(o.role);
+      return reply(QUESTIONS);
+    };
+    const { plan } = await startGoal({ root, goal: 'Add a thing' });
+    await carry({ root, planId: plan, start, seats: ONE_SEAT, config, now: () => NOW, sleep: async () => {}, log: () => {} });
+
+    assert.deepEqual(roles, ['lead']);
+    const sessions = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e] : []));
+    assert.ok(sessions.length > 0);
+    for (const e of sessions) {
+      assert.equal(e.role, 'planner');
+      assert.equal(e.model, 'p1');
+    }
+  } finally {
+    removeDir(root);
+  }
+});
+
 test('limit scope: a model limit is told from a seat limit by the event, the message, and the reading', () => {
   // The event decides first.
   assert.equal(modelLimit("You've hit your session limit", rejected('seven_day_opus'), null, NOW), true);
