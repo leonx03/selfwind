@@ -20,11 +20,14 @@ export interface BoardOptions {
   reply?: (body: unknown) => Promise<AnswerReply>;
   intake?: (action: IntakeRoute, body: unknown) => Promise<AnswerReply>;
   plan?: (repo: string | null, id: string | null) => Promise<PlanReply>;
+  attachment?: (repo: string | null, id: string | null, name: string | null) => Promise<{ status: number; type: string; body: Buffer | string }>;
 }
 export interface BoardServer { url: string; token: string; changed(): void; close(): Promise<void> }
 
 export const TOKEN_HEADER = 'x-selfwind-token';
 export const MAX_BODY = 65536;
+export const MAX_IMAGE_BODY = 36 * 1024 * 1024;
+const IMAGE_PATHS = ['/reply', '/intake/new'];
 
 interface Stream { res: ServerResponse; filter: string | null; last: string | null }
 type Handler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<void>;
@@ -143,8 +146,17 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       });
     }
 
+    const attachment = opts.attachment;
+    if (attachment) {
+      routes.set('GET /attachment', async (_req, res, url) => {
+        const r = await attachment(url.searchParams.get('repo'), url.searchParams.get('id'), url.searchParams.get('name'));
+        res.writeHead(r.status, { 'Content-Type': r.type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.end(r.body);
+      });
+    }
+
     // The guard of the board page: origin, token, JSON type, body size and parse, then the handler.
-    const guarded = (handle: (body: unknown) => Promise<AnswerReply>, refresh: boolean): Handler => async (req, res) => {
+    const guarded = (handle: (body: unknown) => Promise<AnswerReply>, refresh: boolean): Handler => async (req, res, url) => {
       const refuse = (status: number, reason: string): void => { send(res, status, JSON_TYPE, JSON.stringify({ ok: false, reason })); };
       const got = req.headers[TOKEN_HEADER];
       const given = Buffer.from(typeof got === 'string' ? got : '');
@@ -155,13 +167,14 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
       }
       const media = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
       if (media !== 'application/json') { refuse(415, 'a request must be JSON'); return; }
+      const limit = IMAGE_PATHS.includes(url.pathname) ? MAX_IMAGE_BODY : MAX_BODY;
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of req as AsyncIterable<Buffer>) {
         size += chunk.length;
-        if (size <= MAX_BODY) chunks.push(chunk);
+        if (size <= limit) chunks.push(chunk);
       }
-      if (size > MAX_BODY) { refuse(413, 'the request is too large'); return; }
+      if (size > limit) { refuse(413, 'the request is too large'); return; }
       let body: unknown;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { refuse(400, 'the request is not JSON'); return; }
       const reply = await handle(body);

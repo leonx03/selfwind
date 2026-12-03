@@ -1595,3 +1595,30 @@ test('ticket reply none: a Ready plan without unread replies is not planned agai
     assert.ok(leadCalls(h)[0].prompt.includes('Other text.'));
   });
 });
+
+test('board image goal file: startGoal with images copies them as goal-1 and goal-2 into the plan\'s attachments folder and writes the goal file once with the Image lines, and without images writes the goal as before', async () => {
+  await withDir(async (dir) => {
+    const src = join(dir, 'src');
+    mkdirSync(src);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(8)]);
+    const one = join(src, 'idea-1.png');
+    const two = join(src, 'idea-2.jpg');
+    writeFileSync(one, png);
+    writeFileSync(two, jpeg);
+    const { plan } = await startGoal({ root: dir, goal: '  Add a thing  ', images: [one, two] });
+    assert.equal(plan, '0001-add-thing');
+    const kept = join(dir, '.selfwind', 'attachments', plan);
+    assert.deepEqual(readFileSync(join(kept, 'goal-1.png')), png);
+    assert.deepEqual(readFileSync(join(kept, 'goal-2.jpg')), jpeg);
+    assert.equal(
+      readFileSync(join(dir, goalFile(plan)), 'utf8'),
+      `Add a thing\n\nImage: ${join(kept, 'goal-1.png')}\nImage: ${join(kept, 'goal-2.jpg')}\n`,
+    );
+
+    const bare = await startGoal({ root: dir, goal: 'Another thing', images: [] });
+    assert.equal(bare.plan, '0002-another-thing');
+    assert.equal(readFileSync(join(dir, goalFile(bare.plan)), 'utf8'), 'Another thing\n');
+    assert.equal(existsSync(join(dir, '.selfwind', 'attachments', bare.plan)), false);
+  });
+});

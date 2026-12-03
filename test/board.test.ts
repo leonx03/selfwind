@@ -342,7 +342,10 @@ function fakeNode(attrs: Record<string, string> = {}): any {
     disabled: false,
     value: '',
     textContent: '',
-    innerHTML: '',
+    html: '',
+    innerSets: [] as string[],
+    get innerHTML() { return this.html; },
+    set innerHTML(v: string) { this.innerSets.push(v); this.html = v; },
     focusCalls: 0,
     getAttribute: (name: string) => (name in attrs ? attrs[name] : null),
     setAttribute(name: string, value: string) { attrs[name] = value; },
@@ -422,6 +425,8 @@ function boardRig(): any {
   intakeForm.querySelector = (sel: string) => ({ select: intakeSelect, textarea: intakeIdea, '.refused': intakeRefused } as Record<string, unknown>)[sel] ?? null;
   const intakeCancel = fakeNode();
   const intakeList = domNode();
+  const intakeThumbs = domNode();
+  intakeThumbs.hidden = true;
   const pillBox = fakeNode();
   const pillText = fakeNode();
   const planClose = fakeNode();
@@ -429,14 +434,17 @@ function boardRig(): any {
   const replyForm = fakeNode();
   replyForm.hidden = true;
   const replyText = fakeNode();
+  const replyThumbs = domNode();
+  replyThumbs.hidden = true;
   const replySend = fakeNode();
   const replyRefused = fakeNode();
   replyRefused.hidden = true;
   replyForm.querySelector = (sel: string) => ({ '.send': replySend, '.refused': replyRefused } as Record<string, unknown>)[sel] ?? null;
   const elements: Record<string, unknown> = {
     board, offline, said, plan: panel, 'plan-body': planBody, pill: pillBox, 'pill-text': pillText, 'plan-close': planClose,
-    'reply-form': replyForm, 'reply-text': replyText,
+    'reply-form': replyForm, 'reply-text': replyText, 'reply-thumbs': replyThumbs,
     'new-goal': newGoal, intake: intakeSection, 'intake-form': intakeForm, 'intake-cancel': intakeCancel, 'intake-list': intakeList,
+    'intake-thumbs': intakeThumbs,
   };
 
   const sources: any[] = [];
@@ -461,6 +469,9 @@ function boardRig(): any {
     },
     EventSource: function (this: any, url: string) { this.url = url; sources.push(this); },
     location: { search: '' },
+    FileReader: function (this: any) {
+      this.readAsDataURL = (f: any) => { this.result = `data:${f.type};base64,${f.b64}`; this.onload(); };
+    },
     JSON,
     setInterval: (f: () => void, ms: number) => { timers.push({ f, ms }); },
     setTimeout: (f: () => void, ms: number) => { timeouts.push({ f, ms }); },
@@ -486,8 +497,8 @@ function boardRig(): any {
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, plans, heldPlans, timers,
-    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, timeouts,
-    replyForm, replyText, replySend, replyRefused,
+    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, intakeThumbs, timeouts,
+    replyForm, replyText, replySend, replyRefused, replyThumbs,
     run: context as any,
     clickOn: (btn: unknown) => fakeEvent(within({ 'button[data-act]': btn, '[data-question]': dd, 'article.card': card })),
     submitOn: () => fakeEvent(within({ '[data-question]': dd, 'article.card': card })),
@@ -614,7 +625,7 @@ test('board panel', () => {
   assert.ok(page.includes([
     '<div class="view">',
     '<main id="board"><p class="empty">Loading the board…</p></main>',
-    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>',
+    '<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><div id="reply-thumbs" class="thumbs" hidden></div><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>',
     '</div>',
   ].join('\n')));
 
@@ -895,7 +906,7 @@ test('board pill script', () => {
 
 test('board below', () => {
   const page = pageHtml('tok');
-  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>'));
+  assert.ok(page.includes('<aside id="plan" class="plan" aria-label="Plan"><p class="plan-label">Selected plan</p><button type="button" id="plan-close" class="reply" data-act="close" hidden>Close</button><div id="plan-body">Pick a card to see its plan here.</div><form id="reply-form" class="reply-box" hidden><label class="hint" for="reply-text">Add to this goal or plan, like a reply on a ticket.</label><textarea id="reply-text" name="text" rows="3"></textarea><div id="reply-thumbs" class="thumbs" hidden></div><button type="submit" class="send">Send</button><p class="refused" role="alert" hidden></p></form></aside>'));
 
   const r = boardRig();
   const a = cardA();
@@ -1838,6 +1849,208 @@ test('ticket reply design: the Selected plan panel of the artboard has the repli
   const components = readFileSync(new URL('../design/project/Components.dc.html', import.meta.url), 'utf8');
   assert.ok(/class="reply-item" data-read="yes"/.test(components), 'Components has the read reply item');
   assert.ok(/class="reply-item" data-read="no"/.test(components), 'Components has the waiting reply item');
+});
+
+// Image fixtures: the signature bytes and then zeros, built at run time.
+function pngBytes(): Buffer { return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]); }
+function jpegBytes(): Buffer { return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(8)]); }
+function imageFile(type: string, bytes: Buffer, size = bytes.length): any { return { type, size, b64: bytes.toString('base64') }; }
+function pasteOf(files: any[]): any {
+  const e = fakeEvent(null);
+  e.clipboardData = { items: files.map((f) => ({ kind: 'file', type: f.type, getAsFile: () => f })) };
+  return e;
+}
+function dropEvent(files: any[], types: string[] = ['Files']): any {
+  const e = fakeEvent(null);
+  e.dataTransfer = { files, types };
+  return e;
+}
+
+test('board image paste: a pasted png and a dropped jpeg in the Reply box show as thumbnails, the remove button drops one, Send posts the rest as type and data, and an ok reply clears them', async () => {
+  const rig = boardRig();
+  const a = cardA();
+  rig.cards.push(a);
+  rig.state.plan = { ok: true, body: '<h2>T</h2>' };
+  rig.state.reply = { ok: true, said: 'replied on 0001-a', steps: [] };
+  rig.handlers.click(fakeEvent(within({ 'article.card': a })));
+  await settle();
+  assert.equal(rig.replyThumbs.hidden, true);
+
+  // A paste with no image file is left to the browser.
+  const text = fakeEvent(null);
+  text.clipboardData = { items: [{ kind: 'string', type: 'text/plain', getAsFile: () => null }] };
+  rig.replyText.listeners.paste(text);
+  assert.equal(text.calls, 0);
+
+  // A pasted png shows as one thumbnail.
+  const png = imageFile('image/png', pngBytes());
+  const pasted = pasteOf([png]);
+  rig.replyText.listeners.paste(pasted);
+  assert.equal(pasted.calls, 1);
+  assert.equal(rig.replyThumbs.hidden, false);
+  assert.equal(rig.replyThumbs.kids.length, 1);
+
+  // A dragover with files is allowed; one without files is not.
+  const over = dropEvent([], ['Files']);
+  rig.replyText.listeners.dragover(over);
+  assert.equal(over.calls, 1);
+  const textDrag = dropEvent([], ['text/plain']);
+  rig.replyText.listeners.dragover(textDrag);
+  assert.equal(textDrag.calls, 0);
+
+  // A dropped jpeg is the second thumbnail; each has its alt, its remove label, and never got innerHTML.
+  const jpeg = imageFile('image/jpeg', jpegBytes());
+  const dropped = dropEvent([jpeg]);
+  rig.replyText.listeners.drop(dropped);
+  assert.equal(dropped.calls, 1);
+  assert.equal(rig.replyThumbs.kids.length, 2);
+  const [first, second] = rig.replyThumbs.kids;
+  assert.equal(first.kids[0].alt, 'Image 1');
+  assert.equal(first.kids[1].getAttribute('aria-label'), 'Remove image 1');
+  assert.equal(second.kids[0].alt, 'Image 2');
+  assert.equal(second.kids[1].getAttribute('aria-label'), 'Remove image 2');
+  for (const node of [rig.replyThumbs, first, first.kids[0], first.kids[1], second, second.kids[0], second.kids[1]]) {
+    assert.deepEqual(node.innerSets, []);
+  }
+
+  // The remove button of the png drops it; the jpeg renumbers to Image 1 and the box stays shown.
+  first.kids[1].listeners.click({});
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  assert.equal(rig.replyThumbs.kids[0].kids[0].alt, 'Image 1');
+  assert.ok(rig.replyThumbs.kids[0].kids[0].src.startsWith('data:image/jpeg;base64,'));
+  assert.equal(rig.replyThumbs.hidden, false);
+
+  // Send posts the rest as type and data, and an ok reply clears the images and hides the thumbnails.
+  rig.replyText.value = 'Keep it.';
+  rig.replyForm.listeners.submit(fakeEvent(null));
+  assert.deepEqual(JSON.parse(rig.posts[0].init.body), {
+    repo: 'C:\\r', plan: '0001-a', text: 'Keep it.', images: [{ type: 'image/jpeg', data: jpeg.b64 }],
+  });
+  await settle();
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+  assert.equal(rig.replyText.value, '');
+});
+
+test('board image limits: a gif, a file over 5 MB and a sixth image are refused with their line and add no thumbnail', async () => {
+  const rig = boardRig();
+  const a = cardA();
+  rig.cards.push(a);
+  rig.state.plan = { ok: true, body: '' };
+  rig.handlers.click(fakeEvent(within({ 'article.card': a })));
+  await settle();
+
+  rig.replyText.listeners.drop(dropEvent([imageFile('image/gif', Buffer.alloc(8))]));
+  assert.equal(rig.replyRefused.textContent, 'Only png, jpeg or webp images.');
+  assert.equal(rig.replyRefused.hidden, false);
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+
+  rig.replyText.listeners.drop(dropEvent([imageFile('image/png', pngBytes(), 5 * 1024 * 1024 + 1)]));
+  assert.equal(rig.replyRefused.textContent, 'An image is at most 5 MB.');
+  assert.equal(rig.replyThumbs.kids.length, 0);
+
+  for (let i = 0; i < 5; i++) rig.replyText.listeners.drop(dropEvent([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 5);
+  rig.replyText.listeners.drop(dropEvent([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyRefused.textContent, 'At most 5 images per message.');
+  assert.equal(rig.replyThumbs.kids.length, 5);
+});
+
+test('board image design: the Board artboard has the thumbnails in the Reply box, a reply and the goal, and the Components artboard has the thumbnail with its remove button', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const box = board.slice(board.indexOf('data-part="reply-box"'));
+  assert.ok(box.indexOf('<textarea') < box.indexOf('data-part="thumbs"'), box);
+  assert.ok(box.includes('class="thumb-remove"'), box);
+  const reply = board.indexOf('class="reply-images"');
+  assert.ok(reply > board.indexOf('data-part="replies"') && reply < board.indexOf('data-part="reply-box"'), board);
+  assert.ok(board.slice(reply).includes('class="thumb"'), board);
+  const goal = board.indexOf('class="images"');
+  assert.ok(goal > 0 && goal < board.indexOf('data-part="replies"'), board);
+  assert.equal(board.slice(goal, board.indexOf('data-part="replies"')).split('class="thumb"').length - 1, 2);
+
+  const components = readFileSync(new URL('../design/project/Components.dc.html', import.meta.url), 'utf8');
+  const thumb = components.indexOf('class="thumb"');
+  assert.ok(thumb > 0, components);
+  assert.ok(components.indexOf('class="thumb-remove"') > thumb, components);
+});
+
+test('board image paste: selecting another card or closing the panel clears the pasted images of the Reply box', async () => {
+  const rig = boardRig();
+  const a = cardA();
+  const b = cardB();
+  rig.cards.push(a, b);
+  rig.state.plan = { ok: true, body: '<h2>T</h2>' };
+  rig.handlers.click(fakeEvent(within({ 'article.card': a })));
+  await settle();
+  rig.replyText.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  assert.equal(rig.replyThumbs.hidden, false);
+
+  // Another card: the images of the first plan do not go on to the next one.
+  rig.handlers.click(fakeEvent(within({ 'article.card': b })));
+  await settle();
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+
+  // Close: the images of the open plan go too.
+  rig.replyText.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(rig.replyThumbs.kids.length, 1);
+  rig.panelHandlers.click(fakeEvent(within({ 'button[data-act="close"]': fakeNode({ 'data-act': 'close' }) })));
+  assert.equal(rig.replyThumbs.kids.length, 0);
+  assert.equal(rig.replyThumbs.hidden, true);
+});
+
+test('board image new goal: a pasted png in the New goal text shows a thumbnail and is posted to /intake/new as type and data, an ok reply clears it so the next post has no images, and Cancel clears it', async () => {
+  const r = boardRig();
+  r.newGoal.listeners.click({});
+  r.intakeSelect.value = 'C:\r';
+  r.intakeIdea.value = 'a thing';
+  assert.equal(r.intakeThumbs.hidden, true);
+
+  // A pasted png shows as one thumbnail under the text.
+  const png = imageFile('image/png', pngBytes());
+  const pasted = pasteOf([png]);
+  r.intakeIdea.listeners.paste(pasted);
+  assert.equal(pasted.calls, 1);
+  assert.equal(r.intakeThumbs.hidden, false);
+  assert.equal(r.intakeThumbs.kids.length, 1);
+  assert.equal(r.intakeThumbs.kids[0].kids[1].getAttribute('aria-label'), 'Remove image 1');
+
+  // Show the direction posts the idea with the image as type and data; an ok reply clears the images.
+  r.state.intake['/intake/new'] = { ok: true, intake: intakeRec({ id: 'a1' }) };
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const first = r.intakePosts.filter((p: any) => p.url === '/intake/new')[0];
+  assert.deepEqual(JSON.parse(first.init.body), { repo: 'C:\r', idea: 'a thing', images: [{ type: 'image/png', data: png.b64 }] });
+  assert.equal(r.intakeThumbs.kids.length, 0);
+  assert.equal(r.intakeThumbs.hidden, true);
+
+  // The next post has no images key at all.
+  r.newGoal.listeners.click({});
+  r.intakeIdea.value = 'another';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const second = r.intakePosts.filter((p: any) => p.url === '/intake/new')[1];
+  assert.deepEqual(JSON.parse(second.init.body), { repo: 'C:\r', idea: 'another' });
+
+  // Cancel clears a pasted image.
+  r.newGoal.listeners.click({});
+  r.intakeIdea.listeners.paste(pasteOf([imageFile('image/png', pngBytes())]));
+  assert.equal(r.intakeThumbs.kids.length, 1);
+  r.intakeCancel.listeners.click({});
+  assert.equal(r.intakeThumbs.kids.length, 0);
+  assert.equal(r.intakeThumbs.hidden, true);
+});
+
+test('board image intake design: the New goal panel of the Board artboard has a data-part intake-thumbs element under its textarea with a thumbnail and its remove button', () => {
+  const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
+  const part = board.indexOf('data-part="intake-thumbs"');
+  assert.ok(part > board.indexOf('id="goal-idea"'), board);
+  const line = board.slice(part, board.indexOf('\n', part));
+  const thumb = line.indexOf('class="thumb"');
+  assert.ok(thumb > 0, line);
+  assert.ok(line.indexOf('class="thumb-remove"') > thumb, line);
 });
 
 // The example direction of the fixture, the one the board and the artboard draw.

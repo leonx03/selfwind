@@ -20,6 +20,7 @@ import { handOver, readyLine } from '../signal.ts';
 import { keepGoal, originalGoal } from '../requeue.ts';
 import { markRepliesUsed, readReplies, repliesFile, unusedReplies, writeReplies } from '../replies.ts';
 import { git } from '../tree.ts';
+import { copyImages, withImages } from '../attachments.ts';
 import { shipPlan } from './ship.ts';
 
 export const summary = 'start "<goal>": write a goal down for the queue';
@@ -303,12 +304,14 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
 }
 
 // Writes the goal down and starts nothing: the queue carries the plan on.
-export async function startGoal(opts: { root: string; goal: string; log?: (line: string) => void }): Promise<{ plan: string }> {
+export async function startGoal(opts: { root: string; goal: string; log?: (line: string) => void; images?: string[] }): Promise<{ plan: string }> {
   const goal = opts.goal.trim();
   if (goal === '') throw new Error('a goal is needed');
   const planId = planIdFor(opts.root, goal);
   mkdirSync(join(opts.root, 'plans'), { recursive: true });
-  writeFileSync(join(opts.root, goalFile(planId)), `${goal}\n`);
+  const kept = opts.images !== undefined && opts.images.length > 0 ? copyImages(opts.root, planId, 'goal', opts.images) : [];
+  if (kept.length === 0) writeFileSync(join(opts.root, goalFile(planId)), `${goal}\n`);
+  else writeFileSync(join(opts.root, goalFile(planId)), `${withImages(goal, kept)}\n`);
   if (isHighGoal(goal)) writeFileSync(join(opts.root, priorityFile(planId)), 'high\n');
   (opts.log ?? (() => {}))(`plan ${planId}`);
   return { plan: planId };

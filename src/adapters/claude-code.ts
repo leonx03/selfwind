@@ -57,9 +57,11 @@ function denyRules(seatDir: string | null): string[] {
   return dirs.flatMap((d) => [`Read(${d}/**)`, `Edit(${d}/**)`]);
 }
 
-function settingsFor(role: Role, seatDir: string | null): string {
+// The folders the session may read beyond its working directory get a Read allow rule each, after Bash for a builder.
+export function settingsFor(role: Role, seatDir: string | null, read: string[] = []): string {
   const deny = denyRules(seatDir);
-  const settings = role === 'builder' ? { permissions: { allow: ['Bash'], deny } } : { permissions: { deny } };
+  const allow = [...(role === 'builder' ? ['Bash'] : []), ...read.map((d) => `Read(${toRulePath(d)}/**)`)];
+  const settings = allow.length > 0 ? { permissions: { allow, deny } } : { permissions: { deny } };
   return JSON.stringify(settings);
 }
 
@@ -248,7 +250,7 @@ function kill(child: ChildProcess): void {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; parentEnv?: Record<string, string | undefined>; signal?: AbortSignal }): Promise<SessionResult> {
+export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; read?: string[]; parentEnv?: Record<string, string | undefined>; signal?: AbortSignal }): Promise<SessionResult> {
   const start = Date.now();
   return new Promise((resolve) => {
     let done = false;
@@ -279,7 +281,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       '-p', '--output-format', 'stream-json', '--verbose', '--model', opts.model, '--effort', opts.effort,
       '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '',
       ...toolArgs(opts.role),
-      '--settings', settingsFor(opts.role, opts.seat.dir),
+      '--settings', settingsFor(opts.role, opts.seat.dir, opts.read),
     ];
 
     try {

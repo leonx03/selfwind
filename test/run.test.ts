@@ -1287,3 +1287,37 @@ test('ticket reply running: a reply written while a checkpoint builds does not s
     assert.equal(repliesOf(root)[0].used_at, undefined);
   });
 });
+
+test('board image run read: with an attachments folder of the plan, the builder, reviewer and re-plan lead sessions get it as read, and without it they get no read', async () => {
+  const replan = planFor(ONE_CP).replace('Test goal.', 'Test goal, re-planned.');
+  const failFirst = (calls: Call[]): Start => fakeStart(calls, (c) => {
+    if (c.role === 'builder' && c.attempt === 0) return reply('boom', { ok: false });
+    if (c.role === 'lead') return reply(replan);
+    return normal(c);
+  });
+  const seenBy = (seen: { role: string; read?: string[] }[]): Start => {
+    const inner = failFirst([]);
+    return async (o) => {
+      seen.push({ role: o.role, read: o.read });
+      return inner(o);
+    };
+  };
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    mkdirSync(join(root, '.selfwind', 'attachments', 'p1'), { recursive: true });
+    const seen: { role: string; read?: string[] }[] = [];
+    const r = await runPlan(runOpts(root, seenBy(seen), ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    const folder = join(root, '.selfwind', 'attachments', 'p1');
+    for (const role of ['builder', 'reviewer', 'lead']) {
+      assert.ok(seen.some((s) => s.role === role), `a ${role} session ran`);
+      assert.ok(seen.filter((s) => s.role === role).every((s) => s.read?.length === 1 && s.read[0] === folder), `the ${role} session gets the folder as read`);
+    }
+  });
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const seen: { role: string; read?: string[] }[] = [];
+    const r = await runPlan(runOpts(root, seenBy(seen), ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every((s) => s.read === undefined), 'no session gets a read folder');
+  });
+});
