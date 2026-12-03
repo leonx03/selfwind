@@ -430,3 +430,55 @@ test('usage so far: the usage of a stream without a result line is the sum over 
   // 8. with two result lines, the last one counts
   assert.deepEqual(usageSoFar([...five, result(11, 22, 33, 44), result(1, 2, 3, 4)].join('\n')), four(1, 2, 3, 4));
 });
+
+test('session abort: a signal that aborts while the session runs, or has aborted before it starts, ends the session at once as aborted', async () => {
+  for (const early of [false, true]) {
+    await inDir(async (dir) => {
+      const controller = new AbortController();
+      if (early) controller.abort();
+      else setTimeout(() => controller.abort(), 500);
+      const started = Date.now();
+      const r = await startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 20000, signal: controller.signal }));
+      assert.ok(Date.now() - started < 6000, 'the promise waited past the abort');
+      assert.equal(r.ok, false);
+      assert.equal(r.text, 'aborted');
+      assert.equal(r.timedOut, false);
+      assert.equal(r.limited, false);
+      assert.equal(r.resetAt, null);
+      assert.deepEqual(r.usage, usageSoFar(''));
+      assert.deepEqual(r.usage, { in: 0, out: 0, cache_read: 0, cache_write: 0 });
+      if (!early) {
+        const rec = recorded(dir);
+        assert.equal(await gone(rec.pid), true, 'the session is still alive');
+        assert.equal(await gone(rec.child as number), true, 'the session child is still alive');
+      }
+    });
+  }
+});
+
+test('session signal listener: a session that ends without an abort removes the abort listener it added to its signal', async () => {
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const added: unknown[] = [];
+  const removed: unknown[] = [];
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = (type: string, fn: unknown, o?: unknown) => {
+    if (type === 'abort') added.push(fn);
+    add(type, fn as EventListener, o as AddEventListenerOptions);
+  };
+  signal.removeEventListener = (type: string, fn: unknown, o?: unknown) => {
+    if (type === 'abort') removed.push(fn);
+    remove(type, fn as EventListener, o as EventListenerOptions);
+  };
+  await inDir(async (dir) => {
+    const ok = await startSession(opts(dir, 'ok', 'reviewer', { signal }));
+    assert.equal(ok.ok, true);
+    assert.equal(added.length, 1);
+    assert.deepEqual(removed, added);
+    const timed = await startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 2000, signal }));
+    assert.equal(timed.timedOut, true);
+    assert.equal(added.length, 2);
+    assert.deepEqual(removed, added);
+  });
+});
