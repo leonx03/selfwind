@@ -818,7 +818,7 @@ test('board plan entry: through the daemon, GET /plan gives the ledger numbers a
     const planBody = await planRes.text();
     assert.equal(planRes.status, 200, planBody);
     assert.ok((planRes.headers.get('content-type') ?? '').includes('text/html'));
-    assert.ok(planBody.includes('<h2 class="plan-title">Plan t1</h2>'), planBody);
+    assert.ok(planBody.includes('<h2 class="plan-title"><span class="plan-no">#1</span> Plan t1</h2>'), planBody);
     assert.ok(planBody.includes('Ready'), planBody);
     assert.ok(planBody.includes(`data-num="tokens">${s.tokens.toLocaleString('en-US')}<`), planBody);
     assert.ok(planBody.includes(`data-num="sessions">${s.sessions}<`), planBody);
@@ -1090,6 +1090,34 @@ test('daemon intake stop: stopping the intake server aborts the running intake s
       if (child.exitCode === null) child.kill();
     }
   } finally {
+    removeDir(home);
+    removeDir(repo);
+  }
+});
+
+test('short names entry: through the real daemon, a card shows #number and title without its id, and the panel title shows #number while its meta line keeps the id', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const repo = makeRepo({ 'plans/0044-attach-a-repo.goal.txt': 'Attach a repo from the board. Today a plan id is long\n', 'plans/0045-b.md': planFor('t1') });
+  let child: ChildProcess | null = null;
+  try {
+    writeRepos([{ path: repo, branch: 'other' }], home);
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+
+    const boardBody = await (await fetch(`${url}board`)).text();
+    assert.ok(boardBody.includes('<h3 class="title"><span class="plan-no">#44</span> Attach a repo from the board</h3>'), boardBody);
+    const cardStart = boardBody.lastIndexOf('<article class="card"', boardBody.indexOf('data-id="0044-attach-a-repo"'));
+    const openEnd = boardBody.indexOf('>', cardStart) + 1;
+    assert.equal(boardBody.slice(openEnd, boardBody.indexOf('</article>', openEnd)).includes('0044-attach'), false, boardBody);
+
+    const planRes = await fetch(`${url}plan?repo=${encodeURIComponent(repo)}&id=0045-b`);
+    const planBody = await planRes.text();
+    assert.equal(planRes.status, 200, planBody);
+    assert.ok(planBody.includes('<h2 class="plan-title"><span class="plan-no">#45</span> Plan t1</h2>'), planBody);
+    assert.ok(planBody.includes('<span class="id">0045-b</span>'), planBody);
+  } finally {
+    if (child !== null) await stopDaemon(child);
     removeDir(home);
     removeDir(repo);
   }

@@ -149,8 +149,8 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <sc-for list="{{ needs }}" as="item" hint-placeholder-count="1">
 <div style="background: #2C2856; border: 3px solid {{ item.ring }}; border-radius: 10px; box-shadow: 5px 5px 0 {{ item.shadow }}; padding: 14px; display: flex; flex-direction: column; gap: 8px">
 <button onClick="{{ item.select }}" aria-label="Open {{ item.id }}" style="all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 6px">
-<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ item.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ item.id }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">{{ item.bugLabel }}</span></sc-if></span>
-<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2">{{ item.title }}</span>
+<span style="display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600; white-space: nowrap">{{ item.repo }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px; white-space: nowrap">{{ item.bugLabel }}</span></sc-if></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; color: #CFC8E8">{{ item.num }}</span> {{ item.title }}</span>
 </button>
 <span style="font-size: 14px; line-height: 1.4">{{ item.q }}</span>
 <span style="font-size: 13px; line-height: 1.4; color: #CFC8E8"><span style="color: #FFD166; font-weight: 600">Advice:</span> {{ item.advice }}</span>
@@ -177,8 +177,8 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <sc-for list="{{ ready }}" as="item" hint-placeholder-count="2">
 <div style="background: #2C2856; border: 3px solid {{ item.ring }}; border-radius: 10px; box-shadow: 5px 5px 0 {{ item.shadow }}; padding: 14px; display: flex; flex-direction: column; gap: 8px">
 <button onClick="{{ item.select }}" aria-label="Open {{ item.id }}" style="all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 6px">
-<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ item.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ item.id }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">{{ item.bugLabel }}</span></sc-if></span>
-<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2">{{ item.title }}</span>
+<span style="display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600; white-space: nowrap">{{ item.repo }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px; white-space: nowrap">{{ item.bugLabel }}</span></sc-if></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; color: #CFC8E8">{{ item.num }}</span> {{ item.title }}</span>
 </button>
 <span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; color: #CFC8E8">{{ item.meta }}</span>
 </div>
@@ -193,8 +193,8 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <sc-for list="{{ building }}" as="item" hint-placeholder-count="1">
 <div style="background: #2C2856; border: 3px solid {{ item.ring }}; border-radius: 10px; box-shadow: 5px 5px 0 {{ item.shadow }}; padding: 14px; display: flex; flex-direction: column; gap: 8px">
 <button onClick="{{ item.select }}" aria-label="Open {{ item.id }}" style="all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 6px">
-<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ item.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ item.id }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">{{ item.bugLabel }}</span></sc-if></span>
-<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2">{{ item.title }}</span>
+<span style="display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: {{ item.repoColor }}; border-radius: 6px; padding: 2px 7px; font-weight: 600; white-space: nowrap">{{ item.repo }}</span><sc-if value="{{ item.isBug }}" hint-placeholder-val="{{ false }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px; white-space: nowrap">{{ item.bugLabel }}</span></sc-if></span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 16px; line-height: 1.2"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; color: #CFC8E8">{{ item.num }}</span> {{ item.title }}</span>
 </button>
 <div style="height: 12px; border: 3px solid #FFF8EE; border-radius: 999px; background: #1D1A3A; overflow: hidden"><div style="height: 100%; width: {{ item.pct }}; background: #7FD8FF"></div></div>
 <span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px">{{ item.progress }}</span>
@@ -208,7 +208,7 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <div style="display: flex; gap: 22px; flex-wrap: wrap; align-items: stretch">
 <div style="flex: 999 1 520px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #0E0C24; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
 <span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">Selected plan</span>
-<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 20px">{{ sel.title }}</span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 20px"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; color: #CFC8E8">{{ sel.num }}</span> {{ sel.title }}</span>
 <span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ sel.repo }} · {{ sel.id }} · {{ sel.lane }}</span>
 <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
 <div style="border: 3px solid #FFF8EE; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #CFC8E8; text-transform: uppercase; letter-spacing: 0.06em">Tokens</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 18px; font-weight: 600">{{ sel.tokens }}</span></div>
@@ -303,6 +303,7 @@ class Component extends DCLogic {
     const shown = s.plans.filter((p) => s.repo === 'all' || p.repo === s.repo);
     const deco = (p) => ({
       ...p,
+      num: '#' + Number(p.id.split('-')[0]),
       isBug: !!p.bug, bugLabel: p.bug === 'high' ? 'bug · high' : 'bug',
       ring: p.key === s.selected ? '#FFD166' : '#FFF8EE',
       shadow: p.lane === 'needs' ? '#FF8A65' : p.lane === 'building' ? '#7FD8FF' : '#0E0C24',
@@ -332,7 +333,7 @@ class Component extends DCLogic {
     return {
       repoTabs: tabs, needs, ready, building,
       needsCount: needs.length, readyCount: ready.length, buildingCount: building.length, needsEmpty: needs.length === 0,
-      sel: { ...selP, lane: laneName[selP.lane] },
+      sel: { ...selP, num: '#' + Number(selP.id.split('-')[0]), lane: laneName[selP.lane] },
       seats: s.seats.map((x) => ({ name: x.name, week: x.week + '%', color: x.week > 80 ? '#FF8A65' : '#7FD8FF' })),
       answerText: s.answerText,
       onAnswerText: (e) => this.setState({ answerText: e.target.value }),

@@ -217,10 +217,17 @@ function markChip(mark: string | undefined): string {
   return ` <span class="chip chip-bug">${escapeHtml(mark).replace(/, /g, ' · ')}</span>`;
 }
 
+// The number of a plan id as the board shows it: `0044-x` gives `#44`, a leading zero drops. Null when the id has no leading number.
+export function numberOf(id: string): string | null {
+  const m = /^(\d+)-/.exec(id);
+  return m === null ? null : `#${Number(m[1])}`;
+}
+
 function cardHtml(card: Card, chip: number): string {
   const parts: string[] = [];
-  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span> <span class="id">${escapeHtml(card.id)}</span>${markChip(card.mark)}</p>`);
-  parts.push(`<h3 class="title">${escapeHtml(card.title)}</h3>`);
+  parts.push(`<p class="meta"><span class="chip chip-${chip}">${escapeHtml(basename(card.repo))}</span>${markChip(card.mark)}</p>`);
+  const num = numberOf(card.id);
+  parts.push(`<h3 class="title">${num === null ? '' : `<span class="plan-no">${num}</span> `}${escapeHtml(card.title)}</h3>`);
   if (card.note !== '') parts.push(`<p class="note">${escapeHtml(card.note)}</p>`);
   if (card.state === 'Needs answer') {
     const items = card.questions.map((q) => `<dt>${escapeHtml(q.question)}</dt><dd><span class="rec">Advice:</span> ${escapeHtml(q.recommendation)}</dd>${answerControls(q.id)}`);
@@ -326,7 +333,9 @@ const CSS = [
   '.md { font-size: 14px; }',
   '.md code { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; }',
   '.md pre { background: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 8px; font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; overflow: auto; max-height: 16em; }',
-  '.chip { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--ground); border-radius: 6px; padding: 2px 7px; }',
+  '.chip { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; font-weight: 600; color: var(--ground); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }',
+  '.meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0; }',
+  '.plan-no { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--muted); }',
   '.chip-0 { background: #FFD166; }',
   '.chip-1 { background: #B9A8FF; }',
   '.chip-2 { background: #7BE495; }',
@@ -712,6 +721,7 @@ const SCRIPT = [
   '  return b;',
   '}',
   "function plain(v) { return v === null || v === undefined ? '' : String(v); }",
+  "function shortName(id) { var m = /^(\\d+)-/.exec(id); return m === null ? id : '#' + Number(m[1]); }",
   'function nameOf(path) {',
   '  for (var i = 0; i < repoList.length; i++) if (repoList[i].path === path) return repoList[i].name;',
   '  return path;',
@@ -980,7 +990,7 @@ const SCRIPT = [
   '  }',
   "  if (rec.state === 'writing') box.appendChild(el('p', 'progress', 'Writing the goals…'));",
   "  if (rec.state === 'started') {",
-  "    box.appendChild(el('p', 'progress', 'Started ' + rec.plans.join(', ') + ': the new cards are in Ready.'));",
+  "    box.appendChild(el('p', 'progress', 'Started ' + rec.plans.map(shortName).join(', ') + ': the new cards are in Ready.'));",
   "    box.appendChild(button('Dismiss', 'reply', function () { intakeAct('/intake/cancel', { id: rec.id }, refused, null); }));",
   '  }',
   "  if (rec.state === 'failed') {",

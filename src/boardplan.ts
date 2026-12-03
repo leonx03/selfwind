@@ -10,7 +10,7 @@ import { readReplies } from './replies.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { branchName, gitAsync } from './tree.ts';
 import { listImages } from './attachments.ts';
-import { escapeHtml, titleOf } from './board.ts';
+import { escapeHtml, numberOf, titleOf } from './board.ts';
 
 export interface PanelReply { status: number; body: string }
 
@@ -179,7 +179,8 @@ export async function planPanel(home: string, repo: string | null, id: string | 
 
   const root = listed.path;
   const parts: string[] = [];
-  parts.push(`<h2 class="plan-title">${escapeHtml(titleOf(root, id))}</h2>`);
+  const num = numberOf(id);
+  parts.push(`<h2 class="plan-title">${num === null ? '' : `<span class="plan-no">${num}</span> `}${escapeHtml(titleOf(root, id))}</h2>`);
   parts.push(
     `<p class="plan-meta"><span class="repo">${escapeHtml(root)}</span> <span class="id">${escapeHtml(id)}</span> <span class="lane">${escapeHtml(plan.state)}</span></p>`,
   );
