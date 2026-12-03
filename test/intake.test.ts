@@ -14,7 +14,15 @@ import { seatFile } from '../src/seats.ts';
 import {
   MAX_IDEA, boardIntake, boardOpening, goalsOf, goalsPrompt, intakeDeps, intakeFile, intakesIdle, readIntakes, recoverIntakes,
 } from '../src/intake.ts';
+import { DIRECTION_SHAPE } from '../src/direction.ts';
 import type { Intake, IntakeAction, IntakeDeps, IntakeStart } from '../src/intake.ts';
+
+// The example direction of the fixture, as the session would reply it: one fenced json block.
+const EXAMPLE = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'direction.json'), 'utf8')) as Record<string, unknown>;
+const EXAMPLE_JSON = JSON.stringify(EXAMPLE);
+const VALID = `\`\`\`json\n${JSON.stringify(EXAMPLE, null, 2)}\n\`\`\``;
+// The line of BOARD_GOALS that names the open points the owner did not pick.
+const OPEN_POINT_LINE = "Put each of the owner's choices into its goal as `Owner choice: <the question> <the option>.`, and each open point the owner did not pick as `Open point for the planner: <the point>.`";
 
 const SEAT: Seat = { name: 'a', harness: 'claude-code', dir: null };
 const SEAT_B: Seat = { name: 'b', harness: 'claude-code', dir: null };
@@ -121,7 +129,7 @@ test('intake brief: the board opening holds the skill, the idea and the root, an
   assert.ok(text.includes('BEGIN DATA'));
   assert.ok(text.includes('- Root: /repo/x'));
   assert.ok(text.includes('Do step 1 only'));
-  assert.ok(text.includes('reply with the direction under its six heads'));
+  assert.ok(text.includes('one fenced block with the info word json'));
   assert.ok(text.includes('no start command'));
   assert.equal(/^- Start command:/m.test(text), false);
   assert.equal(text.includes('Start command'), false);
@@ -168,7 +176,7 @@ test('intake file: intake.json is written whole through a tmp file, read again b
 
     rmSync(file, { force: true });
     const gate = deferred();
-    const s = scripted([async () => { await gate.promise; return reply('Goal: a'); }]);
+    const s = scripted([async () => { await gate.promise; return reply(VALID); }]);
     const { d } = rig(s.start);
     const res = await boardIntake(home, 'new', { repo: root, idea: 'x' }, d);
     assert.equal(res.ok, true);
@@ -207,7 +215,7 @@ test('intake defaults: without injected deps the intake uses startSession, Date.
 test('intake direction: an idea is answered at once with a running record, and one read-only session turns it into a waiting record with the reply as direction', async () => {
   await withHome(async (home, root) => {
     const gate = deferred();
-    const s = scripted([async () => { await gate.promise; return reply('Goal: a\nIn: b'); }]);
+    const s = scripted([async () => { await gate.promise; return reply(VALID); }]);
     const { d } = rig(s.start);
     const posted = process.platform === 'win32' ? root.toUpperCase() : root;
     const res = await boardIntake(home, 'new', { repo: posted, idea: '  Add a thing  ' }, d);
@@ -223,7 +231,7 @@ test('intake direction: an idea is answered at once with a running record, and o
     const [rec] = readIntakes(home);
     assert.equal(rec.id, made.id);
     assert.equal(rec.state, 'waiting');
-    assert.equal(rec.direction, 'Goal: a\nIn: b');
+    assert.equal(rec.direction, EXAMPLE_JSON);
     assert.equal(rec.idea, 'Add a thing');
     assert.equal(s.calls.length, 1);
     assert.equal(s.calls[0].role, 'lead');
@@ -238,7 +246,7 @@ test('intake direction: an idea is answered at once with a running record, and o
 test('intake yes: a yes is answered at once with a writing record, then a goals session leads to each goal written with startGoal in reply order, one wake, and a started record', async () => {
   await withHome(async (home, root) => {
     const gate = deferred();
-    const s = scripted([reply('Goal: a'), async () => { await gate.promise; return reply('```json\n["First goal", "Second goal"]\n```'); }]);
+    const s = scripted([reply(VALID), async () => { await gate.promise; return reply('```json\n["First goal", "Second goal"]\n```'); }]);
     const { d, wakes } = rig(s.start);
     const id = await newIdea(home, root, d);
     const res = await boardIntake(home, 'yes', { id }, d);
@@ -253,7 +261,7 @@ test('intake yes: a yes is answered at once with a writing record, then a goals 
     assert.equal(after.error, null);
     assert.equal(wakes.count, 1);
     assert.equal(readFileSync(join(root, 'plans', '0001-first-goal.goal.txt'), 'utf8'), 'First goal\n');
-    assert.ok(s.calls[1].prompt.includes('Goal: a'));
+    assert.ok(s.calls[1].prompt.includes(EXAMPLE_JSON));
     assert.ok(s.calls[1].prompt.includes('Yes.'));
   });
 });
@@ -261,7 +269,7 @@ test('intake yes: a yes is answered at once with a writing record, then a goals 
 test('intake correction: a correction reaches the goals prompt before any goal is written', async () => {
   await withHome(async (home, root) => {
     const gate = deferred();
-    const s = scripted([reply('Goal: a'), async () => { await gate.promise; return reply('```json\n["Smaller"]\n```'); }]);
+    const s = scripted([reply(VALID), async () => { await gate.promise; return reply('```json\n["Smaller"]\n```'); }]);
     const { d } = rig(s.start);
     const id = await newIdea(home, root, d);
     const res = await boardIntake(home, 'yes', { id, correction: '  Make it smaller  ' }, d);
@@ -287,22 +295,23 @@ test('intake failures: a failed or empty direction leaves a failed record, a goa
     assert.equal(a.error, 'the intake session ended with error');
   });
   await withHome(async (home, root) => {
-    const s = scripted([reply('   ')]);
+    const s = scripted([reply('   '), reply('   ')]);
     const { d } = rig(s.start);
     await boardIntake(home, 'new', { repo: root, idea: 'x' }, d);
     await intakesIdle();
-    assert.equal(readIntakes(home)[0].error, 'the intake session gave no direction');
+    assert.equal(readIntakes(home)[0].error, 'the direction does not pass the check: the reply is empty');
     assert.equal(readIntakes(home)[0].state, 'failed');
+    assert.equal(s.calls.length, 2);
   });
   await withHome(async (home, root) => {
-    const s = scripted([reply('Goal: a'), reply('', { ok: false }), reply('no json here')]);
+    const s = scripted([reply(VALID), reply('', { ok: false }), reply('no json here')]);
     const { d } = rig(s.start);
     const id = await newIdea(home, root, d);
     await boardIntake(home, 'yes', { id }, d);
     await intakesIdle();
     const rec = readIntakes(home)[0];
     assert.equal(rec.state, 'waiting');
-    assert.equal(rec.direction, 'Goal: a');
+    assert.equal(rec.direction, EXAMPLE_JSON);
     assert.equal(rec.error, 'the goals session ended with error; give the yes again');
     assert.equal(existsSync(join(root, 'plans')), false);
     await boardIntake(home, 'yes', { id }, d);
@@ -312,7 +321,7 @@ test('intake failures: a failed or empty direction leaves a failed record, a goa
     assert.equal(existsSync(join(root, 'plans')), false);
   });
   await withHome(async (home, root) => {
-    const s = scripted([reply('Goal: a'), reply('```json\n["One"]\n```')]);
+    const s = scripted([reply(VALID), reply('```json\n["One"]\n```')]);
     const { d, wakes } = rig(s.start);
     const id = await newIdea(home, root, d);
     writeFileSync(join(root, 'plans'), 'a file, not a folder');
@@ -326,7 +335,7 @@ test('intake failures: a failed or empty direction leaves a failed record, a goa
     assert.equal(wakes.count, 0);
   });
   await withHome(async (home, root) => {
-    const s = scripted([reply('Goal: a'), reply('```json\n["One", "Two", "Three"]\n```')]);
+    const s = scripted([reply(VALID), reply('```json\n["One", "Two", "Three"]\n```')]);
     const { d, wakes } = rig(s.start);
     const id = await newIdea(home, root, d);
     // The second goal's file cannot be written: the first is written and the third is never tried.
@@ -356,7 +365,7 @@ test('intake failures: a failed or empty direction leaves a failed record, a goa
 test('intake cancel: a cancel removes the record, and a session that ends after the cancel writes no goal', async () => {
   await withHome(async (home, root) => {
     const gate = deferred();
-    const s = scripted([async () => { await gate.promise; return reply('Goal: a'); }]);
+    const s = scripted([async () => { await gate.promise; return reply(VALID); }]);
     const { d, logs } = rig(s.start);
     const created = await boardIntake(home, 'new', { repo: root, idea: 'x' }, d);
     assert.equal(created.ok, true);
@@ -370,7 +379,7 @@ test('intake cancel: a cancel removes the record, and a session that ends after 
   });
   await withHome(async (home, root) => {
     const gate = deferred();
-    const s = scripted([reply('Goal: a'), async () => { await gate.promise; return reply('```json\n["Late"]\n```'); }]);
+    const s = scripted([reply(VALID), async () => { await gate.promise; return reply('```json\n["Late"]\n```'); }]);
     const { d } = rig(s.start);
     const id = await newIdea(home, root, d);
     await boardIntake(home, 'yes', { id }, d);
@@ -398,7 +407,7 @@ test('intake abort: when the signal aborts, a wait for a seat ends at once with 
   await withHome(async (home, root) => {
     const ctl = new AbortController();
     const gate = deferred();
-    const s = scripted([async () => { await gate.promise; return reply('Goal: a'); }]);
+    const s = scripted([async () => { await gate.promise; return reply(VALID); }]);
     const { d, logs } = rig(s.start, { signal: ctl.signal });
     await boardIntake(home, 'new', { repo: root, idea: 'x' }, d);
     ctl.abort();
@@ -413,7 +422,7 @@ test('intake abort: when the signal aborts, a wait for a seat ends at once with 
 
 test('intake seat limit: a limited intake session writes a limit line and runs again on a free seat, and with no free seat it sleeps until the first seat frees', async () => {
   await withHome(async (home, root) => {
-    const s = scripted([reply('', { ok: false, limited: true, resetAt: 9000 }), reply('Goal: a')]);
+    const s = scripted([reply('', { ok: false, limited: true, resetAt: 9000 }), reply(VALID)]);
     const { d } = rig(s.start, { seats: [SEAT, SEAT_B] });
     await newIdea(home, root, d);
     assert.equal(s.calls[0].seat.name, 'a');
@@ -426,7 +435,7 @@ test('intake seat limit: a limited intake session writes a limit line and runs a
     append(ledgerFile(root), { kind: 'limit', at: 500, seat: 'b', until: 6000 });
     const clock = { t: 1000 };
     const sleeps: number[] = [];
-    const s = scripted([reply('Goal: a')]);
+    const s = scripted([reply(VALID)]);
     const { d } = rig(s.start, {
       seats: [SEAT, SEAT_B],
       now: () => clock.t,
@@ -524,7 +533,7 @@ test('intake refuses: a bad shape, an unlisted repo, an empty or too long idea, 
 
 test('intake ledger: each intake session writes one session line to the ledger of its repo, with role intake, an empty plan and the intake id as task', async () => {
   await withHome(async (home, root) => {
-    const s = scripted([reply('Goal: a')]);
+    const s = scripted([reply(VALID)]);
     const { d } = rig(s.start);
     const id = await newIdea(home, root, d);
     const lines = read(ledgerFile(root));
@@ -550,11 +559,11 @@ test('intake log: each time a record turns waiting, started or failed, or is dro
   await withHome(async (home, root) => {
     const gate = deferred();
     const s = scripted([
-      reply('Goal: a'),
+      reply(VALID),
       reply('```json\n["One"]\n```'),
       reply('', { ok: false }),
-      async () => { await gate.promise; return reply('Goal: c'); },
-      reply('Goal: d'),
+      async () => { await gate.promise; return reply(VALID); },
+      reply(VALID),
       reply('no json here'),
     ]);
     const { d, logs } = rig(s.start);
@@ -582,5 +591,154 @@ test('intake log: each time a record turns waiting, started or failed, or is dro
       `intake ${id4} ${root}: waiting for the yes`,
       `intake ${id4} ${root}: waiting for the yes: no json block`,
     ]);
+  });
+});
+
+test('intake json direction: a fenced valid reply leaves a waiting record whose direction is the checked object as JSON text, after one session, and the board brief asks for one json block in English with the shape', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply(VALID)]);
+    const { d } = rig(s.start);
+    await newIdea(home, root, d);
+    const rec = readIntakes(home)[0];
+    assert.equal(rec.state, 'waiting');
+    assert.equal(rec.direction, EXAMPLE_JSON);
+    assert.equal(s.calls.length, 1);
+    const prompt = s.calls[0].prompt;
+    assert.ok(prompt.includes('## Direction shape'));
+    for (const line of DIRECTION_SHAPE) assert.ok(prompt.includes(line), line);
+    assert.ok(prompt.includes('one fenced block with the info word json'));
+    assert.ok(prompt.includes('in English'));
+  });
+});
+
+test('intake json retry: a markdown reply followed by a valid one leaves a waiting record after exactly two sessions, and the second prompt names the reason', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('Goal: a'), reply(VALID)]);
+    const { d } = rig(s.start);
+    await newIdea(home, root, d);
+    assert.equal(s.calls.length, 2);
+    assert.ok(s.calls[1].prompt.includes('It did not pass the check: the json does not parse'));
+    const rec = readIntakes(home)[0];
+    assert.equal(rec.state, 'waiting');
+    assert.equal(rec.direction, EXAMPLE_JSON);
+    assert.equal(rec.error, null);
+  });
+});
+
+test('intake json retry: two replies that fail the check leave a failed record with the reason, after exactly two sessions', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('Goal: a'), reply('Goal: b')]);
+    const { d } = rig(s.start);
+    await newIdea(home, root, d);
+    assert.equal(s.calls.length, 2);
+    const rec = readIntakes(home)[0];
+    assert.equal(rec.state, 'failed');
+    assert.equal(rec.error, 'the direction does not pass the check: the json does not parse');
+  });
+});
+
+test('intake json retry: a markdown reply followed by a session that is not ok leaves a failed record, after exactly two sessions', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('Goal: a'), reply('', { ok: false })]);
+    const { d } = rig(s.start);
+    await newIdea(home, root, d);
+    assert.equal(s.calls.length, 2);
+    const rec = readIntakes(home)[0];
+    assert.equal(rec.state, 'failed');
+    assert.equal(rec.error, 'the intake session ended with error');
+  });
+});
+
+test('intake json choices: a yes with picks stores the choices sorted by open point, and the goals prompt holds them with the BOARD_GOALS line', async () => {
+  await withHome(async (home, root) => {
+    const gate = deferred();
+    const s = scripted([reply(VALID), async () => { await gate.promise; return reply('```json\n["Only"]\n```'); }]);
+    const { d } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    const res = await boardIntake(home, 'yes', { id, choices: [{ point: 1, option: 1 }, { point: 0, option: 0 }] }, d);
+    assert.equal(res.ok, true);
+    assert.deepEqual(readIntakes(home)[0].choices, [
+      { question: 'Should `selfwind status` make the same split, or only the board?', option: 'Board only' },
+      { question: 'How does a Ready card show it is half built?', option: 'A label resumes' },
+    ]);
+    gate.open();
+    await intakesIdle();
+    const prompt = s.calls[1].prompt;
+    assert.ok(prompt.includes("## The owner's choices"));
+    assert.ok(prompt.includes('- How does a Ready card show it is half built? Picked: A label resumes'));
+    assert.ok(prompt.includes(OPEN_POINT_LINE));
+    assert.equal(readIntakes(home)[0].state, 'started');
+  });
+});
+
+test('intake json choices: a pick that does not match the stored direction is refused, with nothing written and no session', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply(VALID)]);
+    const { d } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    const before = readFileSync(intakeFile(home), 'utf8');
+    const res = await boardIntake(home, 'yes', { id, choices: [{ point: 0, option: 5 }] }, d);
+    assert.deepEqual(res, { ok: false, reason: 'choice 1: open point 0 has no option 5' });
+    assert.equal(readFileSync(intakeFile(home), 'utf8'), before);
+    assert.equal(s.calls.length, 1);
+  });
+});
+
+test('intake json choices: a yes with an unknown key is refused with the same error as without picks, with nothing written and no session', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply(VALID)]);
+    const { d } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    const before = readFileSync(intakeFile(home), 'utf8');
+    const withPicks = await boardIntake(home, 'yes', { id, choices: [], extra: 'x' }, d);
+    const without = await boardIntake(home, 'yes', { id, extra: 'x' }, d);
+    assert.deepEqual(withPicks, { ok: false, reason: 'unknown key: extra' });
+    assert.deepEqual(withPicks, without);
+    assert.equal(readFileSync(intakeFile(home), 'utf8'), before);
+    assert.equal(s.calls.length, 1);
+  });
+});
+
+test('intake json choices: a record whose direction has no open points refuses a pick, with nothing written and no session', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('```json\n{"title": "t", "summary": "s"}\n```')]);
+    const { d } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    const before = readFileSync(intakeFile(home), 'utf8');
+    const res = await boardIntake(home, 'yes', { id, choices: [{ point: 0, option: 0 }] }, d);
+    assert.deepEqual(res, { ok: false, reason: 'the direction has no open points' });
+    assert.equal(readFileSync(intakeFile(home), 'utf8'), before);
+    assert.equal(s.calls.length, 1);
+  });
+});
+
+test('intake json choices: a yes without choices stores an empty list of choices', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply(VALID), reply('```json\n["Only"]\n```')]);
+    const { d } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    assert.equal((await boardIntake(home, 'yes', { id }, d)).ok, true);
+    assert.deepEqual(readIntakes(home)[0].choices, []);
+    await intakesIdle();
+    assert.deepEqual(readIntakes(home)[0].choices, []);
+    assert.equal(readIntakes(home)[0].state, 'started');
+  });
+});
+
+test('intake json old record: a record with a markdown direction and no choices field reads, takes a plain yes, and refuses a yes with picks', async () => {
+  await withHome(async (home, root) => {
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(intakeFile(home), JSON.stringify([record('old', { state: 'waiting', direction: 'Goal: a' })]));
+    const [old] = readIntakes(home);
+    assert.equal(old.id, 'old');
+    assert.equal(old.choices, undefined);
+    const s = scripted([reply('```json\n["One"]\n```')]);
+    const { d } = rig(s.start);
+    assert.deepEqual(await boardIntake(home, 'yes', { id: 'old', choices: [{ point: 0, option: 0 }] }, d), { ok: false, reason: 'the direction has no open points' });
+    assert.equal(s.calls.length, 0);
+    assert.equal((await boardIntake(home, 'yes', { id: 'old' }, d)).ok, true);
+    await intakesIdle();
+    assert.equal(readIntakes(home)[0].state, 'started');
+    assert.deepEqual(readIntakes(home)[0].choices, []);
   });
 });

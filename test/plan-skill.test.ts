@@ -19,22 +19,25 @@ description: Takes an idea in together with the human who has it, before the pla
 
 You are the intake before the planner. Together with the human you turn one idea into a direction, and the direction into one goal or several. You write no plan and no code, and you start no build. The queue plans and builds every goal you start.
 
-Work through the three steps in order. Write to the human in their language. A goal is in English.
+Work through the three steps in order. Write in English, whatever language the idea is in: the direction, every goal and what you tell the human.
 
-The session brief below this skill names the idea, the repo and the start command. Without one, run \`selfwind plan --print "<idea>"\` in the repo and read the brief at its end.
+The session brief below this skill names the idea, the repo, the direction file, its show command and the start command. Without one, run \`selfwind plan --print "<idea>"\` in the repo and read the brief at its end.
 
 ## 1. Intent
 
 Read the repo's \`AGENTS.md\` or \`CLAUDE.md\` and its \`README.md\`. Read code only as far as the direction and its size need it: the planner reads the code.
 
-Reply with the direction and nothing else yet:
+Write the direction as one JSON object in the direction shape of the session brief, and nothing else yet:
 
-- **Goal**: the idea in your own words, in one paragraph.
+- **Title** and **Summary**: the idea in your own words, a title of at most 8 words and at most two sentences.
 - **In**: what the change covers.
 - **Out**: what it leaves alone, with the reason.
-- **Works when**: what the human runs or sees when it is done.
+- **Done when**: what the human runs or sees when it is done.
 - **Parts**: only for an idea that is too big for one plan of at most 2 checkpoints and 5 tasks: the goals it becomes, one line each, in build order. Each part ships on its own and is worth having without the later ones.
-- **Open points**: what you do not know. They are not questions to the human: each goes into its goal, and the planner settles it.
+- **Open points**: what you do not know. Each is a question with two to four options, and you mark the one you advise. The human may pick an option; a point left unpicked goes into its goal, and the planner settles it.
+- **Labels**, **Before and after** and **Evidence**: when they help the human see the change at a glance.
+
+In a terminal, write the object to the direction file of the session brief, run its show command until it prints the direction, and reply with what it printed, as it is. On the board, the brief says how to reply.
 
 Then stop and wait. Go on only after the human says yes.
 
@@ -59,7 +62,8 @@ Write one goal for the direction, or one for each part. A goal is one paragraph 
 - what changes and why, in words a planner who saw nothing of this session can plan from;
 - what it leaves alone;
 - how to tell that it works;
-- each open point, as \`Open point for the planner: <the point>.\`;
+- each open point the human did not pick, as \`Open point for the planner: <the point>.\`;
+- each option the human picked, as \`Owner choice: <the question> <the option>.\`;
 - for a later part, which earlier part it builds on.
 
 A bug goal is one goal. It starts with \`Bug: \`, says in one sentence what goes wrong, and then gives each part of the evidence as \`<part>: <what you found>.\`, in your own words and without the quote marks of a log line.
@@ -109,7 +113,7 @@ test('plan skill intent: the direction has six parts and no questions, and the s
   const stop = text.indexOf('## 2. Goals');
   assert.ok(start >= 0 && stop > start, 'the intent section is found');
   const section = text.slice(start, stop);
-  const parts = ['**Goal**', '**In**', '**Out**', '**Works when**', '**Parts**', '**Open points**'];
+  const parts = ['**Title**', '**In**', '**Out**', '**Done when**', '**Parts**', '**Open points**'];
   let at = 0;
   for (const part of parts) {
     const found = section.indexOf(part, at);
@@ -170,4 +174,22 @@ test('plan skill priority: a bug that stops the line ends its goal with Priority
   assert.equal(at, bugAt + 2, 'the sentence follows the bug goal line after one empty line');
   assert.equal(lines[at - 1], '', 'the line before the sentence is empty');
   assert.ok(at > goalsAt && at < startAt, 'the sentence is between ## 2. Goals and ## 3. Start');
+});
+
+test('plan skill json: line nine asks for English, whatever language the idea is in', () => {
+  const lines = read().split('\n');
+  assert.ok(lines[8].includes('Write in English, whatever language the idea is in'), lines[8]);
+});
+
+test('plan skill json: the intent asks for one JSON object and the terminal reply of the show command', () => {
+  const text = read();
+  assert.ok(text.includes('one JSON object in the direction shape of the session brief'));
+  assert.ok(text.includes('reply with what it printed, as it is'));
+});
+
+test('plan skill json: step two puts each picked option into its goal as Owner choice', () => {
+  const lines = read().split('\n');
+  const goalsAt = lines.indexOf('## 2. Goals');
+  const startAt = lines.indexOf('## 3. Start');
+  assert.ok(lines.slice(goalsAt, startAt).includes('- each option the human picked, as `Owner choice: <the question> <the option>.`;'));
 });
