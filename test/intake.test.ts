@@ -608,7 +608,8 @@ test('board image new idea: an idea with an image keeps it under the intake fold
     assert.deepEqual(extra, { ok: false, reason: 'unknown key: x' });
 
     // A bad image is refused before anything is written.
-    const bad = await boardIntake(home, 'new', { repo: root, idea: 'x', images: [{ type: 'image/gif', data: 'R0lGODlhAA==' }] }, d);
+    const gif = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x00, 0x00]).toString('base64');
+    const bad = await boardIntake(home, 'new', { repo: root, idea: 'x', images: [{ type: 'image/gif', data: gif }] }, d);
     assert.equal(bad.ok, false);
     assert.equal(readIntakes(home).length, 1);
 
