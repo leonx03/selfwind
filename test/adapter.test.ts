@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { limitsOf, startSession, parseReset, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
+import { limitsOf, settingsFor, startSession, parseReset, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
 import { removeDir } from './fixtures/rm.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
@@ -508,5 +508,31 @@ test('session signal listener: a session that ends without an abort removes the 
     assert.equal(timed.timedOut, true);
     assert.equal(added.length, 2);
     assert.deepEqual(removed, added);
+  });
+});
+
+test('board image session read: a read folder adds its Read allow rule in the rule form of the harness, for a builder after Bash, and no read folder leaves the settings as they were', async () => {
+  const win = 'C:\\src\\repo\\.selfwind\\attachments\\p1';
+  const posix = '/home/u/repo/.selfwind/attachments/p1';
+  const builder = JSON.parse(settingsFor('builder', null, [win, posix])) as { permissions: { allow: string[] } };
+  assert.deepEqual(builder.permissions.allow, [
+    'Bash',
+    'Read(//c/src/repo/.selfwind/attachments/p1/**)',
+    'Read(//home/u/repo/.selfwind/attachments/p1/**)',
+  ]);
+  const reviewer = JSON.parse(settingsFor('reviewer', null, [win])) as { permissions: { allow: string[] } };
+  assert.deepEqual(reviewer.permissions.allow, ['Read(//c/src/repo/.selfwind/attachments/p1/**)']);
+  assert.deepEqual(JSON.parse(settingsFor('builder', null)).permissions.allow, ['Bash']);
+  assert.equal('allow' in JSON.parse(settingsFor('reviewer', null)).permissions, false);
+  assert.equal(settingsFor('builder', null, []), settingsFor('builder', null));
+  assert.equal(settingsFor('reviewer', null, []), settingsFor('reviewer', null));
+});
+
+test('board image session read: a session given a read folder passes its rule in --settings', async () => {
+  await inDir(async (dir) => {
+    const folder = '/home/u/repo/.selfwind/attachments/p1';
+    await startSession(opts(dir, 'ok', 'builder', { read: [folder] }));
+    const allow = (JSON.parse(argAfter(recorded(dir).argv, '--settings')) as { permissions: { allow: string[] } }).permissions.allow;
+    assert.deepEqual(allow, ['Bash', 'Read(//home/u/repo/.selfwind/attachments/p1/**)']);
   });
 });

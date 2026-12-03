@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
@@ -1127,6 +1127,117 @@ test('ticket reply entry: through the real daemon, a reply posted as the board p
     const panel = await (await fetch(`${url}plan?repo=${encodeURIComponent(a)}&id=0001-a`)).text();
     assert.ok(panel.includes('class="replies"'), panel);
     assert.ok(panel.includes('Keep &lt;i&gt;it&lt;/i&gt; small.'), panel);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(a);
+  }
+});
+
+test('board image entry: through the real daemon, a reply with an image posted as the board page posts it is kept outside git, shown in the panel, served full size, and never logged', { timeout: 120000 }, async () => {
+  const home = homeDir();
+  const a = makeRepo({ 'plans/0001-a.goal.txt': 'Goal A\n' });
+  let child: ChildProcess | null = null;
+  try {
+    // A repo with no .gitignore of its own: the attachments folder must keep its images out of git by itself.
+    git(a, ['rm', '-q', '.gitignore']);
+    git(a, ['commit', '-q', '-m', 'no ignore']);
+    writeRepos([{ path: a, branch: 'other' }], home);
+    const started = startDaemonCli(home, '0');
+    child = started.child;
+    const url = await boardUrl(started.out);
+    const origin = url.slice(0, -1);
+    const page = await (await fetch(url)).text();
+    const m = /<meta name="selfwind-token" content="([0-9a-f]{64})">/.exec(page);
+    assert.ok(m !== null, 'the page carries the token');
+    const token = m[1] ?? '';
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+    const data = png.toString('base64');
+    const body = JSON.stringify({ repo: a, plan: '0001-a', text: 'See <i>this</i>.', images: [{ type: 'image/png', data }] });
+    const repliesFile = join(a, 'plans', '0001-a.replies.json');
+    const attachments = join(a, '.selfwind', 'attachments');
+
+    // Refused: without the token nothing is written.
+    const denied = await fetch(new URL('reply', url), { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body });
+    assert.equal(denied.status, 403);
+    assert.equal(existsSync(repliesFile), false);
+    assert.equal(existsSync(attachments), false);
+
+    // Kept: the reply ends with the image's full path, and that file holds the posted bytes.
+    const posted = await fetch(new URL('reply', url), { method: 'POST', headers: { Origin: origin, 'X-Selfwind-Token': token, 'Content-Type': 'application/json' }, body });
+    assert.equal(posted.status, 200);
+    assert.equal((await posted.json() as { ok: boolean }).ok, true);
+    const kept = JSON.parse(readFileSync(repliesFile, 'utf8')) as Array<{ text: string; at: number }>;
+    assert.equal(kept.length, 1);
+    const lines = (kept[0]?.text ?? '').split('\n');
+    const line = lines[lines.length - 1] ?? '';
+    assert.ok(line.startsWith('Image: '), kept[0]?.text);
+    const path = line.slice('Image: '.length);
+    assert.ok(path.includes(join('.selfwind', 'attachments', '0001-a')), path);
+    assert.deepEqual(readFileSync(path), png);
+
+    // Outside git: no line of the status names an attachment.
+    const status = git(a, ['status', '--porcelain', '--untracked-files=all']);
+    assert.equal(status.split('\n').some((l) => l.includes('.selfwind/attachments')), false, status);
+
+    // Shown and served: the panel holds the image as a link, and its src gives the bytes back.
+    const panel = await (await fetch(`${url}plan?repo=${encodeURIComponent(a)}&id=0001-a`)).text();
+    assert.ok(panel.includes('<img src="/attachment?'), panel);
+    const src = panel.slice(panel.indexOf('<img src="/attachment?')).split('"')[1] ?? '';
+    assert.ok(src.includes(`name=reply-${kept[0]?.at}-1.png`), src);
+    const shot = await fetch(new URL(src.replaceAll('&amp;', '&'), url));
+    assert.equal(shot.status, 200);
+    assert.equal(shot.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await shot.arrayBuffer()), png);
+
+    // Never logged: the daemon log does not hold the image's data.
+    const log = existsSync(logFile(home)) ? readFileSync(logFile(home), 'utf8') : '';
+    assert.equal(log.includes(data), false);
+  } finally {
+    if (child !== null) await stopDaemon(child);
+    removeDir(home);
+    removeDir(a);
+  }
+});
+
+test('board image intake entry: through the real daemon, a new idea with an image posted as the board page posts it is kept under the intake folder outside git and listed with its Image line', { timeout: 120000 }, async (t) => {
+  const gitDir = (process.env.PATH ?? '').split(delimiter).find((dir) => dir !== '' && (existsSync(join(dir, 'git')) || existsSync(join(dir, 'git.exe'))));
+  if (gitDir === undefined) return t.skip('no git on PATH');
+  if (['claude', 'claude.exe', 'claude.cmd', 'claude.bat'].some((name) => existsSync(join(gitDir, name)))) return t.skip('a claude stands beside git');
+  const home = homeDir();
+  const a = makeRepo({ 'plans/0001-a.goal.txt': 'Goal A\n' });
+  let child: ChildProcess | null = null;
+  try {
+    // A repo with no .gitignore of its own: the intake folder must keep its images out of git by itself.
+    git(a, ['rm', '-q', '.gitignore']);
+    git(a, ['commit', '-q', '-m', 'no ignore']);
+    writeRepos([{ path: a, branch: 'other' }], home);
+    // Only the directory of git is on PATH, so no claude can start the intake.
+    const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, PATH: gitDir, SELFWIND_BOARD_PORT: '0' };
+    if (process.env.SystemRoot !== undefined) env.SystemRoot = process.env.SystemRoot;
+    child = spawn(process.execPath, [CLI, 'daemon'], { cwd: home, windowsHide: true, timeout: 60000, env });
+    let stdout = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => { stdout += d; });
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', () => {});
+    const url = await boardUrl(() => stdout);
+    const token = await tokenOf(url);
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+    const posted = await intakePost(url, token, 'new', { repo: a, idea: 'Add a thing', images: [{ type: 'image/png', data: png.toString('base64') }] });
+    assert.equal(posted.reply.ok, true, JSON.stringify(posted.reply));
+
+    // Kept and listed: the record's idea ends with the Image line of its file, and that file holds the posted bytes.
+    const listed = await intakePost(url, token, 'list', {});
+    const intakes = listed.reply.intakes as Array<{ id: string; idea: string }>;
+    assert.equal(intakes.length, 1);
+    const file = join(a, '.selfwind', 'attachments', `intake-${intakes[0]?.id ?? ''}`, 'idea-1.png');
+    assert.equal(intakes[0]?.idea, `Add a thing\n\nImage: ${file}`);
+    assert.deepEqual(readFileSync(file), png);
+
+    // Outside git: no line of the status names an attachment.
+    const status = git(a, ['status', '--porcelain', '--untracked-files=all']);
+    assert.equal(status.split('\n').some((l) => l.includes('.selfwind/attachments')), false, status);
   } finally {
     if (child !== null) await stopDaemon(child);
     removeDir(home);

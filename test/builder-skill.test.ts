@@ -16,6 +16,7 @@ const SKILL = [
   '',
   '- Touch only the files the task owns. Anything else is dropped when the work is promoted.',
   '- No commit, no push, nothing outside the working directory, no secret-shaped text (keys, tokens, passwords, private addresses).',
+  '- A line `Image: <full path>` in your brief names a screenshot of the owner: read that file with Read, and never copy it into your working directory.',
   "- Make each criterion's test pass. The test's name contains the pattern of the criterion's `test` command. Run that command and read its result.",
   '- Never weaken a test: no skip, no loosened or deleted assertion, no special case for the test in the code.',
   "- Every rule in the task's section gets a test, and that test's name carries the pattern of its criterion.",
@@ -64,4 +65,15 @@ const SKILL = [
 test('builder skill: the file is this text, line for line', () => {
   const text = readFileSync(new URL('../skills/builder/SKILL.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(text, SKILL.join('\n') + '\n');
+});
+
+test('board image builder skill: the rules of the builder skill say to read an Image line and never copy the file', () => {
+  const lines = readFileSync(new URL('../skills/builder/SKILL.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n').split('\n');
+  const rules = lines.indexOf('## Rules');
+  const next = lines.indexOf('## The least new code');
+  const at = lines.findIndex((l) => l.startsWith('- A line `Image: <full path>` in your brief'));
+  assert.ok(rules >= 0 && next > rules, 'the section Rules is found');
+  assert.ok(at > rules && at < next, 'the Image rule stands in Rules');
+  assert.ok(lines[at].includes('read that file with Read'), 'the rule says to read the file with Read');
+  assert.ok(lines[at].includes('never copy it into your working directory'), 'the rule says never to copy it');
 });

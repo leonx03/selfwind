@@ -171,3 +171,79 @@ test('ticket reply refused: a wrong shape, a bad id, an unreadable repo list, an
     rmSync(other, { recursive: true, force: true });
   }
 });
+
+function pngData(): { bytes: Buffer; data: string } {
+  const bytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(4)]);
+  return { bytes, data: bytes.toString('base64') };
+}
+
+test('board image reply: a reply with an image keeps it under the attachments folder of the plan and ends its text with the Image line of its full path', async () => {
+  const { home, repo } = world();
+  try {
+    writeFileSync(join(repo, 'plans', 'g-goal.goal.txt'), 'Do a goal.\n');
+    let wakes = 0;
+    const wake = () => { wakes++; };
+    const { bytes, data } = pngData();
+
+    const first = await boardReply(home, { repo, plan: 'g-goal', text: ' see this ', images: [{ type: 'image/png', data }] }, wake, () => 7);
+    assert.equal(first.ok, true);
+    const file = join(repo, '.selfwind', 'attachments', 'g-goal', 'reply-7-1.png');
+    assert.deepEqual(readFileSync(file), bytes);
+    assert.deepEqual(readReplies(repo, 'g-goal'), [{ text: `see this\n\nImage: ${file}`, at: 7 }]);
+
+    const only = await boardReply(home, { repo, plan: 'g-goal', text: '   ', images: [{ type: 'image/png', data }] }, wake, () => 8);
+    assert.equal(only.ok, true);
+    const onlyFile = join(repo, '.selfwind', 'attachments', 'g-goal', 'reply-8-1.png');
+    assert.deepEqual(readReplies(repo, 'g-goal')[1], { text: `Image: ${onlyFile}`, at: 8 });
+    assert.equal(wakes, 2);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('board image refused: a reply with a bad image is refused, and writes no image, no reply, no ledger line and no wake', async () => {
+  const { home, repo } = world();
+  try {
+    writeFileSync(join(repo, 'plans', 'g-goal.goal.txt'), 'Do a goal.\n');
+    const { data } = pngData();
+    let wakes = 0;
+    const wake = () => { wakes++; };
+    const ledgerBefore = read(ledgerFile(repo)).length;
+    const cases: unknown[] = [
+      [{ type: 'image/gif', data }],
+      Array.from({ length: 6 }, () => ({ type: 'image/png', data })),
+      'not a list',
+      [{ type: 'image/png', data, extra: 1 }],
+    ];
+    for (const images of cases) {
+      const r = await boardReply(home, { repo, plan: 'g-goal', text: 'x', images }, wake, () => 7);
+      assert.equal(r.ok, false);
+    }
+    assert.equal(existsSync(join(repo, '.selfwind', 'attachments')), false);
+    assert.deepEqual(readReplies(repo, 'g-goal'), []);
+    assert.equal(read(ledgerFile(repo)).length, ledgerBefore);
+    assert.equal(wakes, 0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('board image cleanup: when addReply throws after the images are saved, the reply is refused with its reason, its images are removed, and wake does not run', async () => {
+  const { home, repo } = world();
+  try {
+    writeFileSync(join(repo, 'plans', 'g-goal.goal.txt'), 'Do a goal.\n');
+    writeFileSync(join(repo, repliesFile('g-goal')), '{');
+    const { data } = pngData();
+    let wakes = 0;
+    const r = await boardReply(home, { repo, plan: 'g-goal', text: 'x', images: [{ type: 'image/png', data }] }, () => { wakes++; }, () => 7);
+    assert.equal(r.ok, false);
+    assert.ok(r.reason.startsWith('cannot read '), r.reason);
+    assert.equal(existsSync(join(repo, '.selfwind', 'attachments', 'g-goal', 'reply-7-1.png')), false);
+    assert.equal(wakes, 0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
