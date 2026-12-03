@@ -11,9 +11,6 @@ const value = (name: string): string => {
 
 const LIMIT_TEXT = "You've hit your session limit · resets 3:45pm";
 const LIMIT_NO_RESET = "You've hit your session limit";
-const OPUS_LIMIT_TEXT = "You've hit your Opus limit · resets 3:45pm";
-const FABLE_LIMIT_TEXT = "You've hit your Fable limit";
-const MODEL_EVENT = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'seven_day_opus', resetsAt: 4102444800 } };
 const USAGE = { input_tokens: 11, output_tokens: 22, cache_read_input_tokens: 33, cache_creation_input_tokens: 44 };
 const FIVE = { utilization: 0.16, resetsAt: 4102444800, status: 'allowed' };
 const SEVEN = { utilization: 0.18, resetsAt: 4102531200, status: 'allowed' };
@@ -62,16 +59,6 @@ async function main(): Promise<void> {
       break;
     case 'limit-text':
       reply({ ...base, subtype: 'error', is_error: true, api_error_status: null, result: LIMIT_TEXT, usage: {} }, 1);
-      break;
-    case 'limit-model':
-      reply({ ...base, subtype: 'error', is_error: true, api_error_status: 429, result: OPUS_LIMIT_TEXT, usage: {} }, 1);
-      break;
-    case 'limit-event-model':
-      lines([MODEL_EVENT, { ...base, subtype: 'error', is_error: true, api_error_status: 429, result: LIMIT_TEXT, usage: {} }], 1);
-      break;
-    case 'limit-plain-model':
-      process.stdout.write(FABLE_LIMIT_TEXT);
-      process.exitCode = 1;
       break;
     case 'limit-no-reset':
       reply({ ...base, subtype: 'error', is_error: true, api_error_status: 429, result: LIMIT_NO_RESET, usage: {} }, 1);

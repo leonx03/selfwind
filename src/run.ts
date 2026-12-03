@@ -21,7 +21,7 @@ import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
 import { scanDiff } from './scan.ts';
-import { limitLine, loadSeats, pickModel, readingFields, seatFile } from './seats.ts';
+import { loadSeats, pickSeat, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
 import { BIN } from './self.ts';
 import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
@@ -134,13 +134,9 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
 
   // Sessions running now, so that sessions started together spread over seats.
   let pending: SeatEvent[] = [];
-  // The first level from `from` on whose model has a free seat. A move to a later level is logged: the model before it was limited.
-  const pick = (models: [string, string][], from: number): { seat: Seat; level: number } | { waitUntil: number } => {
-    const picked = pickModel(seats, [...read(ledger), ...pending], now(), config.window_ms, models, from);
-    if ('seat' in picked) {
-      pending.push({ kind: 'session', at: now(), seat: picked.seat.name, in: 1 });
-      if (picked.level !== from) log(`${currentCp} limit ${models[from][0]}: next model ${models[picked.level][0]}`);
-    }
+  const pick = (): { seat: Seat } | { waitUntil: number } => {
+    const picked = pickSeat(seats, [...read(ledger), ...pending], now(), config.window_ms);
+    if ('seat' in picked) pending.push({ kind: 'session', at: now(), seat: picked.seat.name, in: 1 });
     return picked;
   };
 
@@ -152,7 +148,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
       ...readingFields(r.limits),
     });
-    if (r.limited) append(ledger, limitLine(seat.name, model, r, now()));
+    if (r.limited) append(ledger, { kind: 'limit', at: now(), seat: seat.name, until: r.resetAt ?? now() + HOUR_MS });
   };
 
   // Notes of failures for this checkpoint, scratch directories and builder replies of the tasks in flight.
@@ -166,8 +162,6 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   // What the builder of each task said it skipped, as the reply of its last promoted build has it.
   const skipped = new Map<string, string[]>();
   const replansBy = new Map<string, number>();
-  // The builder pair of the last build of each task that ended ok: the pair its evidence names.
-  const builtWith = new Map<string, [string, string]>();
   let reviewLevel = 0;
   let answerUsed = false;
   let currentCp = '';
@@ -184,14 +178,14 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const text = planText();
     const launches: { id: string; seat: Seat; level: number; dir: string; prompt: string }[] = [];
     for (const t of move.tasks) {
-      const picked = pick(builders, t.level);
+      const picked = pick();
       if (!('seat' in picked)) { st.seatsFreeAt = picked.waitUntil; break; }
       const sc = makeScratch(root, planId, t.id);
       scratch.set(t.id, sc);
       const note = notes.get(t.id);
       const prompt = `${skillBody('builder')}\n\n${builderBrief(text, t.id)}\n${pinsSection(planFile, t.id)}`
         + (note === undefined ? '' : `\n## Last attempt\n\n${fence(note)}`);
-      launches.push({ id: t.id, seat: picked.seat, level: picked.level, dir: sc.dir, prompt });
+      launches.push({ id: t.id, seat: picked.seat, level: t.level, dir: sc.dir, prompt });
     }
     if (launches.length === 0) { pending = []; return; }
     const results = await Promise.all(launches.map(async (l) => {
@@ -214,7 +208,6 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       } else if (outcome === 'ok') {
         task.phase = 'built';
         replies.set(l.id, r.text);
-        builtWith.set(l.id, [model, effort]);
       } else {
         task.phase = 'failed';
         addNote(l.id, `the build session ended with ${outcome}`);
@@ -291,7 +284,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
 
   const reviewStep = async (level: number, deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     st.seatsFreeAt = null;
-    const picked = pick(reviewers, level);
+    const picked = pick();
     if (!('seat' in picked)) { st.seatsFreeAt = picked.waitUntil; return; }
     const plan = loadCurrent();
     const idx = plan.checkpoints.findIndex((c) => c.id === cp.id);
@@ -307,7 +300,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const shown = filesSection(files, 'The files the diff names, as they stand after the build.', 'Not there any more');
     log(`review of ${cp.id}: files shown ${files.shown.length}, not there ${files.fresh.length}, not shown ${files.left.length}`);
     const said = plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => ({ task: t.id, lines: skipped.get(t.id) ?? [] }));
-    const [model, effort] = reviewers[picked.level];
+    const [model, effort] = reviewers[level];
     const at = now();
     const r = await start({
       prompt: `${skillBody('reviewer')}\n\n${reviewerBrief(planText(), cp.id, diff, said)}\n${shown}`,
@@ -315,7 +308,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     });
     pending = [];
     record(cp.id, '', 'reviewer', picked.seat, model, effort, at, r);
-    reviewLevel = picked.level;
+    reviewLevel = level;
     const outcome = outcomeOf(r);
     if (outcome === 'limited') return;
     const verdict = outcome === 'ok'
@@ -365,7 +358,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const touches = ledgerSummary(read(ledger), planId).touches;
     const levels = tasks.map((t) => {
       const level = st.tasks.find((x) => x.id === t.id)?.level ?? 0;
-      const [m, e] = builtWith.get(t.id) ?? builders[level];
+      const [m, e] = builders[level];
       return `${t.id} ${m}/${e}`;
     });
     const [rm, re] = reviewers[reviewLevel];
@@ -406,12 +399,12 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const top = leads.length - 1;
     for (let level = 0; level <= top; level++) {
       for (;;) {
-        const picked = pick(leads, level);
+        const picked = pick();
         if (!('seat' in picked)) {
           await sleep(Math.max(0, picked.waitUntil - now()));
           continue;
         }
-        const [model, effort] = leads[picked.level];
+        const [model, effort] = leads[level];
         const at = now();
         const r = await start({
           prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered)}`,

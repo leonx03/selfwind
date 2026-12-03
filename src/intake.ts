@@ -15,7 +15,7 @@ import type { Config } from './config.ts';
 import { append, ledgerFile, read } from './ledger.ts';
 import type { Start } from './run.ts';
 import { readRepos, sameRepo } from './repos.ts';
-import { limitLine, loadSeats, pickModel, seatFile } from './seats.ts';
+import { loadSeats, pickSeat, seatFile } from './seats.ts';
 import type { Seat } from './seats.ts';
 
 export type IntakeAction = 'list' | 'new' | 'yes' | 'cancel';
@@ -35,6 +35,7 @@ export const MAX_IDEA = 8000;
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_GOALS = 9;
+const HOUR_MS = 60 * 60 * 1000;
 const STATES: readonly string[] = ['running', 'waiting', 'writing', 'started', 'failed'];
 const BOARD_FIRST = [
   'This session runs for the board, not in a terminal. It replaces step 3 and the rule about a human who is not there: there is no start command, and no command is run.',
@@ -232,18 +233,17 @@ function waitFor(d: IntakeResolved, ms: number): Promise<void> {
 // One intake session on a free seat, as carry runs a plan session. 'aborted' when the signal ends it first.
 async function runSession(root: string, id: string, prompt: string, d: IntakeResolved): Promise<SessionResult | 'aborted'> {
   const config = configOf(root);
-  const models = modelsOf(config, 'intake');
+  const [model, effort] = modelsOf(config, 'intake')[0];
   const ledger = ledgerFile(root);
   for (;;) {
     if (d.signal?.aborted) return 'aborted';
-    let picked = pickModel(d.seats, read(ledger), d.now(), config.window_ms, models, 0);
+    let picked = pickSeat(d.seats, read(ledger), d.now(), config.window_ms);
     while (!('seat' in picked)) {
       await waitFor(d, Math.max(0, picked.waitUntil - d.now()));
       if (d.signal?.aborted) return 'aborted';
-      picked = pickModel(d.seats, read(ledger), d.now(), config.window_ms, models, 0);
+      picked = pickSeat(d.seats, read(ledger), d.now(), config.window_ms);
     }
     const seat = picked.seat;
-    const [model, effort] = models[picked.level];
     const at = d.now();
     const r = await d.start({ prompt, cwd: root, model, effort, role: 'lead', seat: { name: seat.name, dir: seat.dir }, deadlineMs: config.deadlines.plan, signal: d.signal });
     const u = r.usage;
@@ -252,7 +252,7 @@ async function runSession(root: string, id: string, prompt: string, d: IntakeRes
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
     });
     if (!r.limited) return r;
-    append(ledger, limitLine(seat.name, model, r, d.now()));
+    append(ledger, { kind: 'limit', at: d.now(), seat: seat.name, until: r.resetAt ?? d.now() + HOUR_MS });
   }
 }
 

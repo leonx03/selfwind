@@ -231,13 +231,13 @@ test('a goal is carried from the lead to a shipped change', async () => {
     const planText = git(root, ['show', `HEAD:plans/${id}.md`]);
     assert.equal(loadPlan(planText).plan?.checkpoints[0].status, 'done');
     const entries = read(ledgerFile(root));
-    assert.ok(entries.some((e) => e.kind === 'session' && e.role === 'planner' && e.plan === id && e.checkpoint === ''));
+    assert.ok(entries.some((e) => e.kind === 'session' && e.role === 'lead' && e.plan === id && e.checkpoint === ''));
     assert.equal(entries.filter((e) => e.kind === 'shipped').length, 1);
     const leadRun = leadCalls(h)[0];
     assert.equal(leadRun.effort, TWO_LEVELS[0][1]);
     assert.equal(leadRun.cwd, root);
     assert.equal(leadRun.deadlineMs, s.config.deadlines.plan);
-    const lead = entries.find((e) => e.kind === 'session' && e.role === 'planner');
+    const lead = entries.find((e) => e.kind === 'session' && e.role === 'lead');
     assert.ok(lead?.kind === 'session');
     assert.deepEqual(
       {
@@ -431,7 +431,7 @@ test('a lead session that is not ok goes up one level with its outcome', async (
     const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
     assert.deepEqual(result, { state: 'shipped' });
     assert.ok(leadCalls(h)[1].prompt.includes('the lead session ended with error'));
-    assert.ok(read(ledgerFile(root)).some((e) => e.kind === 'session' && e.role === 'planner' && e.outcome === 'error'));
+    assert.ok(read(ledgerFile(root)).some((e) => e.kind === 'session' && e.role === 'lead' && e.outcome === 'error'));
   });
 });
 
@@ -502,7 +502,7 @@ test('planner deadline: a planner that runs past deadlines.plan is killed at tha
     assert.equal(result.questions[0].id, 'no-plan');
     assert.deepEqual(leadCalls(h).map((c) => c.deadlineMs), [120000, 120000]);
     assert.equal(builderCalls(h).length, 0);
-    const outcomes = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' && e.role === 'planner' ? [e.outcome] : []));
+    const outcomes = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' && e.role === 'lead' ? [e.outcome] : []));
     assert.deepEqual(outcomes, ['timeout', 'timeout']);
   });
 
@@ -1299,7 +1299,7 @@ test('planner plans: the lead that plans a goal runs on the pair of plan when th
     const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
     assert.deepEqual(result, { state: 'shipped' });
     assert.deepEqual(leadPairs(h), ['p0/max']);
-    const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'planner' && e.plan === id);
+    const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'lead' && e.plan === id);
     assert.equal(line?.kind === 'session' ? `${line.model}/${line.effort}` : '', 'p0/max');
   });
 });

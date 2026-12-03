@@ -7,7 +7,7 @@ import { cleanEnv } from '../env.ts';
 export type Role = 'lead' | 'builder' | 'reviewer';
 export interface Window { used: number; resetsAt: number }
 export interface Limits { five_hour: Window | null; seven_day: Window | null }
-export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; limitModel?: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; turns?: number | null; wallMs: number }
+export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; turns?: number | null; wallMs: number }
 
 type Outcome = Omit<SessionResult, 'wallMs'>;
 
@@ -109,37 +109,11 @@ export function limitsOf(event: unknown): Limits | null {
   return { five_hour, seven_day };
 }
 
-const SEAT_LIMIT_TYPES = ['five_hour', 'seven_day'];
-const MODEL_LIMIT_TYPE = /^seven_day_.+$/;
-const HIT_LIMIT = /hit your (.+?) limit/i;
-const SEAT_LIMIT_WORDS = ['session', 'weekly', 'usage', 'daily'];
-
-// Whether a limit belongs to one model, not to the whole seat. The first signal that decides wins:
-// 1. the last limit event of the session: a rejected seven_day_<model> is the model's; five_hour and seven_day are the seat's;
-// 2. the limit message: a word that is not session, weekly, usage or daily names a model;
-// 3. the reading of the same session: when every window that reads has room and has not reset, the model is the one that is full;
-// 4. otherwise the seat's.
-export function modelLimit(text: string, event: unknown, limits: Limits | null, now: number): boolean {
-  if (isRecord(event) && isRecord(event.rate_limit_info)) {
-    const info = event.rate_limit_info;
-    if (info.status === 'rejected' && typeof info.rateLimitType === 'string') {
-      if (SEAT_LIMIT_TYPES.includes(info.rateLimitType)) return false;
-      if (MODEL_LIMIT_TYPE.test(info.rateLimitType)) return true;
-    }
-  }
-  const hit = HIT_LIMIT.exec(text);
-  if (hit !== null) return !SEAT_LIMIT_WORDS.includes(hit[1].toLowerCase());
-  const windows = [limits?.five_hour ?? null, limits?.seven_day ?? null].filter((w): w is Window => w !== null);
-  if (windows.length > 0 && windows.every((w) => w.used < 1 && w.resetsAt > now)) return true;
-  return false;
-}
-
 // What the harness printed, line by line: its last result line, its last limit event that reads,
-// its last limit event of any kind, and the lines that are no JSON object.
-function sift(stdout: string): { result: Record<string, unknown> | null; limits: Limits | null; event: Record<string, unknown> | null; plain: string } {
+// and the lines that are no JSON object.
+function sift(stdout: string): { result: Record<string, unknown> | null; limits: Limits | null; plain: string } {
   let result: Record<string, unknown> | null = null;
   let limits: Limits | null = null;
-  let event: Record<string, unknown> | null = null;
   const plain: string[] = [];
   for (const line of stdout.split('\n')) {
     let o: unknown = null;
@@ -153,10 +127,7 @@ function sift(stdout: string): { result: Record<string, unknown> | null; limits:
       continue;
     }
     if (o.type === 'result') result = o;
-    if (o.type === 'rate_limit_event') {
-      limits = limitsOf(o) ?? limits;
-      event = o;
-    }
+    if (o.type === 'rate_limit_event') limits = limitsOf(o) ?? limits;
   }
   if (result === null) {
     try {
@@ -166,7 +137,7 @@ function sift(stdout: string): { result: Record<string, unknown> | null; limits:
       // not one JSON object either
     }
   }
-  return { result, limits, event, plain: plain.join('\n') };
+  return { result, limits, plain: plain.join('\n') };
 }
 
 // The usage a harness has reported in what it printed so far: the last result line when it printed one,
@@ -212,20 +183,17 @@ function interpret(code: number | null, stdout: string, stderr: string, now: num
   if (seen.result === null) {
     const plain = seen.plain + stderr;
     const limited = LIMIT.test(plain);
-    const limitModel = limited ? modelLimit(plain, seen.event, limits, now) : false;
-    return { ok: false, text: tail, timedOut: false, limited, limitModel, resetAt: limited ? resetFrom(plain, now) : null, usage: { ...NO_USAGE }, limits, turns: null };
+    return { ok: false, text: tail, timedOut: false, limited, resetAt: limited ? resetFrom(plain, now) : null, usage: { ...NO_USAGE }, limits, turns: null };
   }
   const o = seen.result;
   const result = typeof o.result === 'string' ? o.result : null;
   const limited = o.is_error === true && (o.api_error_status === 429 || (result !== null && LIMIT.test(result)));
-  const limitModel = limited ? modelLimit(result ?? tail, seen.event, limits, now) : false;
   const ok = code === 0 && o.is_error === false && result !== null;
   return {
     ok,
     text: result ?? tail,
     timedOut: false,
     limited,
-    limitModel,
     resetAt: limited ? resetFrom(result ?? tail, now) : null,
     usage: usageOf(o),
     limits,
@@ -267,7 +235,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       opts.signal?.removeEventListener('abort', onAbort);
       resolve({ ...o, wallMs: Date.now() - start });
     };
-    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, limitModel: false, resetAt: null, usage: { ...NO_USAGE }, limits: null, turns: null });
+    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, resetAt: null, usage: { ...NO_USAGE }, limits: null, turns: null });
 
     const [cmd, ...pre] = opts.bin ?? ['claude'];
     if (!cmd) {

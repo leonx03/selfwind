@@ -25,7 +25,6 @@ export interface Limit {
   at: number;
   seat: string;
   until: number;
-  model?: string;
 }
 
 export interface Touch {
@@ -99,9 +98,6 @@ export function valid(value: unknown): value is Entry {
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
   const turns = rec.turns;
   if (kind === 'session' && turns !== undefined && (typeof turns !== 'number' || !Number.isFinite(turns) || turns < 0)) return false;
-  // A limit line may name the model that was limited. When it does, the name is a non-empty string.
-  const model = rec.model;
-  if (kind === 'limit' && model !== undefined && (typeof model !== 'string' || model === '')) return false;
   return true;
 }
 
