@@ -1256,8 +1256,10 @@ test('ticket reply with answer: an answer and an unread reply at the same checkp
 test('ticket reply running: a reply written while a checkpoint builds does not stop it, and reaches the lead at the start of the next checkpoint', async () => {
   await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
     const calls: Call[] = [];
+    const logAtLead: string[] = [];
     const start = fakeStart(calls, (c) => {
       if (c.role === 'builder' && c.task === 't1' && c.attempt === 0) seedReplies(root);
+      if (c.role === 'lead') logAtLead.push(git(root, ['log', '--format=%s', 'selfwind/p1']));
       return c.role === 'lead' ? reply(firstLead(calls, planFor(TWO_CPS))) : normal(c);
     });
     const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
@@ -1265,7 +1267,10 @@ test('ticket reply running: a reply written while a checkpoint builds does not s
     const lead = calls.findIndex((c) => c.role === 'lead');
     const t2 = calls.findIndex((c) => c.role === 'builder' && c.task === 't2');
     assert.ok(lead > 0 && lead < t2);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
     assert.equal(calls.slice(0, lead).filter((c) => c.role === 'builder' && c.task === 't1').length, 1);
+    assert.ok(calls.slice(0, lead).some((c) => c.role === 'reviewer'), 'the review of c1 ran before the lead');
+    assert.ok(logAtLead[0].includes('selfwind: p1 c1 done'), 'c1 was committed before the lead started');
     assert.ok(calls[lead].prompt.includes('Use the long path.'));
     assert.ok(git(root, ['log', '--format=%s', 'selfwind/p1']).includes('selfwind: p1 c1 done'));
   });
