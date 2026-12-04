@@ -45,7 +45,7 @@ test('lead use: the lead skill says the use command runs the program the way a u
   assert.ok(useLine >= 0 && lines[useLine + 1] === checkRule, 'the check rule comes right after the line about test and use');
 });
 
-test('lead open point:the lead skill says that an open point of the goal is settled from the code and asked about only when the code does not answer it', () => {
+test('lead open point: the lead skill says that an open point of the goal is settled from the code and asked about only when the code does not answer it', () => {
   const lines = skill.replace(/\r\n/g, '\n').split('\n');
   const line = '4. An open point that the goal names is yours to settle. Read the code first, and ask about it only when the code does not answer it and only the human can decide it. Never ask what the code answers.';
   assert.equal(lines.filter((l) => l === line).length, 1, 'the line stands in the file exactly once');
