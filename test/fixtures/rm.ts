@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 const RETRY = ['EPERM', 'EBUSY', 'ENOTEMPTY'];
 
 // Removes a directory tree. On Windows a process that was just killed can hold its working directory for a moment.
-export function removeDir(dir: string, waitMs: number = 5000): void {
+export function removeDir(dir: string, waitMs: number = 30000): void {
   const started = Date.now();
   for (;;) {
     try {

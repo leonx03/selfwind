@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -24,6 +24,7 @@ import type { Question } from '../src/align.ts';
 import { BOARD_PORT, boardDirs, boardPort, intakeServer, notStarted } from '../src/cmd/daemon.ts';
 import { intakeFile } from '../src/intake.ts';
 import { createServer } from 'node:net';
+import { removeDir } from './fixtures/rm.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -123,10 +124,6 @@ async function runCli(args: string[], cwd: string, home: string): Promise<Run> {
 
 function homeDir(): string {
   return mkdtempSync(join(tmpdir(), 'selfwind-daemon-home-'));
-}
-
-function removeDir(dir: string): void {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
 }
 
 // Makes plan `id` done on a branch selfwind/<id>, as a session would leave it, and checks the first branch out again.
@@ -498,7 +495,7 @@ async function stopDaemon(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise<void>((resolve) => { child.once('exit', () => resolve()); });
   child.kill();
-  await within(exited, 10000, 'the killed daemon').catch(() => {});
+  await within(exited, 30000, 'the killed daemon').catch(() => {});
 }
 
 // The address of the board, once the daemon has printed its line.
@@ -1145,7 +1142,7 @@ test('board attach entry: through the real daemon, a plain folder is refused, a 
     assert.ok(sameRepo(listed[0]?.path ?? '', root.root));
 
     const tabTitle = `title="${root.root}"`;
-    const tabDeadline = Date.now() + 10000;
+    const tabDeadline = Date.now() + 60000;
     let tabFound = false;
     while (!tabFound && Date.now() < tabDeadline) {
       const html = unescapeHtml(await (await fetch(new URL('board', url))).text());
@@ -1338,5 +1335,26 @@ test('board image intake entry: through the real daemon, a new idea with an imag
     if (child !== null) await stopDaemon(child);
     removeDir(home);
     removeDir(a);
+  }
+});
+
+test('remove dir held: a repo folder that a process holds for 8 s is removed once the process ends', { skip: process.platform !== 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-daemon-repo-'));
+  let child: ChildProcess | null = null;
+  try {
+    const script = "require('node:fs').writeFileSync('ready', ''); setTimeout(() => {}, 8000);";
+    const held = spawn(process.execPath, ['-e', script], { cwd: dir, stdio: 'ignore', windowsHide: true });
+    child = held;
+    await waitUntil(() => existsSync(join(dir, 'ready')), 30000);
+    removeDir(dir);
+    assert.equal(existsSync(dir), false);
+  } finally {
+    const holder = child;
+    if (holder !== null && holder.exitCode === null && holder.signalCode === null) {
+      const exited = new Promise<void>((resolve) => { holder.once('exit', () => resolve()); });
+      holder.kill();
+      await within(exited, 30000, 'the held process').catch(() => {});
+    }
+    removeDir(dir);
   }
 });

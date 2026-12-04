@@ -47,10 +47,10 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id": "t1", "checkpoint": "c1", "title": "Remove the daemon tests' temp folders with retries that wait", "owns": ["test/fixtures/rm.ts", "test/daemon-cmd.test.ts"], "waits": [], "why": "board taken and board attach entry fail with EPERM because their removeDir gives up at once on Windows"},
-  {"id": "t2", "checkpoint": "c1", "title": "Board tests wait on events and remove temp folders with retries", "owns": ["test/board.test.ts", "src/board.ts"], "waits": [], "why": "board slow and board knock use fixed time limits that a busy machine misses"},
-  {"id": "t3", "checkpoint": "c1", "title": "Wake tests wait for the run counts instead of pausing", "owns": ["test/daemon.test.ts", "src/daemon.ts"], "waits": [], "why": "wake tests pause 30 to 80 ms and then assert counts"},
-  {"id": "t4", "checkpoint": "c1", "title": "Session abort aborts once the harness has started its child", "owns": ["test/adapter.test.ts", "src/adapters/claude-code.ts"], "waits": [], "why": "session abort aborts on a fixed 500 ms timer and uses short time limits"}
+  {"id":"t1","checkpoint":"c1","title":"Remove the daemon tests' temp folders with retries that wait","owns":["test/fixtures/rm.ts","test/daemon-cmd.test.ts"],"waits":[],"why":"board taken and board attach entry fail with EPERM because their removeDir gives up at once on Windows"},
+  {"id":"t2","checkpoint":"c1","title":"Board tests wait on events and remove temp folders with retries","owns":["test/board.test.ts","src/board.ts"],"waits":[],"why":"board slow and board knock use fixed time limits that a busy machine misses"},
+  {"id":"t3","checkpoint":"c1","title":"Wake tests wait for the run counts instead of pausing","owns":["test/daemon.test.ts","src/daemon.ts"],"waits":[],"why":"wake tests pause 30 to 80 ms and then assert counts"},
+  {"id":"t4","checkpoint":"c1","title":"Session abort aborts once the harness has started its child","owns":["test/adapter.test.ts","src/adapters/claude-code.ts"],"waits":[],"why":"session abort aborts on a fixed 500 ms timer and uses short time limits"}
 ]
 ```
 
@@ -116,7 +116,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id": "c1", "title": "The named tests survive a busy machine", "delivers": "The tests named in the goal remove their temp folders with retries that really wait, and wait on events or long deadlines instead of short fixed times, so a busy machine no longer turns the suite red.", "use": ["node", "--test", "--test-name-pattern", "remove dir held|board taken|board attach entry|board slow|board knock|wake: a wake|wake in a round|session abort", "test/daemon-cmd.test.ts", "test/board.test.ts", "test/daemon.test.ts", "test/adapter.test.ts"], "status": "open", "commit": null, "evidence": null}
+  {"id":"c1","title":"The named tests survive a busy machine","delivers":"The tests named in the goal remove their temp folders with retries that really wait, and wait on events or long deadlines instead of short fixed times, so a busy machine no longer turns the suite red.","use":["node","--test","--test-name-pattern","remove dir held|board taken|board attach entry|board slow|board knock|wake: a wake|wake in a round|session abort","test/daemon-cmd.test.ts","test/board.test.ts","test/daemon.test.ts","test/adapter.test.ts"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -130,11 +130,11 @@ The driver runs the proof and then `npm test`.
 
 ```json
 [
-  {"id": "reproduce", "task": "t1", "claim": "A repo folder that a process holds for 8 s is removed once the process ends, where the old removeDir gave up at once with EPERM.", "test": ["node", "--test", "--test-name-pattern", "remove dir held", "test/daemon-cmd.test.ts"], "mutation": {"file": "test/fixtures/rm.ts", "intent": "Set the default wait of removeDir back to 5000 ms.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "knock-before-git", "task": "t2", "claim": "boardData starts its first git call before the knock on a silent builder settles.", "test": ["node", "--test", "--test-name-pattern", "board knock runs alongside", "test/board.test.ts"], "mutation": {"file": "src/board.ts", "intent": "Await the knock before reading the repos.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "board-slow-async", "task": "t2", "claim": "boardData reads 50 shipped plans and 10 goals without a synchronous child process.", "test": ["node", "--test", "--test-name-pattern", "board slow", "test/board.test.ts"], "mutation": {"file": "src/board.ts", "intent": "Read each repo with the synchronous viewRepo in boardData again.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "wake-waits", "task": "t3", "claim": "A wake during the hour-long wait brings the second run of A.", "test": ["node", "--test", "--test-name-pattern", "wake: a wake ends the wait", "test/daemon.test.ts"], "mutation": {"file": "src/daemon.ts", "intent": "Let a wake do nothing.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "abort-after-start", "task": "t4", "claim": "An abort that comes after the harness has started its child ends the session as aborted, and the harness and its child are gone.", "test": ["node", "--test", "--test-name-pattern", "session abort", "test/adapter.test.ts"], "mutation": {"file": "src/adapters/claude-code.ts", "intent": "Leave the child running when the signal aborts.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+  {"id":"reproduce","task":"t1","claim":"A repo folder that a process holds for 8 s is removed once the process ends, where the old removeDir gave up at once with EPERM.","test":["node","--test","--test-name-pattern","remove dir held","test/daemon-cmd.test.ts"],"mutation":{"file":"test/fixtures/rm.ts","intent":"Set the default wait of removeDir back to 5000 ms.","find":"waitMs: number = 30000","replace":"waitMs: number = 5000"},"status":"failed","evidence":null},
+  {"id":"knock-before-git","task":"t2","claim":"boardData starts its first git call before the knock on a silent builder settles.","test":["node","--test","--test-name-pattern","board knock runs alongside","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Await the knock before reading the repos.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"board-slow-async","task":"t2","claim":"boardData reads 50 shipped plans and 10 goals without a synchronous child process.","test":["node","--test","--test-name-pattern","board slow","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Read each repo with the synchronous viewRepo in boardData again.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"wake-waits","task":"t3","claim":"A wake during the hour-long wait brings the second run of A.","test":["node","--test","--test-name-pattern","wake: a wake ends the wait","test/daemon.test.ts"],"mutation":{"file":"src/daemon.ts","intent":"Let a wake do nothing.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"abort-after-start","task":"t4","claim":"An abort that comes after the harness has started its child ends the session as aborted, and the harness and its child are gone.","test":["node","--test","--test-name-pattern","session abort","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Leave the child running when the signal aborts.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
 
