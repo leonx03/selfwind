@@ -35,14 +35,14 @@ Otherwise the reply is the text of one plan file and nothing else, from its `# `
 
 Tasks, Checkpoints and The proof each hold one fenced `json` block with a list of records. In each of them the `json` block comes first, before any `### ` section. A record has exactly these fields:
 
-- Task: `id`, `checkpoint`, `title`, `owns`, `waits`, `why`. `owns` is a list of files the task alone may change. `waits` is a list of task ids, empty when none. Give each task a `### <task id>` section with its signatures and edge rules.
+- Task: `id`, `checkpoint`, `title`, `owns`, `waits`, `why`, `rules`. `owns` is a list of files the task alone may change. `waits` is a list of task ids, empty when none. `rules` lists every rule of the task, each a record with exactly `rule`, one sentence, and `test`, the full name of the one test that fails when that rule is broken, in a test file the task owns. Give each task a `### <task id>` section with its signatures and the facts a builder needs, and no rule that `rules` does not list. A sentence a task writes into a documentation file is no rule.
 - Checkpoint: `id`, `title`, `delivers`, `use`, `status`, `commit`, `evidence`. Start it as `"open"`, `null`, `null` for status, commit and evidence. `delivers` says what works on its own once the checkpoint is done. `use` is a command through the real entry point.
 - Criterion, in The proof: `id`, `task`, `claim`, `test`, `mutation`, `status`, `evidence`. Start it as `"failed"` and `null`. `claim` is one claim. `test` is the command as a list of strings, and its test name contains the pattern given. `mutation` is an object with `file`, `intent`, `find` and `replace`. `intent` names one one-line change that must make the test fail. `find` and `replace` start as `""`.
 
 The rules the plan check holds you to:
 
 - An id starts with a lower-case letter or a digit, goes on with lower-case letters, digits, dots and hyphens, and is unique over the three lists.
-- Every checkpoint has a task; every task owns a file and has a criterion.
+- Every checkpoint has a task; every task owns a file and has a criterion. Every task has a non-empty `rules`, each rule names a test, and no two rules of one task name the same test.
 - A path is relative, with forward slashes and no `.` or `..` part.
 - Inside one checkpoint no file has two owners.
 - `waits` names other tasks of the same checkpoint, never the task itself, with no cycle, and comes with a non-empty `why`.
@@ -76,5 +76,5 @@ On a re-plan, change only what the failed proof shows is wrong. A `done` checkpo
 ## Before you reply
 
 - Each file is owned by one task in its checkpoint.
-- Each criterion names one test and one intent that the test would catch.
+- Each criterion names one test and one intent that the test would catch, and each rule names the one test that holds it.
 - No secret-shaped text, no customer data, all in English.

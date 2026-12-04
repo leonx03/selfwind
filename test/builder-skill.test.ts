@@ -19,7 +19,7 @@ const SKILL = [
   '- A line `Image: <full path>` in your brief names a screenshot of the owner: read that file with Read, and never copy it into your working directory.',
   "- Make each criterion's test pass. The test's name contains the pattern of the criterion's `test` command. Run that command and read its result.",
   '- Never weaken a test: no skip, no loosened or deleted assertion, no special case for the test in the code.',
-  "- Every rule in the task's section gets a test, and that test's name carries the pattern of its criterion.",
+  "- Write one test for each record in the task's `rules`. Its name is exactly the record's `test`, written once as one string literal in a test file the task owns, and it fails when that rule is broken. Before the review Selfwind runs each one by that name, and a missing or failing one sends the task back.",
   '',
   '## The least new code',
   '',

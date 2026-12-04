@@ -20,6 +20,7 @@ import type { Checkpoint, Plan } from './plan.ts';
 import { filesSection, readFiles } from './planreview.ts';
 import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
+import { checkRules } from './rules.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
 import { markRepliesUsed, readReplies, unusedReplies, writeReplies } from './replies.ts';
 import { scanDiff } from './scan.ts';
@@ -281,6 +282,17 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs * 2 * count + PROVE_SLACK_MS,
     });
     const failed = loadCurrent().criteria.filter((c) => ids.has(c.task) && c.status !== 'passed');
+    const misses = await checkRules(work, plan.tasks.filter((t) => t.checkpoint === cp.id), { env: cleanEnv(process.env), timeoutMs: config.deadlines.test });
+    if (misses.length > 0) {
+      st.proof = 'failed';
+      st.blamed = [...new Set([...failed.map((c) => c.task), ...misses.map((m) => m.task)])];
+      for (const task of st.blamed) {
+        const names = failed.filter((c) => c.task === task).map((c) => c.id).join(', ');
+        if (names !== '') addNote(task, `not proved: ${names}\n${r.output}`);
+      }
+      for (const m of misses) addNote(m.task, `rule not held: ${m.rule} (test "${m.test}"): ${m.reason}`);
+      return;
+    }
     if (failed.length === 0 && r.code === 0) { st.proof = 'passed'; return; }
     if (failed.length === 0) {
       // Every criterion passed, but prove exited with another code (a PINNED line of another plan, for one).

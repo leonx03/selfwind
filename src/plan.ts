@@ -1,7 +1,8 @@
 import { safePath } from './paths.ts';
 
 export type Argv = string[];
-export interface Task { id: string; checkpoint: string; title: string; owns: string[]; waits: string[]; why: string }
+export interface Rule { rule: string; test: string }
+export interface Task { id: string; checkpoint: string; title: string; owns: string[]; waits: string[]; why: string; rules?: Rule[] }
 export interface Checkpoint { id: string; title: string; delivers: string; use: Argv; status: 'open' | 'done'; commit: string | null; evidence: string | null }
 export interface Mutation { file: string; intent: string; find: string; replace: string }
 export interface Criterion { id: string; task: string; claim: string; test: Argv; mutation: Mutation; status: 'failed' | 'passed'; evidence: string | null }
@@ -15,6 +16,7 @@ interface Block { section: string | null; info: string; open: number; close: num
 const DATA_SECTIONS = ['Tasks', 'Checkpoints', 'The proof'];
 const ID = /^[a-z0-9][a-z0-9.-]*$/;
 const TASK_KEYS = ['id', 'checkpoint', 'title', 'owns', 'waits', 'why'];
+const RULE_TASK_KEYS = [...TASK_KEYS, 'rules'];
 const CHECKPOINT_KEYS = ['id', 'title', 'delivers', 'use', 'status', 'commit', 'evidence'];
 const CRITERION_KEYS = ['id', 'task', 'claim', 'test', 'mutation', 'status', 'evidence'];
 const MUTATION_KEYS = ['file', 'intent', 'find', 'replace'];
@@ -93,7 +95,7 @@ function check(tasks: Rec[], cps: Rec[], crits: Rec[]): string[] {
 
   // Rule 1: exact fields and their types.
   for (const t of tasks) {
-    const ok = sameKeys(t, TASK_KEYS) && nonEmpty(t.id) && nonEmpty(t.checkpoint) && nonEmpty(t.title) && strList(t.owns) && strList(t.waits) && isStr(t.why);
+    const ok = (sameKeys(t, TASK_KEYS) || sameKeys(t, RULE_TASK_KEYS)) && nonEmpty(t.id) && nonEmpty(t.checkpoint) && nonEmpty(t.title) && strList(t.owns) && strList(t.waits) && isStr(t.why);
     if (!ok) bad(`${label(t)}: task has a missing field, a wrong type or an empty required string`);
   }
   for (const c of cps) {
@@ -197,6 +199,31 @@ function check(tasks: Rec[], cps: Rec[], crits: Rec[]): string[] {
     const taskIdsOfCp = new Set(tasks.filter((t) => String(t.checkpoint) === label(c)).map(label));
     for (const x of crits) {
       if (taskIdsOfCp.has(String(x.task)) && x.status !== 'passed') bad(`${label(c)}: criterion ${label(x)} is not passed`);
+    }
+  }
+
+  // Rule 12: a task with rules has a non-empty list of rules, each naming its test once.
+  for (const t of tasks) {
+    if (!('rules' in t)) continue;
+    if (!Array.isArray(t.rules) || t.rules.length === 0) {
+      bad(`${label(t)}: rules must be a non-empty list`);
+      continue;
+    }
+    const counts = new Map<string, number>();
+    t.rules.forEach((r: unknown, i: number) => {
+      const n = i + 1;
+      const test = isObj(r) ? r.test : undefined;
+      if (!isStr(test) || test.trim() === '') {
+        bad(`${label(t)}: rule ${n} names no test`);
+        return;
+      }
+      const ok = isObj(r) && sameKeys(r, ['rule', 'test']) && isStr(r.rule) && r.rule.trim() !== ''
+        && !/[\r\n]/.test(r.rule) && !/[\r\n]/.test(test);
+      if (!ok) bad(`${label(t)}: rule ${n} must have exactly the fields rule and test, each one line`);
+      counts.set(test, (counts.get(test) ?? 0) + 1);
+    });
+    for (const [name, count] of counts) {
+      if (count > 1) bad(`${label(t)}: two rules name the test ${name}`);
     }
   }
 
