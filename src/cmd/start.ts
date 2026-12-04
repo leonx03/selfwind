@@ -21,6 +21,8 @@ import { keepGoal, originalGoal } from '../requeue.ts';
 import { markRepliesUsed, readReplies, repliesFile, unusedReplies, writeReplies } from '../replies.ts';
 import { git } from '../tree.ts';
 import { copyImages, withImages } from '../attachments.ts';
+import { LANGUAGES, readLanguage } from '../language.ts';
+import type { Language } from '../language.ts';
 import { shipPlan } from './ship.ts';
 
 export const summary = 'start "<goal>": write a goal down for the queue';
@@ -47,10 +49,10 @@ export function outOfTime(tries: number, planMs: number): Asked {
   };
 }
 
-export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }
+export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void; language?: Language }
 export type CarryResult = { state: 'shipped' } | { state: 'parked'; questions: Question[] } | { state: 'stopped' } | { state: 'requeued' };
 
-interface Resolved { start: Start; seats: Seat[]; config: Config; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void }
+interface Resolved { start: Start; seats: Seat[]; config: Config; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void; language: Language }
 
 function readSeats(): Seat[] {
   const file = seatFile();
@@ -73,7 +75,15 @@ function resolveDeps(root: string, d: Deps): Resolved {
     now: d.now ?? (() => Date.now()),
     sleep: d.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))),
     log: d.log ?? (() => {}),
+    language: d.language ?? readLanguage(),
   };
+}
+
+// The note that asks the lead to write its questions and their recommendations in the owner's language. English adds nothing.
+function plannerLanguage(language: Language): string {
+  if (language === 'en') return '';
+  const name = LANGUAGES[language];
+  return `\n## Language\n\nThe owner reads ${name}. Write the question and the recommendation of each question in ${name}; this replaces "all in English" for those two texts only. The ids, the plan and everything in it stay in English, and code names, paths and commands stay as they are.\n`;
 }
 
 function slugOf(goal: string): string {
@@ -161,7 +171,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
   const answers = readQuestions(root, planId).flatMap((q) => (q.answer === null ? [] : [{ question: q.question, answer: q.answer }]));
   const replies = readReplies(root, planId);
   const answered = answers.length > 0;
-  const base = `${skillBody('lead')}\n\n${leadBrief(goal, answers, replies)}`;
+  const base = `${skillBody('lead')}\n\n${leadBrief(goal, answers, replies)}${plannerLanguage(d.language)}`;
   let note: string | null = from.note;
 
   const planners = modelsOf(d.config, 'planner');

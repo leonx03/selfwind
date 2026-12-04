@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
-import { approvals, bugGoalErrors, checkNewPlan, goalFile, parkAnswers, questionsFile, readQuestions } from '../src/align.ts';
+import { answerQuestion, approvals, bugGoalErrors, checkNewPlan, goalFile, parkAnswers, questionsFile, readQuestions } from '../src/align.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
+import { writeLanguage } from '../src/language.ts';
 import { writeRepos } from '../src/repos.ts';
 import { readReplies, writeReplies } from '../src/replies.ts';
 import { loadPlan } from '../src/plan.ts';
@@ -173,7 +174,7 @@ function harness(leads: (string | SessionResult)[], builder: (c: Call) => Sessio
 
 function depsOf(h: Harness, config: Config, lines: string[], extra: Partial<Deps> = {}): Deps {
   return {
-    start: h.start, seats: SEAT, config, sleep: async () => {}, log: (line) => { lines.push(line); }, ...extra,
+    start: h.start, seats: SEAT, config, sleep: async () => {}, log: (line) => { lines.push(line); }, language: 'en', ...extra,
   };
 }
 
@@ -1620,5 +1621,58 @@ test('board image goal file: startGoal with images copies them as goal-1 and goa
     assert.equal(bare.plan, '0002-another-thing');
     assert.equal(readFileSync(join(dir, goalFile(bare.plan)), 'utf8'), 'Another thing\n');
     assert.equal(existsSync(join(dir, '.selfwind', 'attachments', bare.plan)), false);
+  });
+});
+
+test('planner language: with nl the lead prompt asks for Dutch questions and an English plan, and --accept takes the Dutch recommendation', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const dutch = json([{ id: 'q1', question: 'Welke kolom moet er komen?', recommendation: 'Voeg de kolom toe aan de tabel gebruikers.' }]);
+    const h = harness([dutch, planOne()]);
+    const lines: string[] = [];
+    const first = await startAndCarry({ root, goal: 'Add the first thing', ...depsOf(h, s.config, lines, { language: 'nl' }) });
+    assert.equal(first.result.state, 'parked');
+    const prompt = leadCalls(h)[0].prompt;
+    assert.ok(prompt.includes('## Language'), prompt);
+    assert.ok(prompt.includes('Write the question and the recommendation of each question in Dutch'), prompt);
+    assert.ok(prompt.includes('The ids, the plan and everything in it stay in English'), prompt);
+
+    const [q] = readQuestions(root, first.plan);
+    assert.equal(q.question, 'Welke kolom moet er komen?');
+    assert.equal(q.recommendation, 'Voeg de kolom toe aan de tabel gebruikers.');
+    const accepted = answerQuestion(readQuestions(root, first.plan), 'q1', null, 1);
+    assert.ok('questions' in accepted, 'error' in accepted ? accepted.error : '');
+    assert.equal(accepted.questions[0].answer, 'Voeg de kolom toe aan de tabel gebruikers.');
+
+    const second = await startAndCarry({ root, goal: 'Add the second thing', ...depsOf(h, s.config, lines, { language: 'en' }) });
+    assert.equal(second.result.state, 'shipped');
+    const english = leadCalls(h)[1].prompt;
+    assert.equal(english.includes('## Language'), false);
+  });
+});
+
+test('planner language home: with no language passed, a carry reads it from the user\'s home', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    await withDir(async (home) => {
+      const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+      writeLanguage('nl', home);
+      process.env.HOME = home;
+      process.env.USERPROFILE = home;
+      try {
+        const h = harness([planOne()]);
+        const { plan } = await startGoal({ root, goal: 'Add a thing' });
+        const result = await carry({ root, planId: plan, start: h.start, seats: SEAT, config: s.config, sleep: async () => {} });
+        assert.deepEqual(result, { state: 'shipped' });
+        const prompt = leadCalls(h)[0].prompt;
+        assert.ok(prompt.includes('## Language'), prompt);
+        assert.ok(prompt.includes('in Dutch'), prompt);
+      } finally {
+        for (const key of ['HOME', 'USERPROFILE'] as const) {
+          if (saved[key] === undefined) delete process.env[key];
+          else process.env[key] = saved[key];
+        }
+      }
+    });
   });
 });
