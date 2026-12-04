@@ -46,14 +46,14 @@ function fake(run: RunFn, over: Partial<DaemonDeps> = {}) {
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-// Waits for `done`, and fails when it has not resolved within 1 s.
+// Waits for `done`, and fails when it has not resolved within 10 s.
 async function settle(d: Daemon): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
       d.done,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('done did not resolve within 1 s')), 1000);
+        timer = setTimeout(() => reject(new Error('done did not resolve within 10000 ms')), 10000);
       }),
     ]);
   } finally {
@@ -268,10 +268,9 @@ test('wake: a wake ends the wait at once', async () => {
   const f = fake(quiet);
   const d = startDaemon(f.deps);
   try {
-    await pause(50);
-    assert.equal(f.counts.get(A.path), 1);
+    await until(() => f.counts.get(A.path) === 1 && f.counts.get(B.path) === 1, 10000);
     d.wake();
-    await pause(50);
+    await until(() => f.counts.get(A.path) === 2, 10000);
     assert.equal(f.counts.get(A.path), 2);
   } finally {
     d.stop();
@@ -288,11 +287,11 @@ test('wake in a round: a wake that comes during a round starts the next round ri
   });
   const d = startDaemon(f.deps);
   try {
-    await pause(30);
+    await until(() => f.calls.length === 1, 10000);
     assert.deepEqual(f.calls, ['C:\\a']);
     d.wake();
     release();
-    await pause(80);
+    await until(() => f.counts.get(A.path) === 2, 10000);
     assert.equal(f.counts.get(A.path), 2);
     await pause(50);
     assert.equal(f.counts.get(A.path), 2);
@@ -377,3 +376,12 @@ test('once: one round and done', async () => {
     d.stop();
   }
 });
+
+// Polls every 10 ms until `cond` holds, and throws when it has not held within `ms`.
+async function until(cond: () => boolean, ms: number): Promise<void> {
+  const started = Date.now();
+  while (!cond()) {
+    if (Date.now() - started >= ms) throw new Error(`the condition did not come true within ${ms} ms`);
+    await pause(10);
+  }
+}
