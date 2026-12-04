@@ -50,7 +50,8 @@ async function shipSteps(opts: { root: string; planFile: string; approved?: stri
     return 1;
   }
 
-  const h = await heal({ root, log: out });
+  const passed = s.state === 'shipped' && s.tested !== undefined ? { commit: s.commit, tree: s.tested } : undefined;
+  const h = await heal({ root, log: out, passed });
   if (h.state === 'green') {
     out(`green ${h.main}`);
   } else if (h.state === 'reverted') {
