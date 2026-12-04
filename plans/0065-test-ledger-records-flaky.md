@@ -1,0 +1,105 @@
+# Flaky twice becomes a bug goal
+
+## Goal
+
+Today `ship` and `heal` write a `flaky` line to `.selfwind/ledger.jsonl` when the suite is red once and then green on the second run. Nothing reads those lines. After this change, each time `ship` or `heal` writes a flaky line, Selfwind counts the flaky lines for each test name. A flaky line can name several tests, split by `; `, and an empty name is never counted. When a test name reaches two, Selfwind starts one bug goal for that test through `startGoal`, the same function `selfwind start` uses. The goal ends with `Priority: high.`, so it gets a `high` priority file and the queue takes it before features. The goal names the test and its file, and gives the plan, time and place of each flaky line that counted. It says the fix is to make the test wait on the event it needs, or to delete it when it holds nothing the rest of the suite does not. Selfwind writes a `flaky-goal` line to the ledger for each goal it starts. While that goal is open (its goal file or plan file exists and the ledger has no `shipped` line for its plan), more flaky lines for the same test start no second goal. Settled open point: only lines written after the last bug goal Selfwind started for that test count toward the two, and once that goal has shipped, only lines after its ship count. One flaky line therefore starts nothing, and neither does a line that came while the goal was open. Left alone: a suite still counts as red only when it is red twice, and the other parts of GitHub issue 83 (a revert, a stuck plan, a repeated limit). This builds on plan 0062.
+
+## Read first
+
+- `src/ledger.ts`: the `Flaky` line, `SCHEMA`, `valid`, `append`, `read`.
+- `src/ship.ts:148-155` and `src/heal.ts:154-158`: where the flaky line is written today.
+- `src/cmd/start.ts`: `startGoal` and `planIdFor`. The goal text decides the slug, which `slugOf` cuts at the first `: ` or `. `.
+- `src/priority.ts`: `isHighGoal`, which needs `Bug: ` at the start and the sentence `Priority: high.`.
+- `src/align.ts`: `goalFile`.
+- `test/ship.test.ts:679-726` and `test/heal.test.ts:610-680`: the flaky suites and repos the existing tests set up.
+
+Pinned lines:
+
+- `src/ledger.ts` `&& kind !== 'released') return false;` is pinned by `ledger-released-line` of plan `0006-cut-off-ship`. Task t1 adds the new kind to that line before the pinned text and leaves that text whole, so the criterion still holds and no rule is replaced.
+
+## Tasks
+
+```json
+[
+  {"id": "t1", "checkpoint": "c1", "title": "Count flaky lines per test and start one high priority bug goal at two", "owns": ["src/ledger.ts", "src/flakygoal.ts", "test/flakygoal.test.ts"], "waits": [], "why": "The rule lives in one module that reads the ledger, so ship and heal only call it."},
+  {"id": "t2", "checkpoint": "c1", "title": "Ship and heal call the rule right after they write a flaky line", "owns": ["src/ship.ts", "src/heal.ts", "test/ship.test.ts", "test/heal.test.ts"], "waits": ["t1"], "why": "Ship and heal call flakyGoals, which t1 writes."}
+]
+```
+
+### t1
+
+`src/ledger.ts`:
+- Add `export interface FlakyGoal { kind: 'flaky-goal'; at: number; plan: string; test: string }` and add it to `Entry`.
+- Add `'flaky-goal': { at: 'num', plan: 'str', test: 'str' }` to `SCHEMA`.
+- In the kind check of `valid`, add `&& kind !== 'flaky-goal'` before `&& kind !== 'released') return false;`. That pinned text must stay exactly as it is.
+
+`src/flakygoal.ts`, new: `export async function flakyGoals(root: string, now: number, log: (line: string) => void): Promise<string[]>`. It returns the ids of the plans it started and never throws. On any error it logs `flaky goal failed: <message>` and returns what it has started so far.
+
+- Read the ledger with `read(ledgerFile(root))`. Each `flaky` line names the tests in `tests.split('; ')`. Drop empty names.
+- For each test name, find the newest `flaky-goal` line with `test` equal to that name.
+  - That goal is **open** when `plans/<plan>.goal.txt` or `plans/<plan>.md` exists and the ledger has no `shipped` line for `<plan>`. When it is open, skip this test.
+  - The cut is 0 when there is no such goal line. Otherwise it is that goal line's `at`, or the `at` of the newest `shipped` line of its plan when that is later.
+- The lines that count are the flaky lines naming the test with `at > cut`. Start a goal when there are 2 or more.
+- To start a goal, call `startGoal({ root, goal })` from `./cmd/start.ts`. That import makes a cycle (`cmd/start` → `cmd/ship` → `ship` → `flakygoal`). The cycle is safe only because nothing calls across it at module top level. Then `append` `{ kind: 'flaky-goal', at: now, plan, test }` and log `flaky goal <plan>: <test>`.
+- The goal text, one item per line:
+  - `Bug: flaky test <name>. The ledger recorded it as flaky <n> times: red on one run of the suite and green on the next.`
+  - `Test: <name>`
+  - `File: <files>`. Find them with `git grep -l -F -e <name>` in `root`, using `git` from `src/tree.ts`. Keep only paths that are not under `plans/` and do not end in `.md`, joined with `, `. Write `not found in the tracked files` when none are left or git fails.
+  - `Flaky lines:`, then one line per counted flaky line: `- <ISO time of at>, <where>, plan <plan or "none">`.
+  - `The fix: make the test wait on the event it needs instead of a fixed time or a race, or delete the test when it holds nothing the rest of the suite does not.`
+  - `Priority: high.` as the last line.
+- Handle the tests in the order they first appear in the ledger, so one call can start goals for several tests.
+
+`test/flakygoal.test.ts`: use a temporary git repo with a committed `test/x.test.ts` that holds the test name. Write the ledger lines with `append`. Test names start with `flaky goal two`, `flaky goal one`, `flaky goal open`, `flaky goal since` and `flaky goal line`.
+
+### t2
+
+- `src/ship.ts`: right after the line that appends the `flaky` line, add `await flakyGoals(root, now(), log);`.
+- `src/heal.ts`: right after the line that appends the `flaky` line, add `await flakyGoals(root, now(), log);`, before `return { state: 'green', main };`.
+- Do not change the existing flaky lines or the existing tests. One flaky line still logs nothing more, so the `deepEqual` on the heal log lines keeps passing.
+- `test/ship.test.ts`: test `flaky goal ship: ...`. Put one earlier `flaky` line for `the flaky one` in the ledger, then run a ship with `flakySuite`. Check that exactly one `plans/*.goal.txt` naming `the flaky one` exists, that its priority file holds `high`, and that the ledger has one `flaky-goal` line.
+- `test/heal.test.ts`: test `flaky goal heal: ...`, the same check on top of the existing flaky main setup.
+
+## Checkpoints
+
+```json
+[
+  {"id": "c1", "title": "A test flaky twice starts one high priority bug goal", "delivers": "After ship or heal writes a flaky line, a test name with two flaky lines that count gets exactly one high priority bug goal that names the test, its file and its lines. One line starts nothing, and an open goal blocks a second one.", "use": ["node", "--test", "test/flakygoal.test.ts", "test/ship.test.ts", "test/heal.test.ts"], "status": "open", "commit": null, "evidence": null}
+]
+```
+
+## How it runs
+
+1. `selfwind add` checks this plan. The driver builds t1, then t2 (t2 waits for t1), each in its own scratch worktree. It promotes the files each task owns, proves the criteria, has a reviewer read the diff, runs the `use` command and commits c1.
+2. The ship runs `npm test` on the branch, the full suite, which must pass.
+
+## The proof
+
+```json
+[
+  {"id": "flaky-goal-two", "task": "t1", "claim": "Two flaky lines for one test name start exactly one bug goal with priority high that names the test, its file and both lines.", "test": ["node", "--test", "--test-name-pattern", "flaky goal two", "test/flakygoal.test.ts"], "mutation": {"file": "src/flakygoal.ts", "intent": "Start a goal only at three counted lines instead of two.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "flaky-goal-one", "task": "t1", "claim": "One flaky line for a test name starts no goal.", "test": ["node", "--test", "--test-name-pattern", "flaky goal one", "test/flakygoal.test.ts"], "mutation": {"file": "src/flakygoal.ts", "intent": "Start a goal at one counted line instead of two.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "flaky-goal-open", "task": "t1", "claim": "A third flaky line for a test whose goal is still open starts no second goal.", "test": ["node", "--test", "--test-name-pattern", "flaky goal open", "test/flakygoal.test.ts"], "mutation": {"file": "src/flakygoal.ts", "intent": "Treat every earlier goal as closed, so the open check never skips the test.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "flaky-goal-since", "task": "t1", "claim": "After the goal of a test has shipped, the flaky lines from before that ship no longer count, so one new line starts nothing.", "test": ["node", "--test", "--test-name-pattern", "flaky goal since", "test/flakygoal.test.ts"], "mutation": {"file": "src/flakygoal.ts", "intent": "Set the cut to 0 whatever goal came before, so every flaky line counts.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "flaky-goal-line", "task": "t1", "claim": "The ledger accepts a flaky-goal line with its time, plan and test.", "test": ["node", "--test", "--test-name-pattern", "flaky goal line", "test/flakygoal.test.ts"], "mutation": {"file": "src/ledger.ts", "intent": "Refuse the flaky-goal kind in valid.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "flaky-goal-ship", "task": "t2", "claim": "A ship whose suite is flaky, for a test the ledger already holds one flaky line for, starts one high priority bug goal for that test.", "test": ["node", "--test", "--test-name-pattern", "flaky goal ship", "test/ship.test.ts"], "mutation": {"file": "src/ship.ts", "intent": "Leave out the call to flakyGoals after the flaky line.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "flaky-goal-heal", "task": "t2", "claim": "A heal whose main suite is flaky, for a test the ledger already holds one flaky line for, starts one high priority bug goal for that test.", "test": ["node", "--test", "--test-name-pattern", "flaky goal heal", "test/heal.test.ts"], "mutation": {"file": "src/heal.ts", "intent": "Leave out the call to flakyGoals after the flaky line.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+]
+```
+
+## Review and hand over
+
+The reviewer gets the records of c1 and the diff, and checks these points:
+
+- Each test really tests its claim, and each mutation changes behaviour.
+- Nothing changed outside the owned files.
+- The pinned text `&& kind !== 'released') return false;` still stands exactly once in `src/ledger.ts`.
+- Nothing calls across the import cycle at module top level.
+- The goal text starts with `Bug: ` and ends with `Priority: high.`.
+
+Hand over: the plan file, the ledger and git hold the whole state.
+
+Left out on purpose:
+
+- The 11 flaky lines already in the ledger count as soon as this ships, so the next flaky line after the ship may start goals for `board taken` and `board attach entry`. Plan 0062 fixes those tests. A goal for one of them may still come up and is cheap to close.
+- Reverts, stuck plans and repeated limits from issue 83 come later.
