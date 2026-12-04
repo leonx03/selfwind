@@ -11,7 +11,7 @@ The rule "the newest merge must be a ship, otherwise nothing is reverted" stays 
 ## Read first
 
 - `src/heal.ts`: `lastShip` (line 54), `revertShip` (line 74), and `heal`, which fixes `sha` at line 136 and uses `lastShip` / `revertShip` at lines 156 and 162.
-- `test/heal.test.ts`: the helpers `makeRepo`, `ship`, `sh`, `scriptFile`, `outFile`, `cfg`, and the existing heal, revert and lastShip tests. They must all still pass unchanged.
+- `test/heal.test.ts`: the helpers `makeRepo`, `ship`, `sh`, `head`, `scriptFile`, `outFile`, `cfg`, `read`, `ledgerFile`, and the existing heal, revert, flaky and lastShip tests. They must all still pass unchanged.
 - Pinned lines: none. No criterion of an older plan pins a line this plan changes.
 
 ## Tasks
@@ -24,7 +24,7 @@ The rule "the newest merge must be a ship, otherwise nothing is reverted" stays 
     "title": "lastShip and revertShip search from the sha heal tested",
     "owns": ["src/heal.ts", "test/heal.test.ts"],
     "waits": [],
-    "why": "The bug sits in one function and its two callers in heal; the test that reproduces it lives with the other heal tests."
+    "why": "The bug sits in one function and its two callers in heal; the tests that pin it live with the other heal tests."
   }
 ]
 ```
@@ -40,12 +40,14 @@ Rules:
 
 - `lastShip` runs `git rev-list --first-parent --merges -n 1 <from>` instead of `... HEAD`. If `from` is itself a merge, that merge is the result.
 - Leave the subject check (`SHIP`) and the `Plan:` line parsing as they are. A newest merge that is no ship still returns null.
-- The "reverted since" check still reads `${merge}..HEAD`, where HEAD is the current main. A revert landed after the tested sha also counts.
+- The "reverted since" check still reads `${merge}..HEAD`, where HEAD is the current main. A revert that landed after the tested sha also counts.
 - `revertShip` passes `from` to `lastShip`. Then it runs `git revert -m 1 --no-edit <merge>` on the current checked-out main, as today, even when commits came after the merge. When the revert fails, keep today's `revert --abort` and the `revert failed: …` error. Reopen, drop the worktree, delete the branch and push as today.
 - In `heal`, pass `sha` (the commit the suite ran on) to `revertShip(root, detail, now(), sha)` and to `lastShip(root, sha)` in the flaky ledger line.
 - Don't change `release`. It calls `revertShip` without `from`.
 
-Reproducing test (the test name contains `lands on main during the suite run`). Suggested name: `revert: a merge that lands on main during the suite run does not hide the tested ship`.
+Add three tests to `test/heal.test.ts`. Keep every existing test unchanged and passing. Clean up repos, counter files and scripts in `finally`, as the other tests do.
+
+**Test 1, the reproducing test.** Its name contains `lands on main during the suite run`. Suggested name: `revert: a merge that lands on main during the suite run does not hide the tested ship`.
 
 1. Before heal runs, use `makeRepo()` and `ship(repo)` and record the ship merge sha.
 2. Make a branch `side` from main that adds `other.txt` with one commit, then check main out again. Don't merge it yet.
@@ -55,9 +57,28 @@ Reproducing test (the test name contains `lands on main during the suite run`). 
    - `res.state === 'reverted'` and `res.merge` is the ship sha.
    - `feature.txt` is gone from the root and `other.txt` is still there.
    - `git log --format=%s` on main contains `Merge side by hand` and `Revert "selfwind: ship p1"`.
-6. Clean up the repo, the counter file and the script in `finally`, as the other tests do.
 
-Before the fix, this test gets `state: 'red'` with detail `no ship to revert`. Keep every existing test in `test/heal.test.ts` unchanged and passing.
+Before the fix, this test gets `state: 'red'` with detail `no ship to revert`.
+
+**Test 2, the flaky ledger reads the tested sha.** Its name contains `ledger names the tested ship`. Don't put the words `lands on main during the suite run` in this name. Suggested name: `flaky: the ledger names the tested ship when a hand merge comes in during the run`.
+
+1. Use `makeRepo()`, `ship(repo)`, and a `side` branch with `other.txt`, as in test 1.
+2. The suite script gets the counter file and the root as arguments. On its first run (no counter file) it writes the counter file, runs `git merge --no-ff -q -m "Merge side by hand" side` in the root, prints `not ok 1 - the flaky one` and exits 1. On any later run it exits 0.
+3. `await heal({ root, config: cfg({ suite: [process.execPath, script, counter, root] }), now: () => 1000 })`.
+4. Assert:
+   - `res` deep-equals `{ state: 'green', main }`.
+   - `git log --format=%s` on main contains `Merge side by hand`, so the hand merge is the newest merge of HEAD.
+   - The flaky entries of `read(ledgerFile(root))` deep-equal `[{ kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: 'the flaky one' }]`.
+
+When the ledger line looks up the plan from HEAD, the plan is `''`, because the newest merge of HEAD is the hand merge.
+
+**Test 3, a revert after the tested sha still counts.** Its name contains `reverted on main after the tested sha`. Suggested name: `lastShip: a ship reverted on main after the tested sha is not given again`.
+
+1. Use `makeRepo()` and `const merge = ship(repo)`.
+2. `revertShip(root, 'why', Date.now())`. This puts a revert commit (and a reopen commit) on main after `merge`.
+3. Assert `lastShip(root, merge)` is `null`, and `lastShip(root, 'HEAD')` is `null` too.
+
+When the "reverted since" check reads `${merge}..${from}` instead of `${merge}..HEAD`, the range is empty for `from = merge`, and `lastShip(root, merge)` returns the ship again.
 
 ## Checkpoints
 
@@ -66,7 +87,7 @@ Before the fix, this test gets `state: 'red'` with detail `no ship to revert`. K
   {
     "id": "c1",
     "title": "heal reverts the ship it tested",
-    "delivers": "A red main whose tested commit is a ship gets that ship reverted, even when an unrelated merge landed on main during the suite run; that unrelated merge stays on main.",
+    "delivers": "A red main whose tested commit is a ship gets that ship reverted, even when an unrelated merge landed on main during the suite run; that unrelated merge stays on main, and a flaky run names the tested ship in the ledger.",
     "use": ["node", "--test", "test/heal.test.ts"],
     "status": "open",
     "commit": null,
@@ -77,7 +98,7 @@ Before the fix, this test gets `state: 'red'` with detail `no ship to revert`. K
 
 ## How it runs
 
-One checkpoint with one task. t1 changes `src/heal.ts` and adds the reproducing test to `test/heal.test.ts` in the same commit. The driver runs the criterion, applies its mutation to confirm the test turns red, and then runs `npm test` before it ships. Nothing here needs the human.
+One checkpoint with one task. t1 changes `src/heal.ts` and adds the three tests to `test/heal.test.ts` in the same commit. The driver runs each criterion, applies its mutation to confirm its test turns red, and then runs `npm test` before it ships. Nothing here needs the human.
 
 ## The proof
 
@@ -96,6 +117,34 @@ One checkpoint with one task. t1 changes `src/heal.ts` and adds the reproducing 
     },
     "status": "failed",
     "evidence": null
+  },
+  {
+    "id": "flaky-ledger",
+    "task": "t1",
+    "claim": "A flaky heal run records the plan of the tested ship in the ledger, even when a hand merge landed on main during the run.",
+    "test": ["node", "--test", "--test-name-pattern", "ledger names the tested ship", "test/heal.test.ts"],
+    "mutation": {
+      "file": "src/heal.ts",
+      "intent": "The flaky ledger line in heal calls lastShip(root) instead of lastShip(root, sha), so it looks up the plan from HEAD.",
+      "find": "",
+      "replace": ""
+    },
+    "status": "failed",
+    "evidence": null
+  },
+  {
+    "id": "reverted-since",
+    "task": "t1",
+    "claim": "lastShip gives no ship when the merge of the tested sha was reverted on main after that sha.",
+    "test": ["node", "--test", "--test-name-pattern", "reverted on main after the tested sha", "test/heal.test.ts"],
+    "mutation": {
+      "file": "src/heal.ts",
+      "intent": "The reverted-since log in lastShip reads ${merge}..${from} instead of ${merge}..HEAD, so a revert after the tested sha is not seen.",
+      "find": "",
+      "replace": ""
+    },
+    "status": "failed",
+    "evidence": null
   }
 ]
 ```
@@ -103,6 +152,7 @@ One checkpoint with one task. t1 changes `src/heal.ts` and adds the reproducing 
 ## Review and hand over
 
 - Check that the reviewer sees `lastShip` start its search from the tested sha, while the "reverted since" check still reads up to the current `HEAD`.
+- Check that `heal` passes `sha` both to `revertShip` and to `lastShip` in the flaky ledger line.
 - Check that `release` still calls `revertShip` without `from`, and that every existing test in `test/heal.test.ts` passes unchanged.
 - `npm test` passes. A red run caused by EPERM on a temp folder belongs to plan 0062 and is no reason to change this plan.
 - In the hand-over, record that a hand merge as the newest merge of the tested sha still gives "no ship to revert" by design.
