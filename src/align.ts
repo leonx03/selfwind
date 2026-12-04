@@ -284,6 +284,9 @@ export function checkNewPlan(text: string): string[] {
   }
   for (const e of planActions(text).errors) errors.push(`actions: ${e}`);
   if (isBugPlan(text)) errors.push(...bugPlanErrors(plan));
+  for (const t of plan.tasks) {
+    if (!('rules' in t)) errors.push(`${t.id}: a new plan gives each task its rules`);
+  }
   const limitErrors: string[] = [];
   if (plan.checkpoints.length > MAX_CHECKPOINTS) {
     limitErrors.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);
