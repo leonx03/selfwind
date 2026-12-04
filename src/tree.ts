@@ -123,3 +123,35 @@ export function commit(work: string, message: string): string {
   git(work, ['commit', '--allow-empty', '-m', message]);
   return git(work, ['rev-parse', 'HEAD']).trim();
 }
+
+export type MainMerge = { state: 'current' } | { state: 'merged'; commit: string } | { state: 'conflict'; files: string[] };
+
+function runGit(cwd: string, args: string[]): { code: number; stdout: string; stderr: string } {
+  const r = spawnSync('git', args, {
+    cwd,
+    shell: false,
+    windowsHide: true,
+    encoding: 'utf8',
+    maxBuffer: MAX_BUFFER,
+    env: process.env,
+  });
+  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+// Merges the newest main into the plan's worktree. A conflict is aborted unless keep is set.
+export function mergeMain(root: string, planId: string, opts: { keep?: boolean } = {}): MainMerge {
+  const work = resolve(root, '.selfwind', 'work', planId);
+  const main = git(root, ['rev-parse', 'HEAD']).trim();
+  if (succeeds(work, ['merge-base', '--is-ancestor', main, 'HEAD'])) return { state: 'current' };
+  const merge = runGit(work, ['merge', '--no-ff', '-m', `selfwind: ${planId} merge main`, main]);
+  if (merge.code === 0) return { state: 'merged', commit: git(work, ['rev-parse', 'HEAD']).trim() };
+  const output = `${merge.stdout}${merge.stderr}`.trim();
+  const names = runGit(work, ['diff', '--name-only', '--diff-filter=U', '-z']).stdout;
+  const files = names.split('\0').filter((f) => f !== '').sort();
+  if (files.length === 0) {
+    runGit(work, ['merge', '--abort']);
+    throw new Error(output || 'git merge failed');
+  }
+  if (!opts.keep) runGit(work, ['merge', '--abort']);
+  return { state: 'conflict', files };
+}

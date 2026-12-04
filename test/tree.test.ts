@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { branchName, commit, dropScratch, dropWork, ensureWork, git, gitAsync, makeScratch, resetWork, stage } from '../src/tree.ts';
+import { branchName, commit, dropScratch, dropWork, ensureWork, git, gitAsync, makeScratch, mergeMain, resetWork, stage } from '../src/tree.ts';
 
 const HASH = /^[0-9a-f]{40}$/;
 
@@ -260,3 +260,59 @@ function thrownBy(fn: () => unknown): string {
   }
   throw new Error('expected a throw');
 }
+
+function noMergeInProgress(work: string): boolean {
+  return !existsSync(resolve(work, git(work, ['rev-parse', '--git-path', 'MERGE_HEAD']).trim()));
+}
+
+test('main merged in: a branch behind main gets one merge commit with main as second parent', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'b.txt', 'two\n');
+  addCommit(root, 'c.txt', 'three\n');
+  const r = mergeMain(root, 'p1');
+  assert.ok(r.state === 'merged');
+  assert.equal(r.commit, git(work, ['rev-parse', 'HEAD']).trim());
+  assert.equal(git(work, ['rev-parse', 'HEAD^2']).trim(), git(root, ['rev-parse', 'HEAD']).trim());
+  assert.equal(readFileSync(join(work, 'c.txt'), 'utf8'), 'three\n');
+  assert.equal(git(work, ['status', '--porcelain']), '');
+}));
+
+test('no empty merge: a branch already up to date gets no commit', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  const tip = git(work, ['rev-parse', 'HEAD']).trim();
+  assert.deepEqual(mergeMain(root, 'p1'), { state: 'current' });
+  assert.equal(git(work, ['rev-parse', 'HEAD']).trim(), tip);
+  addCommit(root, 'c.txt', 'three\n');
+  assert.equal(mergeMain(root, 'p1').state, 'merged');
+  const after = git(work, ['rev-parse', 'HEAD']).trim();
+  assert.notEqual(after, tip);
+  assert.deepEqual(mergeMain(root, 'p1'), { state: 'current' });
+  assert.equal(git(work, ['rev-parse', 'HEAD']).trim(), after);
+}));
+
+test('main conflict: a conflict is aborted and names the files', () => repo((root) => {
+  addCommit(root, 'shared.txt', 'base\n');
+  addCommit(root, 'also.txt', 'base\n');
+  const work = ensureWork(root, 'p1');
+  addCommit(work, 'shared.txt', 'plan\n');
+  addCommit(work, 'also.txt', 'plan\n');
+  addCommit(root, 'shared.txt', 'main\n');
+  addCommit(root, 'also.txt', 'main\n');
+  assert.deepEqual(mergeMain(root, 'p1'), { state: 'conflict', files: ['also.txt', 'shared.txt'] });
+  assert.equal(git(work, ['status', '--porcelain']), '');
+  assert.equal(noMergeInProgress(work), true);
+  const kept = mergeMain(root, 'p1', { keep: true });
+  assert.ok(kept.state === 'conflict');
+  assert.equal(noMergeInProgress(work), false);
+  assert.match(readFileSync(join(work, 'shared.txt'), 'utf8'), /<<<<<<</);
+}));
+
+test('merge refused: a merge git refuses without a conflict throws git message', () => repo((root) => {
+  const work = ensureWork(root, 'p1');
+  addCommit(root, 'new.txt', 'main\n');
+  writeFileSync(join(work, 'new.txt'), 'other\n');
+  const head = git(work, ['rev-parse', 'HEAD']).trim();
+  assert.throws(() => mergeMain(root, 'p1'), /new\.txt/);
+  assert.equal(noMergeInProgress(work), true);
+  assert.equal(git(work, ['rev-parse', 'HEAD']).trim(), head);
+}));
