@@ -1,0 +1,1 @@
+{"title":"Keep the lines of a typed idea","labels":{"bug":false,"plans":1},"idea":"the board squashes my idea into one line\nkeep my lines as I typed them\n\n- in the direction card\n- in the terminal","summary":"An idea typed over several lines keeps its lines in the direction. Only the idea may hold line breaks.","doneWhen":["The direction card shows the idea line by line"]}

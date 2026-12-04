@@ -19,7 +19,7 @@ export const DIRECTION_SHAPE: readonly string[] = [
   'The direction is one JSON object. Only title and summary are required; leave out a block you have nothing for. No other key is allowed.',
   '- "title": the idea in at most 8 words.',
   '- "labels": {"bug": true or false, "plans": the number of plans it becomes, 1 to 9}.',
-  '- "idea": the owner\'s own words, as they wrote them, at most 300 characters.',
+  '- "idea": the owner\'s own words, as they wrote them, with their line breaks, at most 300 characters. Cut a longer idea at a word and end it with "…".',
   '- "summary": what changes and why, in at most two sentences.',
   '- "beforeAfter": {"before": picture, "after": picture}, the screen or the flow now and after. A picture is {"label": text, "lanes": 1 to 4 of {"name": text, "cards": 0 to 6 of {"text": at most 40 characters, "state": "idle", "run" or "wrong", "progress": {"done": n, "total": m}, which is optional}}}.',
   '- "in": what the change covers, 1 to 8 lines.',
@@ -28,7 +28,7 @@ export const DIRECTION_SHAPE: readonly string[] = [
   '- "openPoints": what you do not know, 1 to 6 of {"question": text, "options": 2 to 4 short answers, "recommended": the index from 0 of the option you advise}.',
   '- "evidence": code refs such as src/status.ts:80 and commits such as commit 1a5defb, 1 to 12, each at most 80 characters.',
   '- "parts": only for an idea too big for one plan: the goals it becomes, 2 to 9 lines, in build order.',
-  'Every text is one line, in English except idea, with code names in backticks.',
+  'Every text except idea is one line and in English, with code names in backticks.',
 ];
 
 const KEYS = ['title', 'labels', 'idea', 'summary', 'beforeAfter', 'in', 'out', 'doneWhen', 'openPoints', 'evidence', 'parts'];
@@ -47,10 +47,10 @@ function objOf(v: unknown, path: string, errs: string[]): Obj | null {
   return null;
 }
 
-function str(v: unknown, path: string, errs: string[], max = 300): void {
+function str(v: unknown, path: string, errs: string[], max = 300, lines = false): void {
   if (typeof v !== 'string') errs.push(`${path} must be text`);
   else if (v.trim() === '') errs.push(`${path} is empty`);
-  else if (/[\r\n]/.test(v)) errs.push(`${path} must be one line`);
+  else if (!lines && /[\r\n]/.test(v)) errs.push(`${path} must be one line`);
   else if (v.length > max) errs.push(`${path} is longer than ${max} characters`);
 }
 
@@ -152,7 +152,7 @@ const point: Check = (v, p, e) => {
 const CHECKS: Record<string, Check> = {
   title,
   labels,
-  idea: (v, p, e) => str(v, p, e),
+  idea: (v, p, e) => str(v, p, e, 300, true),
   summary,
   beforeAfter,
   in: (v, p, e) => list(v, p, e, 1, 8, str),
@@ -217,7 +217,13 @@ export function directionText(d: Direction): string {
   const groups: string[][] = [];
   const head = [d.title];
   if (d.labels) head.push(`${d.labels.bug ? 'bug, ' : ''}${d.labels.plans} ${d.labels.plans === 1 ? 'plan' : 'plans'}`);
-  if (d.idea !== undefined) head.push(`Your idea: "${d.idea}"`);
+  if (d.idea !== undefined && /[\r\n]/.test(d.idea)) {
+    head.push('Your idea:');
+    for (const line of d.idea.split(/\r\n|\r|\n/)) {
+      const text = line.trimEnd();
+      if (text !== '') head.push(`  ${text}`);
+    }
+  } else if (d.idea !== undefined) head.push(`Your idea: "${d.idea}"`);
   head.push(d.summary);
   groups.push(head);
   if (d.beforeAfter) groups.push([...pictureLines(d.beforeAfter.before), ...pictureLines(d.beforeAfter.after)]);
