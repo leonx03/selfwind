@@ -18,14 +18,7 @@ The rule "the newest merge must be a ship, otherwise nothing is reverted" stays 
 
 ```json
 [
-  {
-    "id": "t1",
-    "checkpoint": "c1",
-    "title": "lastShip and revertShip search from the sha heal tested",
-    "owns": ["src/heal.ts", "test/heal.test.ts"],
-    "waits": [],
-    "why": "The bug sits in one function and its two callers in heal; the tests that pin it live with the other heal tests."
-  }
+  {"id":"t1","checkpoint":"c1","title":"lastShip and revertShip search from the sha heal tested","owns":["src/heal.ts","test/heal.test.ts"],"waits":[],"why":"The bug sits in one function and its two callers in heal; the tests that pin it live with the other heal tests."}
 ]
 ```
 
@@ -84,15 +77,7 @@ When the "reverted since" check reads `${merge}..${from}` instead of `${merge}..
 
 ```json
 [
-  {
-    "id": "c1",
-    "title": "heal reverts the ship it tested",
-    "delivers": "A red main whose tested commit is a ship gets that ship reverted, even when an unrelated merge landed on main during the suite run; that unrelated merge stays on main, and a flaky run names the tested ship in the ledger.",
-    "use": ["node", "--test", "test/heal.test.ts"],
-    "status": "open",
-    "commit": null,
-    "evidence": null
-  }
+  {"id":"c1","title":"heal reverts the ship it tested","delivers":"A red main whose tested commit is a ship gets that ship reverted, even when an unrelated merge landed on main during the suite run; that unrelated merge stays on main, and a flaky run names the tested ship in the ledger.","use":["node","--test","test/heal.test.ts"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -104,48 +89,9 @@ One checkpoint with one task. t1 changes `src/heal.ts` and adds the three tests 
 
 ```json
 [
-  {
-    "id": "reproduce",
-    "task": "t1",
-    "claim": "When a merge lands on main while heal runs the suite, heal still reverts the ship it tested and keeps the unrelated merge.",
-    "test": ["node", "--test", "--test-name-pattern", "lands on main during the suite run", "test/heal.test.ts"],
-    "mutation": {
-      "file": "src/heal.ts",
-      "intent": "lastShip passes 'HEAD' instead of from to git rev-list, so it looks for the newest merge at the tip of main again.",
-      "find": "",
-      "replace": ""
-    },
-    "status": "failed",
-    "evidence": null
-  },
-  {
-    "id": "flaky-ledger",
-    "task": "t1",
-    "claim": "A flaky heal run records the plan of the tested ship in the ledger, even when a hand merge landed on main during the run.",
-    "test": ["node", "--test", "--test-name-pattern", "ledger names the tested ship", "test/heal.test.ts"],
-    "mutation": {
-      "file": "src/heal.ts",
-      "intent": "The flaky ledger line in heal calls lastShip(root) instead of lastShip(root, sha), so it looks up the plan from HEAD.",
-      "find": "",
-      "replace": ""
-    },
-    "status": "failed",
-    "evidence": null
-  },
-  {
-    "id": "reverted-since",
-    "task": "t1",
-    "claim": "lastShip gives no ship when the merge of the tested sha was reverted on main after that sha.",
-    "test": ["node", "--test", "--test-name-pattern", "reverted on main after the tested sha", "test/heal.test.ts"],
-    "mutation": {
-      "file": "src/heal.ts",
-      "intent": "The reverted-since log in lastShip reads ${merge}..${from} instead of ${merge}..HEAD, so a revert after the tested sha is not seen.",
-      "find": "",
-      "replace": ""
-    },
-    "status": "failed",
-    "evidence": null
-  }
+  {"id":"reproduce","task":"t1","claim":"When a merge lands on main while heal runs the suite, heal still reverts the ship it tested and keeps the unrelated merge.","test":["node","--test","--test-name-pattern","lands on main during the suite run","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"lastShip passes 'HEAD' instead of from to git rev-list, so it looks for the newest merge at the tip of main again.","find":"'-n', '1', from])","replace":"'-n', '1', 'HEAD'])"},"status":"failed","evidence":null},
+  {"id":"flaky-ledger","task":"t1","claim":"A flaky heal run records the plan of the tested ship in the ledger, even when a hand merge landed on main during the run.","test":["node","--test","--test-name-pattern","ledger names the tested ship","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"The flaky ledger line in heal calls lastShip(root) instead of lastShip(root, sha), so it looks up the plan from HEAD.","find":"plan: lastShip(root, sha)?.plan","replace":"plan: lastShip(root)?.plan"},"status":"failed","evidence":null},
+  {"id":"reverted-since","task":"t1","claim":"lastShip gives no ship when the merge of the tested sha was reverted on main after that sha.","test":["node","--test","--test-name-pattern","reverted on main after the tested sha","test/heal.test.ts"],"mutation":{"file":"src/heal.ts","intent":"The reverted-since log in lastShip reads ${merge}..${from} instead of ${merge}..HEAD, so a revert after the tested sha is not seen.","find":"${merge}..HEAD","replace":"${merge}..${from}"},"status":"failed","evidence":null}
 ]
 ```
 

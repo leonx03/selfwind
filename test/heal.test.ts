@@ -834,3 +834,87 @@ test('red twice: the heal log file holds the output of both runs', async () => {
     rmSync(script, { force: true });
   }
 });
+
+// A side branch with other.txt, left unmerged, with main checked out again.
+function sideBranch(repo: Repo): void {
+  const { root, main } = repo;
+  sh(root, ['checkout', '-q', '-b', 'side']);
+  writeFile(join(root, 'other.txt'), 'other\n');
+  sh(root, ['add', '-A']);
+  sh(root, ['commit', '-q', '-m', 'side']);
+  sh(root, ['checkout', '-q', main]);
+}
+
+test('revert: a merge that lands on main during the suite run does not hide the tested ship', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile([
+    "const fs = require('node:fs');",
+    "const cp = require('node:child_process');",
+    'if (!fs.existsSync(process.argv[2])) {',
+    "  fs.writeFileSync(process.argv[2], '');",
+    "  cp.spawnSync('git', ['merge', '--no-ff', '-q', '-m', 'Merge side by hand', 'side'], { cwd: process.argv[3] });",
+    '}',
+    'process.exitCode = 1;',
+  ]);
+  try {
+    const { root } = repo;
+    const merge = ship(repo);
+    sideBranch(repo);
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter, root] }) });
+    assert.ok(res.state === 'reverted');
+    assert.equal(res.merge, merge);
+    assert.equal(existsSync(join(root, 'feature.txt')), false);
+    assert.equal(existsSync(join(root, 'other.txt')), true);
+    const subjects = sh(root, ['log', '--format=%s']).split('\n');
+    assert.ok(subjects.includes('Merge side by hand'));
+    assert.ok(subjects.includes('Revert "selfwind: ship p1"'));
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('flaky: the ledger names the tested ship when a hand merge comes in during the run', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile([
+    "const fs = require('node:fs');",
+    "const cp = require('node:child_process');",
+    'if (!fs.existsSync(process.argv[2])) {',
+    "  fs.writeFileSync(process.argv[2], '');",
+    "  cp.spawnSync('git', ['merge', '--no-ff', '-q', '-m', 'Merge side by hand', 'side'], { cwd: process.argv[3] });",
+    "  console.log('not ok 1 - the flaky one');",
+    '  process.exitCode = 1;',
+    '}',
+  ]);
+  try {
+    const { root, main } = repo;
+    ship(repo);
+    sideBranch(repo);
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter, root] }), now: () => 1000 });
+    assert.deepEqual(res, { state: 'green', main });
+    assert.ok(sh(root, ['log', '--format=%s']).split('\n').includes('Merge side by hand'));
+    const flaky = read(ledgerFile(root)).filter((e) => e.kind === 'flaky');
+    assert.deepEqual(flaky, [{ kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: 'the flaky one' }]);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('lastShip: a ship reverted on main after the tested sha is not given again', () => {
+  const repo = makeRepo();
+  try {
+    const { root } = repo;
+    const merge = ship(repo);
+    const res = revertShip(root, 'why', Date.now());
+    assert.ok(!('error' in res));
+    assert.equal(lastShip(root, merge), null);
+    assert.equal(lastShip(root, 'HEAD'), null);
+  } finally {
+    repo.cleanup();
+  }
+});

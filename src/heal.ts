@@ -51,8 +51,8 @@ function configOf(root: string, config: Config | undefined): Config {
   return r.config;
 }
 
-export function lastShip(root: string): { merge: string; plan: string; planFile: string | null } | null {
-  const merge = tryGit(root, ['rev-list', '--first-parent', '--merges', '-n', '1', 'HEAD'])?.trim();
+export function lastShip(root: string, from = 'HEAD'): { merge: string; plan: string; planFile: string | null } | null {
+  const merge = tryGit(root, ['rev-list', '--first-parent', '--merges', '-n', '1', from])?.trim();
   if (!merge) return null;
   const message = tryGit(root, ['log', '-1', '--format=%B', merge]);
   if (message === null) return null;
@@ -71,8 +71,8 @@ export function lastShip(root: string): { merge: string; plan: string; planFile:
   return { merge, plan, planFile };
 }
 
-export function revertShip(root: string, why: string, now: number): { merge: string; plan: string; pushed: boolean } | { error: string } {
-  const ship = lastShip(root);
+export function revertShip(root: string, why: string, now: number, from = 'HEAD'): { merge: string; plan: string; pushed: boolean } | { error: string } {
+  const ship = lastShip(root, from);
   if (!ship) return { error: 'no ship to revert' };
   const main = mainOf(root);
 
@@ -153,13 +153,13 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
 
   if (second.code === 0) {
     log(`heal ${main} flaky: ${tests.length > 0 ? tests.join('; ') : 'no test named'}`);
-    append(ledgerFile(root), { kind: 'flaky', at: now(), plan: lastShip(root)?.plan ?? '', where: 'heal', tests: tests.join('; ') });
+    append(ledgerFile(root), { kind: 'flaky', at: now(), plan: lastShip(root, sha)?.plan ?? '', where: 'heal', tests: tests.join('; ') });
     return { state: 'green', main };
   }
 
   const detail = `the suite is red twice on ${main}, output in ${logRel}: ${second.output}`;
   log(`heal ${main} revert`);
-  const rv = revertShip(root, detail, now());
+  const rv = revertShip(root, detail, now(), sha);
   if ('error' in rv) return { state: 'red', main, detail: rv.error, output: second.output };
   return { state: 'reverted', main, merge: rv.merge, plan: rv.plan, pushed: rv.pushed, output: second.output, log: logRel, tests };
 }
