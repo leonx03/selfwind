@@ -17,18 +17,19 @@ export interface Choice { question: string; option: string }
 
 export const DIRECTION_SHAPE: readonly string[] = [
   'The direction is one JSON object. Only title and summary are required; leave out a block you have nothing for. No other key is allowed.',
-  '- "title": the idea in at most 8 words.',
+  '- "title": the idea in at most 8 words. The whole title is at most 80 characters.',
   '- "labels": {"bug": true or false, "plans": the number of plans it becomes, 1 to 9}.',
   '- "idea": the owner\'s own words, as they wrote them, with their line breaks, at most 300 characters. Cut a longer idea at a word and end it with "…".',
-  '- "summary": what changes and why, in at most two sentences.',
-  '- "beforeAfter": {"before": picture, "after": picture}, the screen or the flow now and after. A picture is {"label": text, "lanes": 1 to 4 of {"name": text, "cards": 0 to 6 of {"text": at most 40 characters, "state": "idle", "run" or "wrong", "progress": {"done": n, "total": m}, which is optional}}}.',
+  '- "summary": what changes and why, in at most 2 sentences and at most 400 characters.',
+  '- "beforeAfter": {"before": picture, "after": picture}, the screen or the flow now and after. A picture is {"label": text, "lanes": 1 to 4 of {"name": text, "cards": 0 to 6 of {"text": at most 40 characters, "state": "idle", "run" or "wrong", "progress": {"done": 0 to total, "total": 1 to 9}, which is optional}}}.',
   '- "in": what the change covers, 1 to 8 lines.',
   '- "out": what it leaves alone, each with its reason, 1 to 8 lines.',
   '- "doneWhen": what the owner runs or sees when it is done, 1 to 8 lines.',
-  '- "openPoints": what you do not know, 1 to 6 of {"question": text, "options": 2 to 4 short answers, "recommended": the index from 0 of the option you advise}.',
+  '- "openPoints": what you do not know, 1 to 6 of {"question": text, "options": 2 to 4 short answers of at most 60 characters each, "recommended": the index from 0 of the option you advise}.',
   '- "evidence": code refs such as src/status.ts:80 and commits such as commit 1a5defb, 1 to 12, each at most 80 characters.',
   '- "parts": only for an idea too big for one plan: the goals it becomes, 2 to 9 lines, in build order.',
   'Every text except idea is one line and in English, with code names in backticks.',
+  'A text is at most 300 characters, unless its own line names another limit.',
 ];
 
 const KEYS = ['title', 'labels', 'idea', 'summary', 'beforeAfter', 'in', 'out', 'doneWhen', 'openPoints', 'evidence', 'parts'];

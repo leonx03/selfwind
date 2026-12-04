@@ -12,7 +12,7 @@ import { reposFile, writeRepos } from '../src/repos.ts';
 import type { Seat } from '../src/seats.ts';
 import { seatFile } from '../src/seats.ts';
 import {
-  MAX_IDEA, boardIntake, boardOpening, goalsOf, goalsPrompt, intakeDeps, intakeFile, intakesIdle, readIntakes, recoverIntakes,
+  MAX_IDEA, boardIntake, boardOpening, goalsOf, goalsPrompt, intakeDeps, intakeFile, intakesIdle, readIntakes, recoverIntakes, retryPrompt,
 } from '../src/intake.ts';
 import { DIRECTION_SHAPE } from '../src/direction.ts';
 import type { Intake, IntakeAction, IntakeDeps, IntakeStart } from '../src/intake.ts';
@@ -886,4 +886,79 @@ test('intake retry refuses: a retry of a waiting, running or planned record, an 
     assert.equal(readFileSync(file, 'utf8'), before);
     assert.equal(s.calls.length, 0);
   });
+});
+
+test('intake repair: a first reply with a too long summary and a fixed second reply leave a waiting record, and the retry prompt holds the rejected reply and its errors', async () => {
+  await withHome(async (home, root) => {
+    const long = { ...EXAMPLE, summary: 'a'.repeat(401) };
+    const bad = `\`\`\`json\n${JSON.stringify(long)}\n\`\`\``;
+    const s = scripted([reply(bad), reply(VALID)]);
+    const { d } = rig(s.start);
+    await newIdea(home, root, d);
+    assert.equal(s.calls.length, 2);
+    const rec = readIntakes(home)[0];
+    assert.equal(rec.state, 'waiting');
+    assert.equal(rec.direction, EXAMPLE_JSON);
+    assert.equal(rec.error, null);
+    const first = s.calls[0].prompt;
+    const second = s.calls[1].prompt;
+    assert.ok(second.startsWith(first));
+    const rest = second.slice(first.length);
+    const steps = [
+      '## Your last reply',
+      '\nBEGIN DATA ',
+      JSON.stringify(long),
+      '\nEND DATA ',
+      'It did not pass the check: summary is longer than 400 characters',
+      'Fix only what failed and keep the rest as it is.',
+    ];
+    let at = 0;
+    for (const step of steps) {
+      const found = rest.indexOf(step, at);
+      assert.ok(found >= at, `${JSON.stringify(step)} is not after the step before it`);
+      at = found + step.length;
+    }
+  });
+});
+
+test('intake fix only: retryPrompt puts the fenced reply, the errors and the fix line after the opening', () => {
+  const lines = retryPrompt('OPENING\n', 'my reply', 'title has more than 8 words').split('\n');
+  assert.equal(lines.length, 13);
+  assert.equal(lines[0], 'OPENING');
+  assert.equal(lines[1], '');
+  assert.equal(lines[2], '## Your last reply');
+  assert.equal(lines[3], '');
+  assert.ok(lines[4].startsWith('The lines between BEGIN DATA '));
+  assert.ok(lines[5].startsWith('BEGIN DATA '));
+  assert.equal(lines[6], 'my reply');
+  assert.equal(lines[7], `END DATA ${lines[5].slice('BEGIN DATA '.length)}`);
+  assert.equal(lines[8], '');
+  assert.equal(lines[9], 'It did not pass the check: title has more than 8 words');
+  assert.equal(lines[10], '');
+  assert.equal(lines[11], 'Fix only what failed and keep the rest as it is. Reply again with the whole direction in one fenced block with the info word json, and nothing else.');
+  assert.equal(lines[12], '');
+
+  const two = retryPrompt('OPENING\n', 'first line\nsecond line', 'title has more than 8 words').split('\n');
+  assert.equal(two.length, 14);
+  assert.equal(two[6], 'first line');
+  assert.equal(two[7], 'second line');
+  assert.ok(two[8].startsWith('END DATA '));
+});
+
+test('intake blank reply: retryPrompt puts a blank reply in blank between the data lines', () => {
+  const lines = retryPrompt('OPENING\n', '', 'the json does not parse').split('\n');
+  assert.equal(lines.length, 13);
+  assert.ok(lines[5].startsWith('BEGIN DATA '));
+  assert.equal(lines[6], '');
+  assert.ok(lines[7].startsWith('END DATA '));
+  assert.equal(lines[9], 'It did not pass the check: the json does not parse');
+});
+
+test('intake no cap: retryPrompt keeps a reply of 100000 characters whole', () => {
+  const big = 'a'.repeat(100000);
+  const lines = retryPrompt('OPENING\n', big, 'summary is longer than 400 characters').split('\n');
+  const at = lines.findIndex((line) => line.startsWith('BEGIN DATA '));
+  assert.ok(at >= 0);
+  assert.equal(lines[at + 1], big);
+  assert.ok(lines[at + 2].startsWith('END DATA '));
 });

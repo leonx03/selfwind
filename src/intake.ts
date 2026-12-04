@@ -181,6 +181,11 @@ export function goalsPrompt(root: string, idea: string, direction: string, answe
   return `${skillText()}\n\n${parts.join('\n')}\n`;
 }
 
+// The prompt of the one retry of a direction: the opening, the rejected reply, its errors and the request to fix only what failed.
+export function retryPrompt(prompt: string, reply: string, error: string): string {
+  return `${prompt}\n## Your last reply\n\n${fence(reply)}\n\nIt did not pass the check: ${error}\n\nFix only what failed and keep the rest as it is. Reply again with the whole direction in one fenced block with the info word json, and nothing else.\n`;
+}
+
 // The goals of a reply: the last fenced block with the info word json, read as a list of 1 to 9 single-line strings.
 export function goalsOf(text: string): { goals: string[] } | { error: string } {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -299,7 +304,7 @@ async function direction(home: string, root: string, id: string, idea: string, d
   }
   let got = directionOf(first.text);
   if ('error' in got) {
-    const again = await runSession(root, id, `${prompt}\n## Your last reply\n\nIt did not pass the check: ${got.error}\n\nReply again with the whole direction in one fenced block with the info word json, and nothing else.\n`, d);
+    const again = await runSession(root, id, retryPrompt(prompt, first.text, got.error), d);
     if (again === 'aborted' || d.signal?.aborted) return;
     if (!again.ok) {
       settle(home, root, id, { state: 'failed', error: `the intake session ended with ${outcomeOf(again)}` }, d);
