@@ -4,13 +4,15 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { heal, lastShip, release, revertShip } from '../src/heal.ts';
-import { ledgerFile, read } from '../src/ledger.ts';
+import { append, ledgerFile, read } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 
 const FENCE = '```';
+const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'selfwind.ts');
 const RED = [process.execPath, '-e', "console.log('boom'); process.exit(require('node:fs').existsSync('feature.txt') ? 1 : 0)"];
 const GREEN = [process.execPath, '-e', 'process.exit(0)'];
 const ALWAYS_RED = [process.execPath, '-e', 'console.log("nope"); process.exit(1)'];
@@ -651,6 +653,33 @@ test('flaky: a main suite red once then green is not reverted', async () => {
     const i3 = text.indexOf('# run 2 exit 0');
     assert.ok(i1 >= 0 && i1 < i2 && i2 < i3);
     assert.equal(existsSync(join(root, '.selfwind', 'heal')), false);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('flaky goal heal: selfwind heal on a flaky main for a test already in the ledger starts one high bug goal', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(FLAKY_NAMED);
+  try {
+    const { root } = repo;
+    ship(repo);
+    writeFile(join(root, 'selfwind.config.json'), JSON.stringify({ suite: [process.execPath, script, counter] }));
+    append(ledgerFile(root), { kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: 'the flaky one' });
+    const res = spawnSync(process.execPath, [CLI, 'heal'], { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.includes('green '));
+    const m = /^flaky goal (\S+): the flaky one$/m.exec(res.stdout);
+    assert.ok(m, res.stdout);
+    const plan = m[1];
+    const goals = readdirSync(join(root, 'plans')).filter((n) => n.endsWith('.goal.txt'));
+    const naming = goals.filter((n) => readFileSync(join(root, 'plans', n), 'utf8').includes('the flaky one'));
+    assert.deepEqual(naming, [`${plan}.goal.txt`]);
+    assert.equal(readFileSync(join(root, 'plans', `${plan}.priority`), 'utf8').trim(), 'high');
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'flaky-goal').length, 1);
   } finally {
     repo.cleanup();
     rmSync(counter, { force: true });
