@@ -5,6 +5,7 @@ import { readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
+import { flakyGoals } from './flakygoal.ts';
 import { append, ledgerFile, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
 import { safePath } from './paths.ts';
@@ -152,6 +153,7 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
     const names = failingTests(suiteRun.output).join('; ');
     log(`ship ${planId} flaky: ${names === '' ? 'no test named' : names}`);
     append(ledgerFile(root), { kind: 'flaky', at: now(), plan: planId, where: 'ship', tests: names });
+    await flakyGoals(root, now(), log);
   }
 
   // 5. The gate. A plan shipped before and reverted merges again only when a human says so.

@@ -4,6 +4,7 @@ import { readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
+import { flakyGoals } from './flakygoal.ts';
 import { append, ledgerFile } from './ledger.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import { safePath } from './paths.ts';
@@ -154,6 +155,7 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
   if (second.code === 0) {
     log(`heal ${main} flaky: ${tests.length > 0 ? tests.join('; ') : 'no test named'}`);
     append(ledgerFile(root), { kind: 'flaky', at: now(), plan: lastShip(root)?.plan ?? '', where: 'heal', tests: tests.join('; ') });
+    await flakyGoals(root, now(), log);
     return { state: 'green', main };
   }
 

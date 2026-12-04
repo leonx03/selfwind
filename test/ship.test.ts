@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { defaults } from '../src/config.ts';
@@ -711,6 +711,20 @@ test('flaky: a ship suite red once then green merges', () => withRepo(async (f) 
   assert.ok(lines.includes('ship p1 flaky: the flaky one'));
   const flaky = read(ledgerFile(f.root)).filter((e) => e.kind === 'flaky');
   assert.deepEqual(flaky, [{ kind: 'flaky', at: 9000, plan: 'p1', where: 'ship', tests: 'the flaky one' }]);
+}));
+
+test('flaky goal ship: a ship whose suite is flaky for a test already in the ledger starts one high bug goal', () => withRepo(async (f) => {
+  makeBranch(f);
+  const counter = join(f.dir, 'counter.txt');
+  append(ledgerFile(f.root), { kind: 'flaky', at: 1, plan: '', where: 'ship', tests: 'the flaky one' });
+  const r = await ship(opts(f, { config: cfg(flakySuite(counter)), now: () => 9000 }));
+  assert.equal(r.state, 'shipped');
+  const goals = readdirSync(join(f.root, 'plans')).filter((n) => n.endsWith('.goal.txt'));
+  const naming = goals.filter((n) => readFileSync(join(f.root, 'plans', n), 'utf8').includes('the flaky one'));
+  assert.equal(naming.length, 1);
+  const plan = naming[0].replace(/\.goal\.txt$/, '');
+  assert.equal(readFileSync(join(f.root, 'plans', `${plan}.priority`), 'utf8').trim(), 'high');
+  assert.equal(read(ledgerFile(f.root)).filter((e) => e.kind === 'flaky-goal').length, 1);
 }));
 
 test('flaky unnamed: a ship suite red once with no test name logs no test named', () => withRepo(async (f) => {
