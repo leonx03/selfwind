@@ -84,7 +84,8 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Intake now</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">one at a time</span></div>
 <sc-if value="{{ hasCurrent }}" hint-placeholder-val="{{ true }}">
 <span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: {{ cur.kindColor }}; border-radius: 6px; padding: 2px 7px">{{ cur.kindLabel }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ cur.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ cur.stage }}</span></span>
-<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 18px; line-height: 1.25">{{ cur.idea }}</span>
+<span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 18px; line-height: 1.25; white-space: pre-line">{{ cur.idea }}</span>
+<div data-part="idea-images" style="display: flex; flex-wrap: wrap; gap: 8px"><div class="thumb" style="position: relative; width: 96px; height: 96px; border: 3px solid #FFF8EE; border-radius: 10px; overflow: hidden; background: #1D1A3A"></div></div>
 <sc-if value="{{ curIsBug }}" hint-placeholder-val="{{ false }}">
 <span style="font-size: 14px; line-height: 1.5; color: #CFC8E8; max-width: 72ch; white-space: pre-line">{{ cur.text }}</span>
 </sc-if>

@@ -380,3 +380,4 @@ Next: goal 0043, the design system for agents, and goal 0044, attach a repo from
 ## Replaced
 
 - board-card-chips, replaced by 0048-short-plan-names-today-a-plan-id-is-the: A marked card carries its mark as one coral chip in its label row after the repo chip, and the row shows no plan id.
+- board-intake-idea, replaced by 0052-keep-line-breaks-idea: An intake record shows the idea's text without its Image lines as text in a bold paragraph after the repo chip, keeping its line breaks, followed by a thumbnail for each Image line.
