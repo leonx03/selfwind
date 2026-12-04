@@ -11,7 +11,8 @@ import type { Config } from '../src/config.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
 import type { ReviewFailed } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
-import { pinsSection, runPlan, skillBody } from '../src/run.ts';
+import { ownDiff, pinsSection, runPlan, skillBody } from '../src/run.ts';
+import { ensureWork } from '../src/tree.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
 
@@ -1319,5 +1320,119 @@ test('board image run read: with an attachments folder of the plan, the builder,
     assert.deepEqual(r, { state: 'done' });
     assert.ok(seen.length > 0);
     assert.ok(seen.every((s) => s.read === undefined), 'no session gets a read folder');
+  });
+});
+
+// Commits one file to main in the root, as another person would while the plan builds.
+function mainCommit(root: string, file: string, text: string): void {
+  writeFileSync(join(root, file), text);
+  git(root, ['add', '--', file]);
+  git(root, ['commit', '-q', '-m', `main ${file}`]);
+}
+
+test('behind main: main is merged into the plan branch before the next checkpoint', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    const calls: Call[] = [];
+    let seen = false;
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.task === 't1') mainCommit(root, 'main.txt', 'main\n');
+      if (c.role === 'builder' && c.task === 't2') seen = existsSync(join(c.cwd, 'main.txt'));
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(seen, true);
+    assert.ok(git(root, ['log', '--format=%s', 'selfwind/p1']).includes('selfwind: p1 merge main'));
+  });
+});
+
+test('own changes: the review of a checkpoint after a catch-up shows only the plan\'s own files', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.task === 't1') mainCommit(root, 'main.txt', 'main\n');
+      return normal(c);
+    });
+    await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    const reviews = calls.filter((c) => c.role === 'reviewer');
+    const last = reviews[reviews.length - 1];
+    assert.ok(!last.prompt.includes('main.txt'));
+    assert.ok(last.prompt.includes('src/t2.js'));
+  });
+});
+
+test('own paths: ownDiff names each own file once, never the plan file or main\'s files, and is empty when nothing else changed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-own-'));
+  try {
+    git(dir, ['init', '-q', '-b', 'main']);
+    git(dir, ['config', 'user.name', 'test']);
+    git(dir, ['config', 'user.email', 'test@example.invalid']);
+    git(dir, ['config', 'core.autocrlf', 'false']);
+    const put = (f: string, t: string): void => { writeFileSync(join(dir, f), t); git(dir, ['add', '--', f]); };
+    put('base.txt', 'base\n');
+    git(dir, ['commit', '-q', '-m', 'base']);
+    const base = git(dir, ['rev-parse', 'HEAD']).trim();
+    git(dir, ['checkout', '-q', '-b', 'side']);
+    put('m.txt', 'm\n');
+    git(dir, ['commit', '-q', '-m', 'side']);
+    git(dir, ['checkout', '-q', 'main']);
+    put('a.txt', 'a1\n');
+    put('plan.md', 'p1\n');
+    git(dir, ['commit', '-q', '-m', 'one']);
+    put('a.txt', 'a2\n');
+    git(dir, ['commit', '-q', '-m', 'two']);
+    git(dir, ['merge', '-q', '--no-ff', '-m', 'merge main', 'side']);
+    const r = ownDiff(dir, base, 'plan.md');
+    assert.deepEqual(r.names, ['a.txt']);
+    assert.ok(r.diff.includes('a.txt'));
+    assert.ok(!r.diff.includes('m.txt'));
+    assert.ok(!r.diff.includes('plan.md'));
+    const tip = git(dir, ['rev-parse', 'HEAD']).trim();
+    put('plan.md', 'p2\n');
+    git(dir, ['commit', '-q', '-m', 'plan only']);
+    assert.deepEqual(ownDiff(dir, tip, 'plan.md'), { diff: '', names: [] });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('catch up parks: a conflict the resolve cannot fix parks the checkpoint before any task', async () => {
+  const plan = planFor(TWO_CPS).replace('"src/t1.js"', '"src/t1.js", "shared.txt"');
+  await withRepo({ [PLAN]: plan, 'shared.txt': 'base\n' }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.prompt.includes('## Resolve the merge of main')) return reply('', { ok: false });
+      if (c.role === 'builder' && c.task === 't1') {
+        writeFileSync(join(c.cwd, 'shared.txt'), 'plan side\n');
+        mainCommit(root, 'shared.txt', 'main side\n');
+      }
+      return normal(c);
+    });
+    const config = { ...ladderCfg(ONE_LEVEL), suite: [process.execPath, '-e', 'process.exit(0)'] };
+    const r = await runPlan(runOpts(root, start, config));
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.equal(r.checkpoint, 'c2');
+    assert.deepEqual(r.tasks, []);
+    assert.ok(r.question.includes('shared.txt'));
+    assert.equal(calls.filter((c) => c.prompt.includes('## Resolve the merge of main')).length, 1);
+    assert.equal(calls.filter((c) => c.role === 'builder' && c.task === 't2').length, 0);
+  });
+});
+
+test('answer from main: a plan that comes back after an answer is re-planned on the newest main', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    ensureWork(root, 'p1');
+    mainCommit(root, 'main.txt', 'main\n');
+    const calls: Call[] = [];
+    let leadSaw = false;
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'lead' && calls.filter((x) => x.role === 'lead').length === 1) leadSaw = existsSync(join(c.cwd, 'main.txt'));
+      return c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : normal(c);
+    });
+    await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER });
+    assert.equal(leadSaw, true);
+    const subjects = git(root, ['log', '--format=%s', 'selfwind/p1']).split('\n');
+    assert.ok(subjects.includes('selfwind: p1 merge main'));
   });
 });

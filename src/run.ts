@@ -26,6 +26,7 @@ import { scanDiff } from './scan.ts';
 import { limitLine, loadSeats, pickModel, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
 import { BIN } from './self.ts';
+import { catchUp } from './catchup.ts';
 import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
 import { parseActions, parsePins, parseSkipped, parseVerdict } from './verdict.ts';
 
@@ -63,6 +64,19 @@ export function skillBody(role: Role): string {
     if (lines[i] === '---' && ++seen === 2) return lines.slice(i + 1).join('\n').trim();
   }
   throw new Error(`no front matter in the ${role} skill`);
+}
+
+// The diff of the checkpoint's own commits: merge commits and main's files stay out.
+export function ownDiff(work: string, base: string, planFile: string): { diff: string; names: string[] } {
+  const out = git(work, ['log', '--first-parent', '--no-merges', '--name-only', '--format=', `${base}..HEAD`]);
+  const paths = [...new Set(out.split(/\r?\n/).filter((l) => l !== '' && l !== planFile))];
+  if (paths.length === 0) return { diff: '', names: [] };
+  const diff = git(work, [
+    '-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv',
+    base, 'HEAD', '--', ...paths,
+  ]);
+  const names = git(work, ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--', ...paths]);
+  return { diff, names: names.split('\0').filter((name) => name !== '') };
 }
 
 // What a builder is told about the pins command: the command of the Selfwind that runs, for its plan file and its task.
@@ -305,13 +319,8 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const idx = plan.checkpoints.findIndex((c) => c.id === cp.id);
     const prev = idx > 0 ? plan.checkpoints[idx - 1] : undefined;
     const base = prev?.commit ?? git(work, ['merge-base', 'HEAD', git(root, ['rev-parse', 'HEAD']).trim()]).trim();
-    const diff = git(work, [
-      '-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv',
-      base, 'HEAD', '--', '.', `:(exclude)${planFile}`,
-    ]);
-    // The files the diff names, as they stand in the work tree, so the reviewer does not fetch them one by one.
-    const names = git(work, ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--', '.', `:(exclude)${planFile}`]);
-    const files = readFiles(work, names.split('\0').filter((name) => name !== ''));
+    const { diff, names } = ownDiff(work, base, planFile);
+    const files = readFiles(work, names);
     const shown = filesSection(files, 'The files the diff names, as they stand after the build.', 'Not there any more');
     log(`review of ${cp.id}: files shown ${files.shown.length}, not there ${files.fresh.length}, not shown ${files.left.length}`);
     const said = plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => ({ task: t.id, lines: skipped.get(t.id) ?? [] }));
@@ -477,6 +486,12 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const cp = plan.checkpoints.find((c) => c.status === 'open');
     if (!cp) return { state: 'done' };
     currentCp = cp.id;
+    const caught = await catchUp({ root, planId, checkpoint: cp.id, start, seats, config, now, sleep, log });
+    if (caught.state === 'parked') {
+      dropAllScratch();
+      const { question, recommendation } = caught;
+      return { state: 'parked', checkpoint: cp.id, tasks: [], question, recommendation };
+    }
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
     const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0);
     // The replies unread at the start of this checkpoint. Only the first `all.length` replies are marked read after the lead saw them.
