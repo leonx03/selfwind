@@ -20,7 +20,7 @@ const SHAPE = [
   'The direction is one JSON object. Only title and summary are required; leave out a block you have nothing for. No other key is allowed.',
   '- "title": the idea in at most 8 words.',
   '- "labels": {"bug": true or false, "plans": the number of plans it becomes, 1 to 9}.',
-  '- "idea": the owner\'s own words, as they wrote them, at most 300 characters.',
+  '- "idea": the owner\'s own words, as they wrote them, with their line breaks, at most 300 characters. Cut a longer idea at a word and end it with "…".',
   '- "summary": what changes and why, in at most two sentences.',
   '- "beforeAfter": {"before": picture, "after": picture}, the screen or the flow now and after. A picture is {"label": text, "lanes": 1 to 4 of {"name": text, "cards": 0 to 6 of {"text": at most 40 characters, "state": "idle", "run" or "wrong", "progress": {"done": n, "total": m}, which is optional}}}.',
   '- "in": what the change covers, 1 to 8 lines.',
@@ -29,7 +29,7 @@ const SHAPE = [
   '- "openPoints": what you do not know, 1 to 6 of {"question": text, "options": 2 to 4 short answers, "recommended": the index from 0 of the option you advise}.',
   '- "evidence": code refs such as src/status.ts:80 and commits such as commit 1a5defb, 1 to 12, each at most 80 characters.',
   '- "parts": only for an idea too big for one plan: the goals it becomes, 2 to 9 lines, in build order.',
-  'Every text is one line, in English except idea, with code names in backticks.',
+  'Every text except idea is one line and in English, with code names in backticks.',
 ];
 
 const EXPECTED_TEXT = [
@@ -235,4 +235,89 @@ test('direction choices: a point or option that is not a whole number is refused
   const d = example as Direction;
   assert.deepEqual(choicesOf(d, [{ point: 0.5, option: 0 }]), { error: 'choice 1 must be {point, option}' });
   assert.deepEqual(choicesOf(d, [{ point: '0', option: 0 }]), { error: 'choice 1 must be {point, option}' });
+});
+
+const LINES = JSON.parse(readFileSync(new URL('./fixtures/direction-lines.json', import.meta.url), 'utf8'));
+
+test('direction idea lines: an idea with line breaks passes the check and a reply keeps them', () => {
+  assert.deepEqual(checkDirection(LINES), []);
+  const d = fresh();
+  d.idea = 'first line\nsecond line\n\nlast line';
+  assert.deepEqual(checkDirection(d), []);
+  d.idea = 'a\r\nb';
+  assert.deepEqual(checkDirection(d), []);
+  d.idea = 'a\rb';
+  assert.deepEqual(checkDirection(d), []);
+  const r = directionOf('```json\n' + JSON.stringify(LINES) + '\n```');
+  assert.deepEqual('direction' in r ? r.direction : null, LINES);
+  assert.ok(('direction' in r ? r.direction.idea : '').includes('\n'));
+});
+
+test('direction idea blank: an idea of nothing but spaces and line breaks is refused', () => {
+  for (const idea of ['', '   ', '\n', ' \r\n\t\n ']) {
+    const d = fresh();
+    d.idea = idea;
+    assert.ok(checkDirection(d).includes('idea is empty'), `idea ${JSON.stringify(idea)}`);
+  }
+  const d = fresh();
+  d.idea = 5;
+  assert.ok(checkDirection(d).includes('idea must be text'));
+});
+
+test('direction idea cap: an idea is at most 300 characters, line breaks counted', () => {
+  const d = fresh();
+  d.idea = 'a'.repeat(149) + '\n' + 'b'.repeat(150);
+  assert.equal(d.idea.length, 300);
+  assert.deepEqual(checkDirection(d), []);
+  d.idea = 'a'.repeat(149) + '\n' + 'b'.repeat(151);
+  assert.ok(checkDirection(d).includes('idea is longer than 300 characters'));
+});
+
+test('direction one line: every text but idea is refused when it holds a line break', () => {
+  const cases: [string, (d: any) => void][] = [
+    ['title', (d) => { d.title = 'a\nb'; }],
+    ['summary', (d) => { d.summary = 'a\nb'; }],
+    ['beforeAfter.before.label', (d) => { d.beforeAfter.before.label = 'a\nb'; }],
+    ['beforeAfter.before.lanes[1].name', (d) => { d.beforeAfter.before.lanes[1].name = 'a\nb'; }],
+    ['beforeAfter.before.lanes[1].cards[0].text', (d) => { d.beforeAfter.before.lanes[1].cards[0].text = 'a\nb'; }],
+    ['in[0]', (d) => { d.in[0] = 'a\nb'; }],
+    ['out[0]', (d) => { d.out[0] = 'a\nb'; }],
+    ['doneWhen[0]', (d) => { d.doneWhen[0] = 'a\nb'; }],
+    ['openPoints[0].question', (d) => { d.openPoints[0].question = 'a\nb'; }],
+    ['openPoints[0].options[0]', (d) => { d.openPoints[0].options[0] = 'a\nb'; }],
+    ['evidence[0]', (d) => { d.evidence[0] = 'a\nb'; }],
+    ['parts[0]', (d) => { d.parts = ['a\nb', 'c']; }],
+    ['in[0]', (d) => { d.in[0] = 'a\rb'; }],
+  ];
+  for (const [path, edit] of cases) {
+    const d = fresh();
+    edit(d);
+    assert.ok(checkDirection(d).includes(`${path} must be one line`), `path ${path}`);
+  }
+});
+
+test('direction idea shape: DIRECTION_SHAPE says every text but idea is one line', () => {
+  assert.equal(DIRECTION_SHAPE.length, 13);
+  assert.ok(DIRECTION_SHAPE.includes('- "idea": the owner\'s own words, as they wrote them, with their line breaks, at most 300 characters. Cut a longer idea at a word and end it with "…".'));
+  assert.ok(DIRECTION_SHAPE.includes('Every text except idea is one line and in English, with code names in backticks.'));
+  assert.ok(!DIRECTION_SHAPE.includes('Every text is one line, in English except idea, with code names in backticks.'));
+});
+
+test('direction idea text: a multi-line idea prints as indented lines under Your idea:', () => {
+  const expected = [
+    'Keep the lines of a typed idea',
+    '1 plan',
+    'Your idea:',
+    '  the board squashes my idea into one line',
+    '  keep my lines as I typed them',
+    '  - in the direction card',
+    '  - in the terminal',
+    'An idea typed over several lines keeps its lines in the direction. Only the idea may hold line breaks.',
+    '',
+    'Done when:',
+    '  [ ] The direction card shows the idea line by line',
+  ];
+  assert.equal(directionText(LINES as Direction), expected.join('\n'));
+  assert.deepEqual(directionText({ title: 'T', summary: 'S.', idea: 'a\r\nb  ' }).split('\n'), ['T', 'Your idea:', '  a', '  b', 'S.']);
+  assert.deepEqual(directionText({ title: 'T', summary: 'S.', idea: 'a\rb\nc' }).split('\n'), ['T', 'Your idea:', '  a', '  b', '  c', 'S.']);
 });
