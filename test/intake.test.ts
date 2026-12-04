@@ -11,6 +11,7 @@ import type { Session } from '../src/ledger.ts';
 import { reposFile, writeRepos } from '../src/repos.ts';
 import type { Seat } from '../src/seats.ts';
 import { seatFile } from '../src/seats.ts';
+import { writeLanguage } from '../src/language.ts';
 import {
   MAX_IDEA, boardIntake, boardOpening, goalsOf, goalsPrompt, intakeDeps, intakeFile, intakesIdle, readIntakes, recoverIntakes,
 } from '../src/intake.ts';
@@ -885,5 +886,54 @@ test('intake retry refuses: a retry of a waiting, running or planned record, an 
     assert.deepEqual(badConfig, { ok: false, reason: 'config is not valid JSON' });
     assert.equal(readFileSync(file, 'utf8'), before);
     assert.equal(s.calls.length, 0);
+  });
+});
+
+// The board opening with the random nonce of its data fence set to a fixed text, so two openings of one idea compare equal.
+function fixedNonce(text: string): string {
+  return text.replace(/(BEGIN|END) DATA [0-9a-f]+/g, '$1 DATA NONCE');
+}
+
+test("intake language: with nl in the home's language file the direction prompt asks for Dutch, and with en it does not", async () => {
+  await withHome(async (home, root) => {
+    writeLanguage('nl', home);
+    const s = scripted([reply(VALID), reply(VALID)]);
+    const { d } = rig(s.start);
+    await newIdea(home, root, d);
+    assert.ok(fixedNonce(s.calls[0].prompt).startsWith(fixedNonce(boardOpening(root, 'Add a thing'))));
+    assert.ok(s.calls[0].prompt.includes('## Language'));
+    assert.ok(s.calls[0].prompt.includes('Write every text of the direction in Dutch'));
+    writeLanguage('en', home);
+    await newIdea(home, root, d);
+    assert.equal(fixedNonce(s.calls[1].prompt), fixedNonce(boardOpening(root, 'Add a thing')));
+    assert.equal(s.calls[1].prompt.includes('## Language'), false);
+  });
+});
+
+test('intake language retry: with nl a direction that fails the check is asked again with the language note', async () => {
+  await withHome(async (home, root) => {
+    writeLanguage('nl', home);
+    const s = scripted([reply('No json block here.'), reply(VALID)]);
+    const { d } = rig(s.start);
+    await newIdea(home, root, d);
+    assert.equal(s.calls.length, 2);
+    assert.ok(s.calls[1].prompt.includes('## Your last reply'));
+    assert.ok(fixedNonce(s.calls[1].prompt).startsWith(fixedNonce(boardOpening(root, 'Add a thing'))));
+    assert.ok(s.calls[1].prompt.includes('Write every text of the direction in Dutch'));
+  });
+});
+
+test('intake goals english: the goals prompt asks for English goals and holds no language note, also with nl', async () => {
+  const goalLine = 'Write every goal in English, whatever language the direction, the answer and the choices are in.';
+  assert.ok(goalsPrompt('/repo/x', 'Een ding', 'Doel: a', null).includes(goalLine));
+  await withHome(async (home, root) => {
+    writeLanguage('nl', home);
+    const s = scripted([reply(VALID), reply('```json\n["A goal"]\n```')]);
+    const { d } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    await boardIntake(home, 'yes', { id }, d);
+    await intakesIdle();
+    assert.ok(s.calls[1].prompt.includes(goalLine));
+    assert.equal(s.calls[1].prompt.includes('## Language'), false);
   });
 });

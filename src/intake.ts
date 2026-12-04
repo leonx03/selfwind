@@ -17,6 +17,8 @@ import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { append, ledgerFile, read } from './ledger.ts';
 import type { Start } from './run.ts';
+import { LANGUAGES, readLanguage } from './language.ts';
+import type { Language } from './language.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { limitLine, loadSeats, pickModel, seatFile } from './seats.ts';
 import type { Seat } from './seats.ts';
@@ -32,7 +34,7 @@ export type IntakeReply =
   | { ok: false; reason: string };
 export type IntakeStart = (opts: Parameters<Start>[0] & { signal?: AbortSignal }) => Promise<SessionResult>;
 export interface IntakeDeps { wake: () => void; start?: IntakeStart; seats?: Seat[]; now?: () => number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal; log?: (line: string) => void }
-export interface IntakeResolved { wake: () => void; start: IntakeStart; seats: Seat[]; now: () => number; sleep: (ms: number) => Promise<void>; signal: AbortSignal | undefined; log: (line: string) => void }
+export interface IntakeResolved { wake: () => void; start: IntakeStart; seats: Seat[]; now: () => number; sleep: (ms: number) => Promise<void>; signal: AbortSignal | undefined; log: (line: string) => void; language: Language }
 
 export const MAX_IDEA = 8000;
 
@@ -56,6 +58,7 @@ const BOARD_GOALS = [
   'Run no command: Selfwind writes each goal down.',
   'Leave the `Image: ` lines out of the goals: Selfwind adds the images of the idea to each goal.',
   "Put each of the owner's choices into its goal as `Owner choice: <the question> <the option>.`, and each open point the owner did not pick as `Open point for the planner: <the point>.`",
+  'Write every goal in English, whatever language the direction, the answer and the choices are in.',
 ];
 
 const running = new Set<Promise<void>>();
@@ -146,7 +149,15 @@ export function intakeDeps(home: string, deps: IntakeDeps): IntakeResolved {
     sleep: deps.sleep ?? ((ms: number) => new Promise<void>((done) => { setTimeout(done, ms); })),
     signal: deps.signal,
     log: deps.log ?? (() => {}),
+    language: readLanguage(home),
   };
+}
+
+// The note of the direction prompt for a language other than English; English adds nothing.
+export function directionLanguage(language: Language): string {
+  if (language === 'en') return '';
+  const name = LANGUAGES[language];
+  return `\n## Language\n\nThe owner reads ${name}. Write every text of the direction in ${name}, except the idea, which stays as the owner wrote it; this replaces the English that the lines above ask for. Code names stay as they are.\n`;
 }
 
 function skillText(): string {
@@ -290,7 +301,7 @@ function settle(home: string, root: string, id: string, fields: Partial<Intake>,
 
 // The direction of an idea: one session, and one more when its reply does not pass the check.
 async function direction(home: string, root: string, id: string, idea: string, d: IntakeResolved): Promise<void> {
-  const prompt = boardOpening(root, idea);
+  const prompt = boardOpening(root, idea) + directionLanguage(d.language);
   const first = await runSession(root, id, prompt, d);
   if (first === 'aborted' || d.signal?.aborted) return;
   if (!first.ok) {
