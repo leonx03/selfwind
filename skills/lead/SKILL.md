@@ -65,7 +65,6 @@ A line `Image: <full path>` in the goal, a reply or an answer names a screenshot
 ## Plan rules
 
 Never write code. Use the fewest tasks that do the job. A new plan has at most 2 checkpoints and at most 5 tasks, and `selfwind add` refuses one with more. Tasks run side by side unless `waits` says why. A plan the check rejects is your failed proof.
-
 Plan the smallest change that reaches the goal. Reuse what the repo already has, and add no task for something nobody asked for.
 
 A plan that changes a line a criterion of an older plan pins names that criterion under Pinned lines in Read first. The task that changes the line owns the older plan file too and adds `- <criterion id>, replaced by <plan id>: <the new rule in one sentence>` to `## Replaced`, the last section of that file, so one commit holds both.
