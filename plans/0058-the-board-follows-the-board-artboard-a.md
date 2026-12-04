@@ -9,8 +9,8 @@ The board page gets two tabs under its header, Board and Intake, laid out as the
 - `src/intake.ts`: `IntakeAction`, `Intake`, `boardIntake`, `direction`, `patchRecord`, `configOf`, `intakeDeps`, `background`.
 - `src/boardserver.ts`: `IntakeRoute` and the loop that registers `POST /intake/<action>` behind `guarded(..., action !== 'list')`.
 - `src/board.ts`: `pageHtml`, `boardHtml` (the fragment pushed into `main#board`: the hidden pill line, `div.tabs` with the repo row, problems, `div.lanes`, `section.seats`), `CSS`, and in `SCRIPT`: `showSection`, `intakeAct`, `viewOf`, `drawView`, `ideaParts`, `recordOf`, `drawIntakes`, `listIntakes`, the `newGoal` handler and the push handler.
-- `test/board.test.ts`: `boardRig` (the fake DOM, `elements` map by id, `state.intake` replies, `intakePosts`), the tests `board intake`, `board intake text`, `short names intake`.
-- `test/intake.test.ts` and `test/boardserver.test.ts` (`server intake routes`).
+- `test/board.test.ts`: `boardRig` (the fake DOM, `elements` map by id, `state.intake` replies, `intakePosts`), `intakeRec`, `drawList`, and the tests `board new goal`, `board intake script`, `board intake text`, `board intake idea breaks`, `board intake idea images`, `short names intake` and every `glance direction ...` test that reads `r.intakeList`.
+- `test/intake.test.ts` (`scripted`, `rig`, `record`, `intake refuses`) and `test/boardserver.test.ts` (`INTAKE_ROUTES`, `server intake routes`, `server intake guard`, `server intake method`).
 - What the code settles:
   - **Order.** The daemon runs intakes side by side and does not queue them. The board only shows them as a line: open records (`running`, `waiting`, `writing`) are sorted by `at`, oldest first. The first is Intake now and the rest are Intake waiting. This plan adds no queue in the daemon.
   - **"Waits for your yes".** In this code a bug's direction waits for the yes like a feature's does, because there is no skip path. So the label shows when the current record's `state` is `waiting`.
@@ -30,7 +30,7 @@ The board page gets two tabs under its header, Board and Intake, laid out as the
     - `@media (max-width: 640px) {`
     - `images: images.length > 0 ? images : undefined,`
     - `padding: 2px 7px; white-space: nowrap; }`
-    - **Replaced:** `rec.plans.map(shortName).join(', ')`, held by criterion `intake-started-number` of plan 0048. It is replaced by this plan because started intakes are no longer drawn.
+    - **Replaced:** `rec.plans.map(shortName).join(', ')`, held by criterion `intake-started-number` of plan 0048. This plan replaces it because started intakes are no longer drawn.
   - `src/intake.ts`: every `find` of the criteria of plans 0035, 0040, 0050 and 0051 on this file. Among them:
     - `return readRaw(home).filter(isIntake);`
     - `'## On the board', '', ...BOARD_FIRST]`
@@ -58,11 +58,12 @@ The board page gets two tabs under its header, Board and Intake, laid out as the
 - `src/intake.ts`:
   - `IntakeAction` becomes `'list' | 'new' | 'yes' | 'cancel' | 'retry'`.
   - In `boardIntake`, a new branch for `action === 'retry'` takes the body `{ id }`, checked with `strings(body, ['id'])`. It refuses, writing nothing and starting no session, in these cases:
+    - the body has no `id`, a non-string `id` or an unknown key: the reason `strings` gives
     - no record with that id: `no intake <id>`
     - the record's state is not `failed`: `the intake <id> has not failed`
     - the record's `plans` is not empty: `the intake <id> already started <plans joined by ', '>`
     - the record's repo is no longer in `readRepos(home)` (use `sameRepo`): `not a listed repo: <repo>`
-    - `configOf(repo)` throws.
+    - `configOf(repo)` throws: its reason.
   - Otherwise it patches the record with `patchRecord` to:
     - `state: 'running'`
     - `direction: null`, `answer: null`, `choices: []`, `error: null`
@@ -74,14 +75,23 @@ The board page gets two tabs under its header, Board and Intake, laid out as the
   - The `actions` list gets `'retry'`, so `POST /intake/retry` sits behind the same guard as the other routes and refreshes the open pages like `cancel` does.
   - `src/cmd/daemon.ts` already passes any action through to `boardIntake`, so it does not change.
 - Tests:
-  - `intake retry: ...` in `test/intake.test.ts`: a failed record retried with an injected `start` and `now` is answered at once as `running`, with `error` null and the new `at`. After `intakesIdle()`, exactly one direction session has run and the record is `waiting`.
-  - `intake retry refuses: ...` in `test/intake.test.ts`: each of these is refused and leaves `intake.json` byte for byte unchanged, with no session started:
+  - `intake retry: ...` in `test/intake.test.ts`:
+    - The failed record has a `direction`, an `answer`, a non-empty `choices` and an idea that ends with an `Image: ` line. It is retried with an injected `start` and `now`.
+    - The reply is at once `running`, with `error`, `direction` and `answer` null, `choices` `[]` and the new `at`. `intake.json` holds the same.
+    - After `intakesIdle()`, exactly one direction session has run, and its prompt (`s.calls[0].prompt`) holds the stored idea with its `Image: ` line, unchanged. The record is then `waiting`.
+  - `intake retry refuses: ...` in `test/intake.test.ts`: each of these is refused with its reason and leaves `intake.json` byte for byte unchanged, with no session started (`s.calls.length === 0`):
     - a `waiting` record
     - a `running` record
     - a failed record with a plan in `plans`
     - an unknown id
-    - an unknown key in the body
-  - `server intake retry: ...` in `test/boardserver.test.ts`: a post to `/intake/retry` from the board page reaches the handler as `['retry', body]` and refreshes the open pages.
+    - a body with an unknown key
+    - a body with no `id`
+    - a body whose `id` is a number
+    - a failed record whose repo is not in `repos.json`: `not a listed repo`
+    - a failed record whose repo has a broken `selfwind.config.json` (`{`): `config is not valid JSON`, as in `intake refuses`
+  - `test/boardserver.test.ts`:
+    - `INTAKE_ROUTES` becomes `['list', 'new', 'yes', 'cancel', 'retry']`, so `server intake guard` and `server intake method` also hold `/intake/retry` to the guard and the 405.
+    - New `server intake retry: ...`: a post to `/intake/retry` from the board page reaches the handler as `['retry', body]` and refreshes the open pages.
 
 ### t2
 
@@ -120,7 +130,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html` (lines 20–165: header,
 - `drawIntakes(list)` keeps its first line and the `correcting`/`heldIntakes` hold.
 - It splits `list` into three groups:
   - open records (`running`, `waiting`, `writing`), stably sorted by `at`
-  - failed records, sorted by `at`
+  - failed records, stably sorted by `at`
   - started records, which are dropped
 - `#intake-count` gets `String(open.length + failed.length)`. `#intake-yes` shows only when `open[0]` exists and its `state === 'waiting'`.
 - `#intake-now` holds `recordOf(open[0])`, or when there is none, a dashed `p.empty` reading "No intake runs. Add a goal to start one.".
@@ -131,7 +141,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html` (lines 20–165: header,
   - a kind chip: `bug` when `viewOf(rec.direction)` has `labels.bug === true` or the idea's text starts with `Bug:`, else `feature`
   - the repo name (`nameOf`)
   - `cutIdea` of `ideaParts(rec.idea).text`
-  - a Remove button that posts `{ id }` to `/intake/cancel`
+  - a Remove button that posts `{ id }` to `/intake/cancel`, with a `p.refused` for a refusal
 - When there are no waiting records, `#intake-list` holds "Nothing waits. A new goal starts at once."
 - `#intake-failed` holds one `div.failed-row` with `data-intake` = id per failed record:
   - a `failed` chip and the repo name
@@ -144,8 +154,21 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html` (lines 20–165: header,
 - `shortName` may go if nothing uses it any more.
 
 **Tests** in `test/board.test.ts`:
-- The rig's `elements` map gets every new id, and its returned object exposes the new nodes.
-- Update `board intake` and `board intake text` so they no longer expect a started card or Dismiss. Keep their names and their claims: no daemon text reaches HTML, and Cancel and the correction still post as before.
+- The rig's `elements` map gets every new id (`page`, `tab-board`, `tab-intake`, `intake-count`, `intake-yes`, `intake-view`, `intake-now`, `intake-waiting-count`, `intake-failed`). Its returned object exposes them as `page`, `tabBoard`, `tabIntake`, `intakeCount`, `intakeYes`, `intakeView`, `intakeNow`, `intakeWaitingCount` and `intakeFailed`.
+- Add a helper `drawEach(r, recs)` next to `drawList`. It draws each record alone through `drawList(r, [rec])` and returns the list of `r.intakeNow.kids[0]`, one per record, in order.
+- Update these existing tests. Keep their names and their claims, except where the line says otherwise:
+  - `board new goal`: `<div id="intake-list"></div>` is still on the page, but after `<section id="intake-view"`, and no longer before the first `</section>`. The form parts stay inside `section#intake`.
+  - `board intake script`:
+    - Each read of a single record (`r.intakeList.kids[0]`, lines 1080–1167) reads `r.intakeNow.kids[0]`.
+    - Delete the block "a started intake names its plans" with its `Started #40, #41` line and its Dismiss click (lines 1123–1133).
+    - The last block now asserts that with the form shut, `section#intake` stays hidden while a `writing` record shows in `#intake-now`. With an empty list, `#intake-now` holds only the empty line.
+  - `board intake text`:
+    - Walk `#intake-now`, `#intake-list` and `#intake-failed`. None of them has `innerHTML`, and neither does any node under them.
+    - The hostile direction and `<u>e</u>` are in the current record, and `<s>f</s>` is in the failed row.
+    - Drop the `Started <em>p</em>` assertion. Instead, no node holds `d4`.
+    - The head checks read `r.intakeNow.kids[0]`.
+  - `board intake idea breaks`: read `r.intakeNow.kids[0]`.
+  - `board intake idea images`, and the `glance direction` tests `view` (both), `edges` (all three), `code`, `pills` (both) and the record part of `css: a record with a direction view ...`: read each record through `drawEach` instead of `r.intakeList.kids[i]`. Each assertion stays as it is.
 - Delete the test `short names intake`.
 - New tests:
   - `tabs board: ...`:
@@ -158,14 +181,20 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html` (lines 20–165: header,
     - a list with one `running`, one `waiting`, one `failed` and one `started` record gives the count `3`
     - no node holds the started record's id
     - `#intake-yes` is hidden while the oldest open record runs and shows when the oldest open record is `waiting`
+    - with an empty list, the count is `0` and `#intake-yes` is hidden. `#intake-now` reads "No intake runs. Add a goal to start one.", `#intake-waiting-count` reads `0` and `#intake-list` reads "Nothing waits. A new goal starts at once."
+    - with only a `failed` record, `#intake-yes` is hidden
   - `tabs failed row: ...`:
     - a failed record draws one `div.failed-row` with the chip `failed`, the repo name, the idea and the reason
+    - two failed records given newest first are drawn oldest first
     - Retry posts `{ id }` to `/intake/retry`, and Remove posts `{ id }` to `/intake/cancel`
+    - a refused Retry shows its reason in the row's `p.refused`, and so does a refused Remove
     - no button anywhere reads Dismiss
   - `tabs line: ...`:
-    - three open records given out of `at` order: the oldest is in `#intake-now`, the other two are `div.wait-row`s numbered 1 and 2 in `at` order
-    - a record with the idea `Bug: x` gets the chip `bug`, another gets `feature`
-    - Remove posts its id to `/intake/cancel`
+    - three open records given out of `at` order: the oldest is in `#intake-now`, and the other two are `div.wait-row`s numbered 1 and 2 in `at` order. `#intake-waiting-count` reads `2`.
+    - a record with the idea `Bug: x` gets the chip `bug`
+    - a record whose direction is JSON with `labels: { bug: true }` and an idea without `Bug:` gets the chip `bug`
+    - a record with neither gets `feature`
+    - Remove posts its id to `/intake/cancel`, and a refused Remove shows its reason in the row's `p.refused`
 
 **Plan 0048:** add this line at the end of its `## Replaced` section:
 
@@ -175,7 +204,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html` (lines 20–165: header,
 
 ```json
 [
-  {"id":"c1","title":"Board and Intake tabs, with Retry for a failed intake","delivers":"The board opens on Board with the lanes under the header and no intake card above them. The Intake tab shows the count, Intake now, the waiting line and the failed intakes with Retry and Remove, and a retried intake runs its direction again.","use":["node","--test","--test-name-pattern","tabs ","test/board.test.ts"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"Board and Intake tabs, with Retry for a failed intake","delivers":"The board opens on Board with the lanes under the header and no intake card above them. The Intake tab shows the count, Intake now, the waiting line and the failed intakes with Retry and Remove, and a retried intake runs its direction again.","use":["node","--test","--test-name-pattern","tabs |intake retry","test/board.test.ts","test/intake.test.ts","test/boardserver.test.ts"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -184,6 +213,8 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html` (lines 20–165: header,
 There is one checkpoint with two tasks that run side by side.
 - t1 adds the `retry` action in `src/intake.ts` and the `POST /intake/retry` route in `src/boardserver.ts`. The daemon in `src/cmd/daemon.ts` already passes any action through, so it does not change.
 - t2 changes only the page in `src/board.ts` and its tests. Its tests answer `/intake/retry` through the rig's fake fetch, so it does not wait for t1.
+
+The checkpoint's `use` runs the `tabs ` tests of the page together with the `intake retry` tests of the daemon and of the server route, so it exercises both tasks.
 
 Nothing is stored differently. `intake.json` keeps its records, and the page decides what to show. A started record stays in the file as before but is not drawn. No human action is needed.
 
@@ -209,7 +240,9 @@ Nothing is stored differently. `intake.json` keeps its records, and the page dec
 - Do the panels stack on a narrow screen through `flex-wrap`, with `@media (max-width: 640px) {` still in `src/board.ts` exactly once?
 - Is a started record drawn nowhere, and is there no Dismiss button left?
 - Does a failed row keep the idea and the reason on one line each, and does Retry post to `/intake/retry`?
-- Does `POST /intake/retry` refuse a record that is not failed, or that already has plans, without writing the file?
+- Does `POST /intake/retry` refuse a record that is not failed, that already has plans, whose repo is no longer listed or whose config is broken, without writing the file?
+- Is `retry` in `INTAKE_ROUTES`, so the guard and the 405 tests cover it?
+- Do the updated `board intake ...` and `glance direction ...` tests keep their names and their claims?
 - Is every pinned line still there exactly once, and is the Replaced line in plan 0048 in the same commit as the removed started line?
 - Is nothing under `design/` changed?
 - Is every intake node built with `el` and `textContent`, never `innerHTML`?
