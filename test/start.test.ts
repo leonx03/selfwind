@@ -1365,6 +1365,21 @@ test('planner plans: the lead that plans a goal runs on the pair of plan when th
   });
 });
 
+test('align use suite: a lead plan whose use is the suite goes back to the lead with the reason', async () => {
+  const s = settings({ models: { planner: [['p0', 'max']] } });
+  await withRepo(s.files, async (root) => {
+    // The first "node" in the text is the use of c1; it is replaced with the suite's own executable.
+    const suiteUse = planOne().replace('"node",', `${JSON.stringify(OK_SUITE[0])},`);
+    assert.ok(checkNewPlan(suiteUse, OK_SUITE).some((e) => e.startsWith('c1:')));
+    const h = harness([suiteUse, planOne()]);
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(leadPairs(h), ['p0/max', 'p0/max']);
+    assert.ok(leadCalls(h)[1].prompt.includes('## Last attempt'));
+    assert.ok(leadCalls(h)[1].prompt.includes(checkNewPlan(suiteUse, OK_SUITE).join('\n')));
+  });
+});
+
 test('planner twice: a planner of one pair plans a goal a second time with the errors of the first plan, and the goal parks after that', async () => {
   const s = settings({ models: { planner: [['p0', 'max']] } });
   await withRepo(s.files, async (root) => {

@@ -161,6 +161,19 @@ test('add: a relative file is read from the root, and an absolute path works too
   });
 });
 
+test('add use suite: add refuses a plan whose use is the suite of the config', () => {
+  const suite = ['node', '-e', 'process.exit(0)'];
+  inRepo({ 'selfwind.config.json': `${JSON.stringify({ suite })}\n` }, (root) => {
+    draft(root, DRAFT, planOne());
+    const before = git(root, ['rev-parse', 'HEAD']);
+    const errors = checkNewPlan(planOne(), suite);
+    assert.ok(errors.some((e) => e.startsWith('c1:')));
+    assert.deepEqual(addPlan(root, DRAFT), { ok: false, errors });
+    assert.ok(!existsSync(join(root, 'plans')));
+    assert.equal(git(root, ['rev-parse', 'HEAD']), before);
+  });
+});
+
 test('add refuses: a plan the check rejects writes nothing', () => {
   inRepo({}, (root) => {
     const text = planOne().replace('## How it runs', '## How it works');
