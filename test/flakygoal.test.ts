@@ -59,21 +59,38 @@ const noop = (): void => {};
 
 test('flaky goal two: two flaky lines start one high bug goal', async () => {
   await inRepo(async (dir) => {
-    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    put(dir, [flaky(100, 'the flaky one'), { kind: 'flaky', at: 200, plan: '0009-x', where: 'heal', tests: 'the flaky one' }]);
     const ids = await flakyGoals(dir, 1000, noop);
     assert.equal(ids.length, 1);
     const names = goalNames(dir);
     assert.equal(names.length, 1);
     assert.equal(names[0], `${ids[0]}.goal.txt`);
     const text = goalOf(dir, ids[0]);
-    assert.ok(text.startsWith('Bug: flaky test the flaky one.'));
-    assert.ok(text.split('\n').includes('Test: the flaky one'));
-    assert.ok(text.split('\n').includes('File: test/x.test.ts'));
-    assert.ok(text.includes(new Date(100).toISOString()));
-    assert.ok(text.includes(new Date(200).toISOString()));
-    assert.ok(text.includes(', ship, plan none'));
+    const lines = text.split('\n');
+    assert.equal(lines[0], 'Bug: flaky test the flaky one. The ledger recorded it as flaky 2 times: red on one run of the suite and green on the next.');
+    assert.ok(lines.includes('Test: the flaky one'));
+    assert.ok(lines.includes('File: test/x.test.ts'));
+    assert.ok(lines.includes(`- ${new Date(100).toISOString()}, ship, plan none`));
+    assert.ok(lines.includes(`- ${new Date(200).toISOString()}, heal, plan 0009-x`));
     assert.ok(text.trimEnd().endsWith('Priority: high.'));
     assert.equal(readFileSync(join(dir, 'plans', `${ids[0]}.priority`), 'utf8').trim(), 'high');
+  });
+});
+
+test('flaky goal count: three counted lines say three times and list each one', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [
+      flaky(100, 'the flaky one'),
+      { kind: 'flaky', at: 200, plan: '0009-x', where: 'heal', tests: 'the flaky one' },
+      flaky(300, 'the flaky one'),
+    ]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.equal(ids.length, 1);
+    const lines = goalOf(dir, ids[0]).split('\n');
+    assert.equal(lines[0], 'Bug: flaky test the flaky one. The ledger recorded it as flaky 3 times: red on one run of the suite and green on the next.');
+    assert.ok(lines.includes(`- ${new Date(100).toISOString()}, ship, plan none`));
+    assert.ok(lines.includes(`- ${new Date(200).toISOString()}, heal, plan 0009-x`));
+    assert.ok(lines.includes(`- ${new Date(300).toISOString()}, ship, plan none`));
   });
 });
 
@@ -91,6 +108,19 @@ test('flaky goal open: a third line while the goal is open starts no second goal
     put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
     assert.equal((await flakyGoals(dir, 1000, noop)).length, 1);
     // Two lines after the goal line (at 1000) are enough to start a second goal, so the open check is what stops it.
+    put(dir, [flaky(1500, 'the flaky one'), flaky(1600, 'the flaky one')]);
+    assert.deepEqual(await flakyGoals(dir, 1700, noop), []);
+    assert.equal(read(ledgerFile(dir)).filter((e) => e.kind === 'flaky-goal').length, 1);
+  });
+});
+
+test('flaky goal open md: a goal whose plan file exists and goal file is gone is still open', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.equal(ids.length, 1);
+    rmSync(join(dir, 'plans', `${ids[0]}.goal.txt`));
+    write(dir, `plans/${ids[0]}.md`, '# plan\n');
     put(dir, [flaky(1500, 'the flaky one'), flaky(1600, 'the flaky one')]);
     assert.deepEqual(await flakyGoals(dir, 1700, noop), []);
     assert.equal(read(ledgerFile(dir)).filter((e) => e.kind === 'flaky-goal').length, 1);
@@ -190,7 +220,7 @@ test('flaky goal fix: the goal says how to fix the test', async () => {
   await inRepo(async (dir) => {
     put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
     const ids = await flakyGoals(dir, 1000, noop);
-    assert.ok(goalOf(dir, ids[0]).split('\n').some((l) => l.startsWith('The fix: make the test wait on the event it needs')));
+    assert.ok(goalOf(dir, ids[0]).split('\n').includes('The fix: make the test wait on the event it needs instead of a fixed time or a race, or delete the test when it holds nothing the rest of the suite does not.'));
   });
 });
 
