@@ -731,6 +731,23 @@ test('skip: a commit on main after the ship runs the suite', async () => {
     rmSync(counter, { force: true });
     rmSync(script, { force: true });
   }
+
+  // An empty commit on top of the merge keeps the tested tree but moves the head, so the suite still runs.
+  const empty = makeRepo();
+  try {
+    const { root, main } = empty;
+    ship(empty);
+    const passed = { commit: head(root), tree: sh(root, ['rev-parse', 'HEAD^{tree}']).trim() };
+    sh(root, ['commit', '-q', '--allow-empty', '-m', 'empty']);
+    assert.equal(sh(root, ['rev-parse', 'HEAD^{tree}']).trim(), passed.tree);
+    const lines: string[] = [];
+    const res = await heal({ root, config: cfg(), log: (l) => lines.push(l), passed });
+    assert.equal(res.state, 'reverted');
+    assert.equal(lines[0], `heal ${main} suite`);
+    assert.equal(lines.some((l) => l.includes(' skip: ')), false);
+  } finally {
+    empty.cleanup();
+  }
 });
 
 test('skip: a flaky main that is not the tested tree runs twice and logs flaky', async () => {
