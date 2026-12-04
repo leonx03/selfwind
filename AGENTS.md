@@ -43,6 +43,8 @@ Every run logs all three. A change to Selfwind itself stays only if these number
 
 Four states: **Ready · Building · Needs answer · Shipped**. Ready work is picked up at once. Needs answer is the only place a human is asked for anything, and each question comes with a recommendation.
 
+The board shows its fixed labels and buttons in the owner's language. Their translations, in `src/boardwords.ts`, are the only text in another language in the source: an exception to rule 1 that improves Time, because an owner reads a label in their own language sooner.
+
 GitHub issues are the human's window, not the engine. The sync pushes state and questions out, and pulls new issues and the human's comments in: a conditional poll by default, a webhook where the server is reachable. An answer on the issue moves the item back to Ready.
 
 ## Attach
