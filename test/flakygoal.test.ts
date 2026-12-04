@@ -1,0 +1,212 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { flakyGoals } from '../src/flakygoal.ts';
+import { append, ledgerFile, read } from '../src/ledger.ts';
+import type { Entry } from '../src/ledger.ts';
+
+function git(cwd: string, args: string[]): void {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+}
+
+function write(dir: string, rel: string, text: string): void {
+  mkdirSync(dirname(join(dir, rel)), { recursive: true });
+  writeFileSync(join(dir, rel), text);
+}
+
+function commit(dir: string, files: Record<string, string>): void {
+  for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '-m', 'files']);
+}
+
+// A fresh temporary git repo with a committed test file that holds the test name `the flaky one`.
+async function inRepo(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'flaky-goal-'));
+  try {
+    git(dir, ['init', '-q']);
+    git(dir, ['config', 'user.email', 'builder@example.com']);
+    git(dir, ['config', 'user.name', 'builder']);
+    commit(dir, { 'test/x.test.ts': "test('the flaky one', () => {});\n" });
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function flaky(at: number, tests: string): Entry {
+  return { kind: 'flaky', at, plan: '', where: 'ship', tests };
+}
+
+function put(dir: string, entries: Entry[]): void {
+  for (const e of entries) append(ledgerFile(dir), e);
+}
+
+function goalNames(dir: string): string[] {
+  const plans = join(dir, 'plans');
+  return existsSync(plans) ? readdirSync(plans).filter((n) => n.endsWith('.goal.txt')) : [];
+}
+
+function goalOf(dir: string, plan: string): string {
+  return readFileSync(join(dir, 'plans', `${plan}.goal.txt`), 'utf8');
+}
+
+const noop = (): void => {};
+
+test('flaky goal two: two flaky lines start one high bug goal', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.equal(ids.length, 1);
+    const names = goalNames(dir);
+    assert.equal(names.length, 1);
+    assert.equal(names[0], `${ids[0]}.goal.txt`);
+    const text = goalOf(dir, ids[0]);
+    assert.ok(text.startsWith('Bug: flaky test the flaky one.'));
+    assert.ok(text.split('\n').includes('Test: the flaky one'));
+    assert.ok(text.split('\n').includes('File: test/x.test.ts'));
+    assert.ok(text.includes(new Date(100).toISOString()));
+    assert.ok(text.includes(new Date(200).toISOString()));
+    assert.ok(text.includes(', ship, plan none'));
+    assert.ok(text.trimEnd().endsWith('Priority: high.'));
+    assert.equal(readFileSync(join(dir, 'plans', `${ids[0]}.priority`), 'utf8').trim(), 'high');
+  });
+});
+
+test('flaky goal one: one flaky line starts no goal', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one')]);
+    assert.deepEqual(await flakyGoals(dir, 1000, noop), []);
+    assert.equal(goalNames(dir).length, 0);
+    assert.equal(read(ledgerFile(dir)).some((e) => e.kind === 'flaky-goal'), false);
+  });
+});
+
+test('flaky goal open: a third line while the goal is open starts no second goal', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    assert.equal((await flakyGoals(dir, 1000, noop)).length, 1);
+    // Two lines after the goal line (at 1000) are enough to start a second goal, so the open check is what stops it.
+    put(dir, [flaky(1500, 'the flaky one'), flaky(1600, 'the flaky one')]);
+    assert.deepEqual(await flakyGoals(dir, 1700, noop), []);
+    assert.equal(read(ledgerFile(dir)).filter((e) => e.kind === 'flaky-goal').length, 1);
+  });
+});
+
+test('flaky goal since: a line before the ship of the goal does not count', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [
+      flaky(100, 'the flaky one'),
+      flaky(200, 'the flaky one'),
+      { kind: 'flaky-goal', at: 300, plan: '0001-x', test: 'the flaky one' },
+      { kind: 'shipped', at: 500, plan: '0001-x', started_at: 0 },
+      flaky(400, 'the flaky one'),
+      flaky(600, 'the flaky one'),
+    ]);
+    assert.deepEqual(await flakyGoals(dir, 1000, noop), []);
+  });
+});
+
+test('flaky goal cut: a line whose at equals the cut does not count', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [
+      { kind: 'flaky-goal', at: 300, plan: '0001-x', test: 'the flaky one' },
+      { kind: 'shipped', at: 500, plan: '0001-x', started_at: 0 },
+      flaky(500, 'the flaky one'),
+      flaky(600, 'the flaky one'),
+    ]);
+    assert.deepEqual(await flakyGoals(dir, 1000, noop), []);
+  });
+});
+
+test('flaky goal split: a line naming two tests counts for each', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one; other one'), flaky(200, 'the flaky one')]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.equal(ids.length, 1);
+    assert.equal(goalNames(dir).length, 1);
+    assert.ok(goalOf(dir, ids[0]).split('\n').includes('Test: the flaky one'));
+    const goals = read(ledgerFile(dir)).filter((e) => e.kind === 'flaky-goal');
+    assert.equal(goals.length, 1);
+    assert.ok(goals.every((e) => e.kind === 'flaky-goal' && e.test !== 'other one'));
+  });
+});
+
+test('flaky goal empty: empty test names never start a goal', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, ''), flaky(200, '')]);
+    assert.deepEqual(await flakyGoals(dir, 1000, noop), []);
+    assert.equal(goalNames(dir).length, 0);
+  });
+});
+
+test('flaky goal order: goals follow the order the tests first appear in the ledger', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'zeta test'), flaky(200, 'alpha test'), flaky(300, 'zeta test'), flaky(400, 'alpha test')]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.equal(ids.length, 2);
+    assert.ok(goalOf(dir, ids[0]).split('\n').includes('Test: zeta test'));
+    assert.ok(goalOf(dir, ids[1]).split('\n').includes('Test: alpha test'));
+  });
+});
+
+test('flaky goal error: a failing start is logged and does not throw', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    writeFileSync(join(dir, 'plans'), 'not a directory');
+    const log: string[] = [];
+    assert.deepEqual(await flakyGoals(dir, 1000, (l) => log.push(l)), []);
+    assert.ok(log.some((l) => l.startsWith('flaky goal failed: ')));
+    assert.equal(read(ledgerFile(dir)).some((e) => e.kind === 'flaky-goal'), false);
+  });
+});
+
+test('flaky goal file: the File line keeps only tracked code paths', async () => {
+  await inRepo(async (dir) => {
+    commit(dir, { 'plans/old.md': 'the flaky one\n', 'notes.md': 'the flaky one\n' });
+    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.equal(ids.length, 1);
+    assert.ok(goalOf(dir, ids[0]).split('\n').includes('File: test/x.test.ts'));
+  });
+});
+
+test('flaky goal nofile: a name no tracked file holds says so', async () => {
+  await inRepo(async (dir) => {
+    // notes.md holds the second name, but only a .md file does, so the filter leaves no path.
+    commit(dir, { 'notes.md': 'only in notes\n' });
+    put(dir, [flaky(100, 'nowhere test'), flaky(200, 'nowhere test'), flaky(300, 'only in notes'), flaky(400, 'only in notes')]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.equal(ids.length, 2);
+    for (const id of ids) assert.ok(goalOf(dir, id).split('\n').includes('File: not found in the tracked files'));
+  });
+});
+
+test('flaky goal fix: the goal says how to fix the test', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    const ids = await flakyGoals(dir, 1000, noop);
+    assert.ok(goalOf(dir, ids[0]).split('\n').some((l) => l.startsWith('The fix: make the test wait on the event it needs')));
+  });
+});
+
+test('flaky goal log: each goal started is logged with its plan and test', async () => {
+  await inRepo(async (dir) => {
+    put(dir, [flaky(100, 'the flaky one'), flaky(200, 'the flaky one')]);
+    const log: string[] = [];
+    const ids = await flakyGoals(dir, 1000, (l) => log.push(l));
+    assert.ok(log.includes(`flaky goal ${ids[0]}: the flaky one`));
+  });
+});
+
+test('flaky goal line: the ledger reads back a flaky-goal line', async () => {
+  await inRepo(async (dir) => {
+    append(ledgerFile(dir), { kind: 'flaky-goal', at: 5, plan: '0002-y', test: 't' });
+    const got = read(ledgerFile(dir));
+    assert.deepEqual(got, [{ kind: 'flaky-goal', at: 5, plan: '0002-y', test: 't' }]);
+  });
+});
