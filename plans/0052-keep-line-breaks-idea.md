@@ -18,7 +18,7 @@ While an intake runs, the board shows an intake card with the owner's idea. Toda
 
 ```json
 [
-  {"id": "t1", "checkpoint": "c1", "title": "The intake card keeps the idea's line breaks and shows its images as thumbnails", "owns": ["src/board.ts", "test/board.test.ts", "design/project/Board.dc.html", "plans/0042-bug-the-board-page-does-not-follow-the.md"], "waits": [], "why": "The style, the script, its tests, the artboard and the replaced pin all change together in one commit."}
+  {"id":"t1","checkpoint":"c1","title":"The intake card keeps the idea's line breaks and shows its images as thumbnails","owns":["src/board.ts","test/board.test.ts","design/project/Board.dc.html","plans/0042-bug-the-board-page-does-not-follow-the.md"],"waits":[],"why":"The style, the script, its tests, the artboard and the replaced pin all change together in one commit."}
 ]
 ```
 
@@ -86,7 +86,7 @@ The thumbnails use the existing `.images` and `.images a.thumb` rules.
 
 ```json
 [
-  {"id": "c1", "title": "The intake card keeps line breaks and shows screenshots as thumbnails", "delivers": "A running intake card shows the idea's paragraphs on their own lines with blank-line spacing, and each pasted screenshot as a thumbnail on its own row instead of an Image line in the text.", "use": ["node", "--test", "--test-name-pattern", "board intake idea", "test/board.test.ts"], "status": "open", "commit": null, "evidence": null}
+  {"id":"c1","title":"The intake card keeps line breaks and shows screenshots as thumbnails","delivers":"A running intake card shows the idea's paragraphs on their own lines with blank-line spacing, and each pasted screenshot as a thumbnail on its own row instead of an Image line in the text.","use":["node","--test","--test-name-pattern","board intake idea","test/board.test.ts"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -98,8 +98,8 @@ There is one checkpoint with one task. t1 changes the CSS line and the script in
 
 ```json
 [
-  {"id": "intake-idea-breaks", "task": "t1", "claim": "The intake card's idea paragraph keeps its line breaks and blank lines through white-space pre-line.", "test": ["node", "--test", "--test-name-pattern", "board intake idea breaks", "test/board.test.ts"], "mutation": {"file": "src/board.ts", "intent": "Drop white-space: pre-line from the .intake-idea CSS line.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "intake-idea-images", "task": "t1", "claim": "The Image lines of an idea leave the text and show as thumbnail links to /attachment for the intake's folder.", "test": ["node", "--test", "--test-name-pattern", "board intake idea images", "test/board.test.ts"], "mutation": {"file": "src/board.ts", "intent": "In recordOf, put plain(rec.idea) in the intake-idea paragraph instead of idea.text.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+  {"id":"intake-idea-breaks","task":"t1","claim":"The intake card's idea paragraph keeps its line breaks and blank lines through white-space pre-line.","test":["node","--test","--test-name-pattern","board intake idea breaks","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Drop white-space: pre-line from the .intake-idea CSS line.","find":"line-height: 1.25; white-space: pre-line; margin: 0; }","replace":"line-height: 1.25; margin: 0; }"},"status":"failed","evidence":null},
+  {"id":"intake-idea-images","task":"t1","claim":"The Image lines of an idea leave the text and show as thumbnail links to /attachment for the intake's folder.","test":["node","--test","--test-name-pattern","board intake idea images","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"In recordOf, put plain(rec.idea) in the intake-idea paragraph instead of idea.text.","find":"el('p', 'intake-idea', idea.text)","replace":"el('p', 'intake-idea', plain(rec.idea))"},"status":"failed","evidence":null}
 ]
 ```
 

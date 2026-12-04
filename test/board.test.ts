@@ -1237,6 +1237,63 @@ test('board intake text', async () => {
   assert.equal(head[1].innerHTML, '');
 });
 
+test('board intake idea breaks', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'k1', idea: 'first line\nsecond line\n\nnext paragraph' })]);
+  const box = r.intakeList.kids[0];
+  const idea = classed(box, 'intake-idea');
+  assert.equal(idea.length, 1);
+  assert.equal(idea[0].textContent, 'first line\nsecond line\n\nnext paragraph');
+  const rules = pageHtml('tok').split('\n').filter((l: string) => l.includes('.intake-idea {'));
+  assert.equal(rules.length, 1);
+  assert.ok(rules[0].includes('white-space: pre-line;'));
+});
+
+test('board intake idea images', async () => {
+  const r = boardRig();
+  const two = 'two\n\nparas\n\nImage: C:\\r\\.selfwind\\attachments\\intake-k2\\idea-1.png\nImage: C:\\r\\.selfwind\\attachments\\intake-k2\\idea-2.png';
+  await drawList(r, [
+    intakeRec({ id: 'k2', idea: two }),
+    intakeRec({ id: 'k3', idea: 'plain idea' }),
+    intakeRec({ id: 'k4', idea: 'note\nImage: C:\\r\\notes.txt' }),
+    intakeRec({ id: 'k5', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }), idea: two }),
+  ]);
+
+  const box = r.intakeList.kids[0];
+  const idea = classed(box, 'intake-idea')[0];
+  assert.equal(idea.textContent, 'two\n\nparas');
+  assert.ok(treeOf(box).every((n) => !String(n.textContent ?? '').includes('Image:')));
+
+  const images = classed(box, 'images');
+  assert.equal(images.length, 1);
+  assert.equal(images[0].tag, 'div');
+  assert.ok(box.kids.indexOf(images[0]) > box.kids.indexOf(idea));
+  const links = classed(images[0], 'thumb');
+  assert.equal(links.length, 2);
+  const href = '/attachment?repo=C%3A%5Cr&id=intake-k2&name=idea-1.png';
+  assert.equal(links[0].tag, 'a');
+  assert.equal(links[0].getAttribute('href'), href);
+  assert.equal(links[0].getAttribute('target'), '_blank');
+  assert.equal(links[0].getAttribute('rel'), 'noopener');
+  const img = links[0].kids[0];
+  assert.equal(img.tag, 'img');
+  assert.equal(img.getAttribute('src'), href);
+  assert.equal(img.getAttribute('alt'), 'idea-1.png');
+  assert.equal(img.getAttribute('loading'), 'lazy');
+  assert.ok(treeOf(r.intakeList).every((n) => n.innerHTML === ''));
+
+  assert.equal(classed(r.intakeList.kids[1], 'images').length, 0);
+
+  const note = r.intakeList.kids[2];
+  assert.equal(classed(note, 'intake-idea')[0].textContent, 'note\nImage: C:\\r\\notes.txt');
+  assert.equal(classed(note, 'images').length, 0);
+
+  const waiting = r.intakeList.kids[3];
+  assert.equal(classed(waiting, 'dir-title').length, 1);
+  assert.equal(classed(waiting, 'intake-idea').length, 0);
+  assert.equal(classed(waiting, 'images').length, 0);
+});
+
 test('board seats rows', () => {
   const HOUR = 3600000;
   const DAY = 86400000;
@@ -1451,7 +1508,7 @@ test('board look two', () => {
     '.hint { font-size: 13px; color: var(--muted); }',
     '#intake textarea { font-size: 15px; padding: 10px; resize: vertical; }',
     ".direction { font-family: 'Rubik', system-ui, sans-serif; font-size: 14px; line-height: 1.5; color: var(--muted); white-space: pre-line; max-width: 72ch; margin: 0; }",
-    '.intake-idea { font-size: 18px; font-weight: 800; line-height: 1.25; margin: 0; }',
+    '.intake-idea { font-size: 18px; font-weight: 800; line-height: 1.25; white-space: pre-line; margin: 0; }',
     '.intake .chip { align-self: flex-start; }',
   ];
   for (const line of lines) assert.equal(page.filter((l) => l === line).length, 1, line);
