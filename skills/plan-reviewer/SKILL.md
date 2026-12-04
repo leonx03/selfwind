@@ -22,7 +22,7 @@ For each criterion:
 
 For each checkpoint:
 
-- Its `use` command goes through the real entry point with every argument it needs, and can exit 0 once the checkpoint is built. A command that can never exit 0 is a reason.
+- Its `use` command runs the program the way a user does, through the real entry point, in a temp folder with a home of its own, with every argument it needs, and can exit 0 once the checkpoint is built. A command that can never exit 0, or that runs the test runner or a file under a test folder, is a reason; only a checkpoint whose tasks change nothing but tests may run the suite command.
 
 Against the code:
 
