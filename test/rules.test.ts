@@ -138,3 +138,12 @@ test('rules check order: misses come in the order of the tasks', async () => {
     assert.deepEqual(misses.map((m) => [m.task, m.rule, m.test]), [['t1', 'first', 'absent one'], ['t2', 'second', 'absent two']]);
   });
 });
+
+test('rules check describe: a passing test inside a describe block, then long output, is no miss', async () => {
+  // The noisy test runs after the named one, so its line would fall out of the last 2000 characters of the run's output.
+  const noise = "test('noise', () => { console.log('x'.repeat(3000)); });";
+  const src = `import test, { describe } from 'node:test';\ndescribe('group', () => { test('${NAME}', () => {}); });\n${noise}\n`;
+  await withDir({ 'test/x.test.mjs': src }, async (dir) => {
+    assert.deepEqual(await checkRules(dir, [task('t1', ['test/x.test.mjs'], [{ rule: 'r', test: NAME }])], OPTS), []);
+  });
+});

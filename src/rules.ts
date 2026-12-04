@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from './proof.ts';
 
@@ -37,14 +38,22 @@ async function checkOne(cwd: string, owns: string[], name: string, opts: { env?:
   const { count, file } = locate(cwd, owns, name);
   if (count === 0) return `no test named "${name}" in the files the task owns`;
   if (count > 1) return `the test name "${name}" stands ${count} times in the files the task owns`;
-  const r = await run([process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', escapeName(name), file], { cwd, env: opts.env, timeoutMs: opts.timeoutMs });
   const where = `the test "${name}" in ${file}`;
-  if (r.timedOut) return `${where} timed out`;
-  if (r.code !== 0) return `${where} does not pass\n${r.output}`;
-  // Node also reports a pass for the file when the name matches no test, so the named test must appear too.
-  const named = new RegExp(`^ok \\d+ - ${escapeName(name)}(?: |$)`, 'm');
-  if (!/^# pass [1-9]\d*$/m.test(r.output) || !named.test(r.output)) return `${where} ran no test`;
-  return null;
+  // The TAP report goes to a file, because the run's own output keeps only its last 2000 characters.
+  const dir = mkdtempSync(join(tmpdir(), 'rules-tap-'));
+  try {
+    const report = join(dir, 'report.tap');
+    const r = await run([process.execPath, '--test', '--test-reporter=tap', `--test-reporter-destination=${report}`, '--test-name-pattern', escapeName(name), file], { cwd, env: opts.env, timeoutMs: opts.timeoutMs });
+    if (r.timedOut) return `${where} timed out`;
+    const tap = existsSync(report) ? readFileSync(report, 'utf8') : r.output;
+    if (r.code !== 0) return `${where} does not pass\n${tap.slice(-2000)}`;
+    // Node also reports a pass for the file when the name matches no test, so the named test's own line must be there.
+    const named = new RegExp(`^\\s*ok \\d+ - ${escapeName(name)}(?: |$)`, 'm');
+    if (!/^# pass [1-9]\d*$/m.test(tap) || !named.test(tap)) return `${where} ran no test`;
+    return null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // Never throws: an error on one rule is a miss for that rule, and the check goes on.
