@@ -7,6 +7,7 @@ import type { Question } from './align.ts';
 import { endpointName, knock } from './endpoint.ts';
 import { seatsData } from './boardseats.ts';
 import type { SeatLine, SeatsView } from './boardseats.ts';
+import { CANVAS_PLAN, canvasBehind, canvasQuestion, canvasTitle } from './canvas.ts';
 import { viewRepo, viewRepoAsync } from './overview.ts';
 import type { RepoView } from './overview.ts';
 import { loadPlan } from './plan.ts';
@@ -163,6 +164,12 @@ export async function boardData(home: string = os.homedir()): Promise<BoardData>
   await Promise.all(cards.map(async (c) => {
     if (c.state === 'Building') c.progress = await progressOfAsync(c.repo, c.id);
   }));
+  const behind = await Promise.all(views.map((v) => (v.error === null && v.branch === v.repo.branch ? canvasBehind(v.repo.path, v.repo.branch) : null)));
+  views.forEach((v, i) => {
+    const b = behind[i];
+    if (b === null) return;
+    cards.push({ repo: v.repo.path, id: CANVAS_PLAN, state: 'Needs answer', title: canvasTitle(b), note: b.link, questions: [canvasQuestion(b)], progress: null, now: false });
+  });
   return { builder, listError: null, repos: boardRepos, cards, seats: seatsData(home, repos.map((r) => r.path), now) };
 }
 
