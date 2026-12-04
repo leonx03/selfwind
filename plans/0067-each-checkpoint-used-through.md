@@ -33,13 +33,19 @@ Pinned lines:
 [
   {"id": "t1", "checkpoint": "c1", "title": "The use rule, in selfwind check and checkNewPlan", "owns": ["src/usecheck.ts", "src/cmd/check.ts", "src/align.ts", "test/usecheck.test.ts", "test/align.test.ts"], "waits": [], "why": "", "rules": [
     {"rule": "An open checkpoint whose use names a path under a test, tests or __tests__ folder gives the error that names the checkpoint and that path.", "test": "use check runner: a use that names a path under a test folder is refused with the checkpoint and the path"},
+    {"rule": "underTestFolder splits a path at a backslash as well as at a slash.", "test": "use check backslash: a path under a test folder written with backslashes is under a test folder"},
+    {"rule": "A path whose only test-like part is its last part, or an argument such as test.ts or --test, is not under a test folder.", "test": "use check not a folder: test.ts, --test and bin/selfwind.ts are not under a test folder"},
     {"rule": "An open checkpoint whose use equals the suite or starts with all of its arguments gives the suite error.", "test": "use check suite: a use that equals or starts with the suite is refused"},
+    {"rule": "A use that both starts with the suite and names a path under a test folder gives the suite error and no other error for that checkpoint.", "test": "use check one error: a use that is the suite and names a test path gives only the suite error"},
     {"rule": "A checkpoint whose tasks own only files under a test folder may use exactly the suite command.", "test": "use check tests only: the suite command is allowed in a checkpoint whose tasks own only test files"},
+    {"rule": "A checkpoint with no task is not test-only, so its use of the suite command gives the suite error.", "test": "use check no task: a checkpoint with no task may not use the suite command"},
     {"rule": "A done checkpoint gets no use error.", "test": "use check done: a done checkpoint is not checked"},
     {"rule": "A use that runs the program, such as node bin/selfwind.ts check p.md, gives no error.", "test": "use check program: a use that runs the program is accepted"},
     {"rule": "selfwind check exits 1 and prints the use error for a plan whose use is node --test test/x.test.ts, and exits 0 for one whose use is node bin/selfwind.ts check p.md.", "test": "use check cli refuses: selfwind check refuses a test-runner use and accepts a program use"},
     {"rule": "selfwind check takes the suite from selfwind.config.json in the folder it runs in.", "test": "use check cli config: selfwind check refuses a use that is the suite of the config in its folder"},
-    {"rule": "checkNewPlan adds the use errors for the suite it is given, and checks only the path rule when it is given none.", "test": "new plan use: checkNewPlan refuses a use under a test folder, and a use that starts with the suite it is given"}
+    {"rule": "selfwind check runs no use check on a plan that loadPlan gives errors for, and prints exactly those errors.", "test": "use check cli broken: a plan with a checkpoint without use gets only the errors of loadPlan"},
+    {"rule": "checkNewPlan adds the use errors for the suite it is given, and checks only the path rule when it is given none.", "test": "new plan use: checkNewPlan refuses a use under a test folder, and a use that starts with the suite it is given"},
+    {"rule": "checkNewPlan runs no use check on a plan that loadPlan gives errors for, and does not throw on it.", "test": "new plan use broken: checkNewPlan gives the load errors for a checkpoint without use and does not throw"}
   ]},
   {"id": "t2", "checkpoint": "c1", "title": "Add, the lead loop and the plan rewrite pass the suite of the config", "owns": ["src/cmd/add.ts", "src/cmd/start.ts", "src/planreview.ts", "plans/0016-plan-review.md", "test/add.test.ts", "test/start.test.ts", "test/planreview.test.ts"], "waits": ["t1"], "why": "It calls checkNewPlan with the second parameter that t1 adds.", "rules": [
     {"rule": "selfwind add refuses a plan whose use is the suite command of selfwind.config.json in its root.", "test": "add use suite: add refuses a plan whose use is the suite of the config"},
@@ -66,23 +72,27 @@ export function underTestFolder(path: string): boolean;
 export function useErrors(plan: Plan, suite: string[] | null): string[];
 ```
 
-`underTestFolder(path)` splits `path` at `/` and `\`. It is true when any part except the last is exactly one of `TEST_FOLDERS`. So `test/x.test.ts`, `./tests/a.py` and `src/__tests__/b.js` are under a test folder. `test.ts`, `--test` and `bin/selfwind.ts` are not.
+`underTestFolder(path)` splits `path` at both `/` and `\`. It is true when any part except the last is exactly one of `TEST_FOLDERS`. So `test/x.test.ts`, `./tests/a.py`, `src/__tests__/b.js` and `test\x.test.ts` are under a test folder. `test.ts`, `--test`, `test` and `bin/selfwind.ts` are not.
 
-`useErrors(plan, suite)` looks only at checkpoints whose `status` is `'open'`, in plan order, and gives at most one error for each:
+`useErrors(plan, suite)` expects a plan that `loadPlan` gave no errors for. It looks only at checkpoints whose `status` is `'open'`, in plan order, and gives at most one error for each. The steps below are tried in order, and the first that applies decides:
 
-1. A checkpoint is test-only when it has at least one task and every file that its tasks own is `underTestFolder`. If it is test-only, `suite` is not null and `use` equals `suite` element for element, it gets no error.
-2. Otherwise, if `suite` is not null, `use.length >= suite.length` and `use` starts with every element of `suite`, the error is `` `${cp.id}: use runs the suite command; a use command runs the program the way a user does` ``.
+1. A checkpoint is test-only when it has at least one task and every file that its tasks own is `underTestFolder`. A checkpoint with no task is never test-only. If it is test-only, `suite` is not null and `use` equals `suite` element for element, it gets no error.
+2. Otherwise, if `suite` is not null, `use.length >= suite.length` and `use` starts with every element of `suite`, the error is `` `${cp.id}: use runs the suite command; a use command runs the program the way a user does` ``. This error comes before the path check, so a use that is both gets only this error.
 3. Otherwise, if any argument of `use` is `underTestFolder`, the error names the first such argument: `` `${cp.id}: use names ${arg} under a test folder; a use command runs the program the way a user does` ``.
 
-`src/cmd/check.ts`: when `loadPlan` gives a plan, the errors it reports are the errors of `loadPlan` followed by `useErrors(plan, readConfig(process.cwd()).config?.suite ?? null)`. Any error goes to stderr one per line and exits 1 through the existing single `return 1;`. The `ok:` line and exit 0 stay as they are.
+`src/cmd/check.ts`: when `loadPlan` gives no plan or any errors, it reports those errors exactly as today and runs no use check, because a plan with errors can lack a `use` or `owns` field. Only when `loadPlan` gives a plan and no errors, the errors are `useErrors(plan, readConfig(process.cwd()).config?.suite ?? null)`. Any error goes to stderr one per line and exits 1 through the existing single `return 1;`. The `ok:` line and exit 0 stay as they are.
 
-`src/align.ts`: the signature becomes `export function checkNewPlan(text: string, suite: string[] | null = null): string[]`. After the loop that asks each task for its rules, add `errors.push(...useErrors(plan, suite));`. Leave the line `return [...errors, ...limitErrors];` as it is, so the limit errors stay last.
+`src/align.ts`: the signature becomes `export function checkNewPlan(text: string, suite: string[] | null = null): string[]`. After the loop that asks each task for its rules, add the use errors only when `loadPlan` gave no errors: `if (loadErrors.length === 0) errors.push(...useErrors(plan, suite));`. Leave the line `return [...errors, ...limitErrors];` as it is, so the limit errors stay last.
 
 Tests:
-- The tests named `use check …` go in `test/usecheck.test.ts`. Build plans as `Plan` objects there.
-- The two `use check cli …` tests write a plan file into a fresh temp folder and run `process.execPath` with the absolute path of `bin/selfwind.ts`, `check` and the file name. They run it with that folder as cwd and with `HOME` and `USERPROFILE` set to it (see `test/status.test.ts:334`). The plan text has the seven sections, built from records with `JSON.stringify` inside fenced `json` blocks.
+- The tests named `use check …` go in `test/usecheck.test.ts`. Build plans as `Plan` objects there, except in the `use check cli …` tests.
+- `use check backslash` and `use check not a folder` call `underTestFolder` directly. `use check backslash` also checks that a plan whose use is `["node","--test","test\\x.test.ts"]` gets the path error that names `test\x.test.ts`.
+- `use check one error`: suite `["node","--test"]` and use `["node","--test","test/x.test.ts"]` give exactly one error, the suite error for that checkpoint.
+- `use check no task`: a plan with an open checkpoint that no task names, suite `["npm","test"]` and use `["npm","test"]`, gives the suite error.
+- The three `use check cli …` tests write a plan file into a fresh temp folder and run `process.execPath` with the absolute path of `bin/selfwind.ts`, `check` and the file name. They run it with that folder as cwd and with `HOME` and `USERPROFILE` set to it (see `test/status.test.ts:334`). The plan text has the seven sections, built from records with `JSON.stringify` inside fenced `json` blocks.
 - `use check cli config` writes `selfwind.config.json` with `{"suite":["npm","test"]}` and a plan whose use is `["npm","test"]`. It expects exit 1 and the suite error.
-- The test `new plan use: …` goes in `test/align.test.ts`. Reuse the `planText`, `TASK`, `CP` and `CRIT` fixtures there. It covers three cases: a use of `["node","--test","test/x.test.ts"]` without a suite gives the path error; `["npm","test","--","x"]` with suite `["npm","test"]` gives the suite error; the same use without a suite gives `[]`.
+- `use check cli broken` writes a plan whose checkpoint record has no `use` field. It expects exit 1, and the stderr lines are exactly the error lines that `loadPlan` gives for that text, with no `TypeError` and no use error.
+- The tests `new plan use: …` and `new plan use broken: …` go in `test/align.test.ts`. Reuse the `planText`, `TASK`, `CP` and `CRIT` fixtures there. `new plan use` covers three cases: a use of `["node","--test","test/x.test.ts"]` without a suite gives the path error; `["npm","test","--","x"]` with suite `["npm","test"]` gives the suite error; the same use without a suite gives `[]`. `new plan use broken` passes a plan whose checkpoint has no `use` field with suite `["npm","test"]`; `checkNewPlan` does not throw and gives the errors of `loadPlan` for that text, with no use error.
 
 ### t2
 
