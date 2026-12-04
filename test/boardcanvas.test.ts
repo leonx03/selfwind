@@ -123,3 +123,28 @@ test('board canvas published: a Published answer records the head and clears the
 
   assert.equal(wakes, 0);
 });
+
+test('board canvas card: no card while the repo is checked out off its ship branch', async () => {
+  const home = fresh('canvas-home-');
+  const repo = makeRepo();
+  commitFile(repo, 'Board.dc.html', '<p>v2</p>\n');
+  git(repo, ['checkout', '-b', 'side']);
+  writeRepos([{ path: repo, branch: 'main' }], home);
+
+  assert.equal(canvasCards(await boardData(home)).length, 0);
+});
+
+test('board canvas published: surrounding spaces and capitals still count as Published', async () => {
+  const home = fresh('canvas-home-');
+  const repo = makeRepo();
+  commitFile(repo, 'Board.dc.html', '<p>v2</p>\n');
+  writeRepos([{ path: repo, branch: 'main' }], home);
+
+  let wakes = 0;
+  const head = git(repo, ['rev-parse', 'main']).trim();
+  const done = boardAnswer(home, { repo, plan: 'canvas', question: 'publish', text: '  PUBLISHED \n' }, () => {
+    wakes += 1;
+  });
+  assert.deepEqual(done, { ok: true, said: `recorded the canvas publish at ${head.slice(0, 7)}`, steps: [] });
+  assert.equal(wakes, 0);
+});
