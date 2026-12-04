@@ -248,7 +248,8 @@ test('no-suite: nothing runs when no suite is set', async () => {
     ship(repo);
     const before = head(root);
     const lines: string[] = [];
-    const res = await heal({ root, config: cfg({ suite: null }), log: (l) => lines.push(l) });
+    const passed = { commit: before, tree: sh(root, ['rev-parse', 'HEAD^{tree}']).trim() };
+    const res = await heal({ root, config: cfg({ suite: null }), log: (l) => lines.push(l), passed });
     assert.deepEqual(res, { state: 'no-suite' });
     assert.deepEqual(lines, []);
     assert.equal(head(root), before);
@@ -670,6 +671,82 @@ test('flaky unnamed: a main suite red once with no test name logs no test named'
     assert.ok(lines.includes(`heal ${main} flaky: no test named`));
     const flaky = read(ledgerFile(root)).filter((e) => e.kind === 'flaky');
     assert.deepEqual(flaky, [{ kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: '' }]);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('skip: a main that is the ship merge with the tested tree runs no suite', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(["require('node:fs').appendFileSync(process.argv[2], 'x');"]);
+  try {
+    const { root, main } = repo;
+    ship(repo);
+    const passed = { commit: head(root), tree: sh(root, ['rev-parse', 'HEAD^{tree}']).trim() };
+    const lines: string[] = [];
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter] }), log: (l) => lines.push(l), passed });
+    assert.deepEqual(res, { state: 'green', main });
+    assert.equal(existsSync(counter), false);
+    assert.deepEqual(lines, [`heal ${main} skip: ${passed.commit.slice(0, 7)} has the tree the ship suite passed`]);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('skip: a commit on main after the ship runs the suite', async () => {
+  const repo = makeRepo();
+  try {
+    const { root, main } = repo;
+    ship(repo);
+    const passed = { commit: head(root), tree: sh(root, ['rev-parse', 'HEAD^{tree}']).trim() };
+    writeFile(join(root, 'other.txt'), 'other\n');
+    sh(root, ['add', '-A']);
+    sh(root, ['commit', '-q', '-m', 'other']);
+    const lines: string[] = [];
+    const res = await heal({ root, config: cfg(), log: (l) => lines.push(l), passed });
+    assert.equal(res.state, 'reverted');
+    assert.equal(lines[0], `heal ${main} suite`);
+    assert.equal(lines.some((l) => l.includes(' skip: ')), false);
+  } finally {
+    repo.cleanup();
+  }
+
+  const other = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(["require('node:fs').appendFileSync(process.argv[2], 'x');"]);
+  try {
+    const { root } = other;
+    ship(other);
+    const passed = { commit: head(root), tree: sh(root, ['rev-parse', 'HEAD~1^{tree}']).trim() };
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter] }), passed });
+    assert.deepEqual(res, { state: 'green', main: other.main });
+    assert.equal(readFileSync(counter, 'utf8'), 'x');
+  } finally {
+    other.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
+test('skip: a flaky main that is not the tested tree runs twice and logs flaky', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(FLAKY_NAMED);
+  try {
+    const { root, main } = repo;
+    ship(repo);
+    const passed = { commit: head(root), tree: sh(root, ['rev-parse', 'HEAD~1^{tree}']).trim() };
+    const lines: string[] = [];
+    const res = await heal({ root, config: cfg({ suite: [process.execPath, script, counter] }), now: () => 1000, log: (l) => lines.push(l), passed });
+    assert.deepEqual(res, { state: 'green', main });
+    assert.deepEqual(lines, [`heal ${main} suite`, `heal ${main} flaky: the flaky one`]);
+    const flaky = read(ledgerFile(root)).filter((e) => e.kind === 'flaky');
+    assert.deepEqual(flaky, [{ kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: 'the flaky one' }]);
   } finally {
     repo.cleanup();
     rmSync(counter, { force: true });

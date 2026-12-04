@@ -11,7 +11,7 @@ import { run } from './proof.ts';
 import type { Run } from './proof.ts';
 import { branchName, dropScratch, git } from './tree.ts';
 
-export interface HealOpts { root: string; config?: Config; now?: () => number; log?: (line: string) => void }
+export interface HealOpts { root: string; config?: Config; now?: () => number; log?: (line: string) => void; passed?: { commit: string; tree: string } }
 export type HealResult =
   | { state: 'green'; main: string }
   | { state: 'no-suite' }
@@ -135,6 +135,11 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
 
   const sha = git(root, ['rev-parse', `refs/heads/${main}`]).trim();
   const short = sha.slice(0, 7);
+  const tree = tryGit(root, ['rev-parse', `${sha}^{tree}`])?.trim();
+  if (opts.passed !== undefined && sha === opts.passed.commit && tree === opts.passed.tree) {
+    log(`heal ${main} skip: ${short} has the tree the ship suite passed`);
+    return { state: 'green', main };
+  }
   const dir = join(root, '.selfwind', 'heal');
   log(`heal ${main} suite`);
   const first = await runAt(root, dir, sha, config.suite, config.deadlines.suite);
