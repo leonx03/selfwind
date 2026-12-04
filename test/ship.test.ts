@@ -687,12 +687,27 @@ function countingSuite(counter: string): string[] {
   return [process.execPath, '-e', code, counter];
 }
 
+test('tested: a fresh ship gives the tree its suite passed on', () => withRepo(async (f) => {
+  makeBranch(f);
+  const tree = git(f.root, ['rev-parse', 'selfwind/p1^{tree}']).trim();
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+  if (r.state !== 'shipped') return;
+  assert.equal(r.tested, tree);
+  assert.equal(r.tested, git(f.root, ['rev-parse', `${f.main}^{tree}`]).trim());
+  const again = await ship(opts(f));
+  assert.equal(again.state, 'shipped');
+  assert.equal('tested' in again, false);
+}));
+
 test('flaky: a ship suite red once then green merges', () => withRepo(async (f) => {
   makeBranch(f);
+  const tree = git(f.root, ['rev-parse', 'selfwind/p1^{tree}']).trim();
   const counter = join(f.dir, 'counter.txt');
   const lines: string[] = [];
   const r = await ship(opts(f, { config: cfg(flakySuite(counter)), now: () => 9000, log: (l) => lines.push(l) }));
   assert.equal(r.state, 'shipped');
+  assert.equal(r.state === 'shipped' && r.tested, tree);
   assert.ok(lines.includes('ship p1 flaky: the flaky one'));
   const flaky = read(ledgerFile(f.root)).filter((e) => e.kind === 'flaky');
   assert.deepEqual(flaky, [{ kind: 'flaky', at: 9000, plan: 'p1', where: 'ship', tests: 'the flaky one' }]);

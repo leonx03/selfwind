@@ -18,7 +18,8 @@ const FENCE = '```';
 const SEAT: Seat[] = [{ name: 'a', harness: 'claude-code', dir: null }];
 const TWO_LEVELS: [string, string][] = [['haiku', 'low'], ['sonnet', 'high']];
 const OK_SUITE = [process.execPath, '-e', 'process.exit(0)'];
-// Green in the work tree of a plan, red in the heal check-out, which is named `heal`.
+// Green in the work tree of a plan, red in the heal check-out, which is named `heal`. Heal runs it
+// only when main moved after the plan's branch was made; the tests here make main move in the builder.
 const HEAL_RED = [process.execPath, '-e', "if (require('node:path').basename(process.cwd()) === 'heal') { console.log('not ok 1 - heal only'); process.exit(1); } process.exit(0);"];
 
 interface Call { role: Role; task: string; cwd: string; prompt: string; model: string; effort: string; seat: string; deadlineMs: number }
@@ -124,6 +125,17 @@ function buildOk(c: Call): SessionResult {
   return reply(pins(c.task));
 }
 
+// A builder that first commits main.txt on main in `root`, so main moves after the plan's branch was
+// made, and then builds as buildOk does.
+function movingBuilder(root: string): (c: Call) => SessionResult {
+  return (c) => {
+    writeFileSync(join(root, 'main.txt'), 'main\n');
+    git(root, ['add', '--', 'main.txt']);
+    git(root, ['commit', '-q', '-m', 'main', '--', 'main.txt']);
+    return buildOk(c);
+  };
+}
+
 // Leads reply in order from `leads`; builders run `builder`, and a second build of a task throws;
 // reviewers pass. Every session is recorded in `calls`.
 function harness(leads: string[], builder: (c: Call) => SessionResult = buildOk): Harness {
@@ -160,7 +172,7 @@ function depsOf(h: Harness, config: Config, lines: string[], extra: Partial<Deps
 test('requeued: a ship reverted on main brings the goal back as Ready with no stopped question', async () => {
   const s = settings({ suite: HEAL_RED });
   await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
-    const h = harness([]);
+    const h = harness([], movingBuilder(root));
     const lines: string[] = [];
     const result = await queueAll({ root, ...depsOf(h, s.config, lines) });
     assert.deepEqual(result, [{ plan: 'a', state: 'requeued' }]);
@@ -180,7 +192,7 @@ test('requeued twice: a second revert through the queue parks with the reverted-
   const s = settings({ suite: HEAL_RED });
   await withRepo({ ...s.files, 'plans/a.md': planFor('a1') }, async (root) => {
     git(root, ['commit', '--allow-empty', '-q', '-m', 'Revert "selfwind: ship a"']);
-    const h = harness([]);
+    const h = harness([], movingBuilder(root));
     const lines: string[] = [];
     const result = await queueAll({ root, ...depsOf(h, s.config, lines) });
     assert.deepEqual(result, [{ plan: 'a', state: 'parked' }]);

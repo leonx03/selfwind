@@ -237,6 +237,12 @@ test('once: a plan whose ship is reverted is not carried a second time', async (
     // The revert of a requeues its goal, so a is Ready again with no question. Only the queue's memory
     // keeps it from a second round.
     const h = harness([], (c) => {
+      // main moves while a is built, so heal runs the suite on main instead of skipping it.
+      if (c.task === 'a1') {
+        writeFileSync(join(root, 'main.txt'), 'main\n');
+        git(root, ['add', '--', 'main.txt']);
+        git(root, ['commit', '-q', '-m', 'main', '--', 'main.txt']);
+      }
       if (c.task === 'b1') rmSync(join(root, questionsFile('a')), { force: true });
       return buildOk(c);
     });

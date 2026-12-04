@@ -87,6 +87,13 @@ function shipByHand(root: string): void {
   git(root, ['merge', '--no-ff', '-q', '-m', 'selfwind: ship p1', '-m', `Plan: ${PLAN}`, 'selfwind/p1']);
 }
 
+// A commit on main after the plan's branch was made, so main moves and heal runs the suite.
+function commitOnMain(root: string): void {
+  writeFileSync(join(root, 'main.txt'), 'main\n');
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'main']);
+}
+
 function cli(root: string, args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 100000 });
 }
@@ -338,6 +345,7 @@ test('ship command stops on a red suite on the plan branch', () => {
 test('ship command reverts a ship that turns main red', () => {
   const suite = ['node', '-e', "process.exit(require('node:path').basename(process.cwd()) === 'heal' ? 1 : 0)"];
   withRepo({ suite }, 'done', (root) => {
+    commitOnMain(root);
     const r = cli(root, ['ship', PLAN]);
     assert.equal(r.status, 1, r.stdout + r.stderr);
     const lines = r.stdout.split('\n');
@@ -347,6 +355,19 @@ test('ship command reverts a ship that turns main red', () => {
     assert.equal(existsSync(join(root, 'feature.txt')), false);
   });
 });
+
+test('skip: a ship followed by heal runs the suite once', () => withTrace((trace) => {
+  const suite = ['node', '-e', "require('node:fs').appendFileSync(process.argv[1], 'x')", trace];
+  withRepo({ suite }, 'done', (root, main) => {
+    const r = cli(root, ['ship', PLAN]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(readFileSync(trace, 'utf8'), 'x');
+    const lines = r.stdout.trim().split('\n');
+    const skip = lineIndex(lines, `heal ${main} skip: `);
+    assert.ok(skip >= 0 && lines[skip].endsWith(' has the tree the ship suite passed'), r.stdout);
+    assert.ok(lineIndex(lines, `green ${main}`) > skip, r.stdout);
+  });
+}));
 
 test('ship command rolls back a release whose health check fails', () => {
   withRepo({ ...GREEN, health: ['node', '-e', 'process.exit(1)'] }, 'done', (root, main) => {
@@ -388,6 +409,7 @@ test('ship command marks the ship and its revert as pushed to origin', () => {
     try {
       git(root, ['init', '-q', '--bare', remote]);
       git(root, ['remote', 'add', 'origin', remote]);
+      commitOnMain(root);
       git(root, ['push', '-q', 'origin', `HEAD:refs/heads/${main}`]);
       const r = cli(root, ['ship', PLAN]);
       assert.equal(r.status, 1, r.stdout + r.stderr);
