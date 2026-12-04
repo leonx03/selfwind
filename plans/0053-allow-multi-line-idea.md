@@ -77,14 +77,14 @@ No exported signature changes. `checkDirection`, `directionOf` and `directionTex
 - A value that is not a string gives `idea must be text`.
 - A value that is empty or blank after trimming gives `idea is empty`. An idea of only spaces and line breaks is blank.
 - A value longer than 300 characters gives `idea is longer than 300 characters`. Line breaks count as characters.
-- A line break (`\n`, `\r` or `\r\n`) is allowed. The idea never gives `idea must be one line`.
+- A line break (`\n`, a lone `\r` or `\r\n`) is allowed. The idea never gives `idea must be one line`.
 - Every other text keeps today's rule and today's message `<path> must be one line`. The smallest way is to let `str` skip its one-line rule when asked, and to have only `CHECKS.idea` ask.
 
 **`directionText`.**
 
 - An idea with no `\r` and no `\n` prints as today: `Your idea: "<idea>"`.
 - An idea with a line break prints the line `Your idea:` and then one line per line of the idea, in order.
-  - The lines are the idea split on `\r\n`, `\r` or `\n`.
+  - The lines are the idea split on `\r\n`, a lone `\r` or `\n`.
   - Each line prints as two spaces, then the line with the white space at its end removed.
   - A blank line of the idea is left out, so the head stays one group with no empty line.
   - There are no quotes around the lines.
@@ -113,7 +113,7 @@ Done when:
 - The literal `SHAPE` gets the two new lines. Nothing else in an existing test changes.
 - New test `direction idea lines: ...`:
   - `checkDirection` of the lines example gives `[]`.
-  - The example of `direction.json` with the idea `'first line\nsecond line\n\nlast line'` gives `[]`, and so does the idea `'a\r\nb'`.
+  - The example of `direction.json` with the idea `'first line\nsecond line\n\nlast line'` gives `[]`, and so do the idea `'a\r\nb'` and the idea `'a\rb'`, with a lone `\r`.
   - `directionOf` of a reply that holds the lines example in a fenced json block gives a direction equal to the example, and its idea still holds its `\n`.
 - New test `direction idea blank: ...`:
   - The ideas `''`, `'   '`, `'\n'` and `' \r\n\t\n '` each give an error list that includes `idea is empty`.
@@ -142,6 +142,7 @@ Done when:
 - New test `direction idea text: ...`:
   - `directionText` of the lines example equals the text above, line for line. It has exactly one empty line, the one before `Done when:`.
   - A direction of title `T`, summary `S.` and idea `'a\r\nb  '` gives the lines `T`, `Your idea:`, `  a`, `  b` and `S.`.
+  - A direction of title `T`, summary `S.` and idea `'a\rb\nc'`, with a lone `\r`, gives the lines `T`, `Your idea:`, `  a`, `  b`, `  c` and `S.`.
 
 ### t2
 
@@ -181,6 +182,8 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 - New test `glance idea artboard: ...`: `design/project/Board.dc.html` holds `padding-left: 10px; white-space: pre-line; margin: 0">Your idea: “` exactly once.
 
 **Artboard `design/project/Board.dc.html`.** On the idea quote of the direction view (line 104), add `white-space: pre-line` to the style, between `padding-left: 10px` and `margin: 0`. Its text and the rest of the artboard stay.
+
+**Publishing to the canvas.** `DESIGN.md` asks that an edited artboard be published to the canvas. Do not publish it yourself: the canvas sits behind the owner's login. Change only the file in the repo. The owner publishes it after hand over, as step 3 of The owner's check says.
 
 ## Checkpoints
 
@@ -222,9 +225,9 @@ The `use` command prints the lines example through the real entry point, with th
 The reviewer gets the records and the diff, and answers:
 
 - Does each test really test its claim, and does each pin match its intent and change behaviour?
-- **Check.** Does only `idea` take a line break? Does every other text still give `<path> must be one line`? Is a blank idea still refused, and is the cap still 300?
+- **Check.** Does only `idea` take a line break, a lone `\r` included? Does every other text still give `<path> must be one line`? Is a blank idea still refused, and is the cap still 300?
 - **Shape.** Do the two changed lines of `DIRECTION_SHAPE` match the plan word for word, with 13 lines in all?
-- **Terminal.** Does a one-line idea still print as `Your idea: "<idea>"`? Does a multi-line idea print with no empty line inside the head?
+- **Terminal.** Does a one-line idea still print as `Your idea: "<idea>"`? Does a multi-line idea print with no empty line inside the head, split on a lone `\r` too?
 - **Board.** Does a one-line idea give the same quote as before? Do the existing tests named `glance direction ...` pass unchanged? Is `cutIdea` in `waitRow` untouched, and is there no `innerHTML`?
 - **Pins.** Does every pinned text of an older plan still stand exactly once, so that `test/plans-record.test.ts` passes?
 - **Look.** Do the `.dir-idea` rule and the idea quote of the artboard both hold `white-space: pre-line`?
