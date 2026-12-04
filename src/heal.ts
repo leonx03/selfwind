@@ -125,6 +125,8 @@ function whole(text: string): string {
   return text === '' || text.endsWith('\n') ? text : `${text}\n`;
 }
 
+const revertFrom = revertShip;
+
 export async function heal(opts: HealOpts): Promise<HealResult> {
   const { root } = opts;
   const main = mainOf(root);
@@ -140,6 +142,8 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
     log(`heal ${main} skip: ${short} has the tree the ship suite passed`);
     return { state: 'green', main };
   }
+  // The revert starts from the commit the suite ran on, not from main as it is now.
+  const revertShip = (r: string, why: string, at: number) => revertFrom(r, why, at, sha);
   const dir = join(root, '.selfwind', 'heal');
   log(`heal ${main} suite`);
   const first = await runAt(root, dir, sha, config.suite, config.deadlines.suite);
@@ -159,7 +163,7 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
 
   const detail = `the suite is red twice on ${main}, output in ${logRel}: ${second.output}`;
   log(`heal ${main} revert`);
-  const rv = revertShip(root, detail, now(), sha);
+  const rv = revertShip(root, detail, now());
   if ('error' in rv) return { state: 'red', main, detail: rv.error, output: second.output };
   return { state: 'reverted', main, merge: rv.merge, plan: rv.plan, pushed: rv.pushed, output: second.output, log: logRel, tests };
 }
