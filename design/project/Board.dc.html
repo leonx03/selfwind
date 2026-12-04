@@ -30,6 +30,11 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 </div>
 </div>
 
+<div data-part="view-tabs" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; border-bottom: 3px solid #4A4580; padding-bottom: 14px" role="tablist" aria-label="Views">
+<button onClick="{{ showBoard }}" aria-pressed="{{ onBoard }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; background: {{ onBoardBg }}; color: {{ onBoardFg }}; border: 3px solid #FFF8EE; border-radius: 10px; padding: 8px 16px; min-height: 40px; cursor: pointer; display: inline-flex; gap: 8px; align-items: center">Board</button>
+<button onClick="{{ showIntake }}" aria-pressed="{{ onIntake }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; background: {{ onIntakeBg }}; color: {{ onIntakeFg }}; border: 3px solid #FFF8EE; border-radius: 10px; padding: 8px 16px; min-height: 40px; cursor: pointer; display: inline-flex; gap: 8px; align-items: center">Intake<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; font-weight: 600; background: #2C2856; color: #FFF8EE; border: 2px solid #FFF8EE; border-radius: 999px; padding: 0 8px">{{ intakeCount }}</span><sc-if value="{{ intakeNeedsYes }}" hint-placeholder-val="{{ true }}"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; text-transform: none; letter-spacing: 0; background: #FFD166; color: #1D1A3A; border-radius: 6px; padding: 2px 7px">waits for your yes</span></sc-if></button>
+</div>
+
 <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center" role="group" aria-label="Repos">
 <sc-for list="{{ repoTabs }}" as="tab" hint-placeholder-count="3">
 <button onClick="{{ tab.pick }}" aria-pressed="{{ tab.pressed }}" style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; background: {{ tab.bg }}; color: {{ tab.fg }}; border: 3px solid #FFF8EE; border-radius: 999px; padding: 7px 14px; cursor: pointer">{{ tab.label }}</button>
@@ -79,6 +84,7 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 </div>
 </sc-if>
 
+<sc-if value="{{ onIntake }}" hint-placeholder-val="{{ false }}">
 <div style="display: flex; gap: 22px; flex-wrap: wrap; align-items: stretch">
 <div style="flex: 999 1 520px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #B9A8FF; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Intake now</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">one at a time</span></div>
@@ -154,6 +160,8 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 </sc-for>
 </div>
 </div>
+</sc-if>
+<sc-if value="{{ onBoard }}" hint-placeholder-val="{{ true }}">
 
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 22px; align-items: start">
 
@@ -263,6 +271,7 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <span style="font-size: 12px; color: #CFC8E8; line-height: 1.4">Logging a seat in from here comes later. The board keeps the seat's name, never its token.</span>
 </div>
 </div>
+</sc-if>
 
 <sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
 <div role="status" style="position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #FFD166; color: #1D1A3A; border: 3px solid #1D1A3A; border-radius: 10px; box-shadow: 5px 5px 0 #FF8A65; padding: 12px 18px; font-weight: 800; font-size: 14px; max-width: 90vw">{{ toast }}</div>
@@ -277,7 +286,7 @@ class Component extends DCLogic {
     super(props);
     this.state = {
       repo: 'all', repos: ['selfwind', 'infrastructure'], answering: null, answerText: '', goalOpen: false, goalText: '', toast: '', selected: 'selfwind/0040', n: 43, iid: 4,
-      correcting: false, correctText: '', attach: 0, logOpen: false, planOpen: false, repoPath: 'C:\\src\\kampensolutions', suiteText: 'npm test',
+      correcting: false, correctText: '', attach: 0, view: 'board', logOpen: false, planOpen: false, repoPath: 'C:\\src\\kampensolutions', suiteText: 'npm test',
       seats: [{ name: 'leon', week: 71 }, { name: 'agents', week: 15 }],
       failed: [{ id: 'f1', repo: 'selfwind', kind: 'feature', idea: 'Why are the recent intake design changes not in the prototype?', reason: 'The direction did not pass the check: the title has more than 8 words.' }],
       intakes: [
@@ -371,6 +380,11 @@ class Component extends DCLogic {
       onAnswerText: (e) => this.setState({ answerText: e.target.value }),
       cancelAnswer: () => this.setState({ answering: null, answerText: '' }),
       intakeBusy: cur ? 1 : 0,
+      onBoard: s.view === 'board', onIntake: s.view === 'intake',
+      onBoardBg: s.view === 'board' ? '#FFF8EE' : 'transparent', onBoardFg: s.view === 'board' ? '#1D1A3A' : '#FFF8EE',
+      onIntakeBg: s.view === 'intake' ? '#FFF8EE' : 'transparent', onIntakeFg: s.view === 'intake' ? '#1D1A3A' : '#FFF8EE',
+      showBoard: () => this.setState({ view: 'board' }), showIntake: () => this.setState({ view: 'intake' }),
+      intakeCount: String(s.intakes.length + s.failed.length), intakeNeedsYes: !!cur && cur.kind !== 'bug' && cur.stage !== 'waiting',
       hasCurrent: !!cur, noCurrent: !cur,
       cur: cur ? { ...cur, ...kind(cur) } : { idea: '', text: '', stage: '', repo: '', kindLabel: '', kindColor: '#B9A8FF' },
       curNeedsYes: !!cur && cur.kind !== 'bug', curIsBug: !!cur && cur.kind === 'bug',
