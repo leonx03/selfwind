@@ -2,14 +2,15 @@
 
 ## Goal
 
-Today a plan branch is made from main once and then reused as it stands, so later checkpoints, a plan that comes back after an answer, and the ship all run on a branch that falls further behind main. After this change the factory merges the newest main into the plan branch each time it prepares the plan's worktree: at the start of every checkpoint (this also covers a plan that comes back after an answer, since `runPlan` starts again there), and before the ship suite. The factory does the merge; no agent does. A clean merge becomes one `--no-ff` merge commit and one log line. A branch that is already up to date gets no commit. If the merge has conflicts, it is aborted and the conflict becomes one builder session. That session resolves the conflicting files in the plan's worktree, and the factory commits the merge and proves it with the suite. The plan parks only when that session fails, and its question names the conflicting files. Scratch worktrees still branch from the plan branch, so they get the new main too. Main's own changes must stay out of the review diff of a later checkpoint. Done when: a branch behind main gets main merged in before its next checkpoint and before its ship suite; a conflict becomes a resolve session instead of a park; an up-to-date branch gets no empty merge commit; and `npm test` passes with tests for all of these.
+Today a plan branch is made from main once and then reused as it stands, so later checkpoints, a plan that comes back after an answer, and the ship all run on a branch that falls further behind main. After this change the factory merges the newest main into the plan branch each time it prepares the plan's worktree: at the start of every checkpoint (this also covers a plan that comes back after an answer, since `runPlan` starts again there), and before the factory's ship of the plan. The factory does the merge; no agent does. A clean merge becomes one `--no-ff` merge commit and one log line. A branch that is already up to date gets no commit. If the merge has conflicts, it is aborted and the conflict becomes one builder session. That session resolves the conflicting files in the plan's worktree, and the factory commits the merge and proves it with the suite. The plan parks only when that session fails, and its question names the conflicting files. Scratch worktrees still branch from the plan branch, so they get the new main too. Main's own changes stay out of the review diff of a later checkpoint. Done when: a branch behind main gets main merged in before its next checkpoint and before its ship; a conflict becomes a resolve session instead of a park; an up-to-date branch gets no empty merge commit; and `npm test` passes with tests for all of these.
 
 ## Read first
 
 - `src/tree.ts`: `ensureWork` (makes or reuses `.selfwind/work/<plan id>` on `selfwind/<plan id>`, from the root's `HEAD`), `resetWork`, `makeScratch` (detached scratch at the head of the plan branch), `git`, `succeeds`.
 - `src/run.ts`: `runPlan`. Its outer `for (;;)` loop picks the first open checkpoint, and it also runs again after each checkpoint commit and each re-plan. `record` writes session lines. `reviewStep` builds the review diff from `base = prev?.commit ?? merge-base(HEAD, root HEAD)`.
-- `src/ship.ts`: `ship`. Step 3 covers a branch already in main and step 4 runs the suite on the plan's worktree. `tested` is the tree the suite passed on.
+- `src/catchup.ts` (new, t2): `catchUp`, `resolveBrief`.
 - `src/cmd/start.ts`: `carry` runs `runPlan`, then `shipIt`. A park becomes a question through `addQuestions`, and `parkAnswers` takes the unused answers whose ids start with `park-`.
+- `src/ship.ts`: not changed by this plan. Its suite runs on the plan's worktree as it stands.
 - `src/seats.ts` (`pickModel`, `limitLine`, `readingFields`), `src/config.ts` (`modelsOf`, `deadlines.build`, `deadlines.suite`, `suite`), `src/proof.ts` (`run`), `src/env.ts` (`cleanEnv`), `src/ledger.ts` (`append`, `read`, `ledgerFile`).
 - Pinned lines. No task changes these lines, and no task adds a second line that contains any of these texts in the same file, so every older mutation still finds exactly one match:
   - `src/tree.ts`: `resetWork(work);`, `dropScratch(root, dir);`, `for (const p of paths) {`, `if (!succeeds(root, ['merge-base', '--is-ancestor', branch, 'HEAD'])) return;`
@@ -23,9 +24,8 @@ Today a plan branch is made from main once and then reused as it stands, so late
 [
   {"id":"t1","checkpoint":"c1","title":"Tree: merge the newest main into the plan branch","owns":["src/tree.ts","test/tree.test.ts"],"waits":[],"why":""},
   {"id":"t2","checkpoint":"c1","title":"Catch-up: merge main, or resolve a conflict with one builder session proved by the suite","owns":["src/catchup.ts","test/catchup.test.ts"],"waits":["t1"],"why":"It calls mergeMain, which t1 adds to src/tree.ts."},
-  {"id":"t3","checkpoint":"c1","title":"Ship: merge main into the branch before the suite","owns":["src/ship.ts","test/ship.test.ts"],"waits":["t1"],"why":"It calls mergeMain, which t1 adds to src/tree.ts."},
-  {"id":"t4","checkpoint":"c2","title":"Run: catch up at the start of every checkpoint, and review only the plan's own changes","owns":["src/run.ts","test/run.test.ts"],"waits":[],"why":""},
-  {"id":"t5","checkpoint":"c2","title":"Carry: catch up before the ship, unless main already holds the branch","owns":["src/cmd/start.ts","test/start.test.ts"],"waits":[],"why":""}
+  {"id":"t3","checkpoint":"c1","title":"Run: catch up at the start of every checkpoint, and review only the plan's own changes","owns":["src/run.ts","test/run.test.ts"],"waits":["t1","t2"],"why":"It imports catchUp, which t2 adds to src/catchup.ts, and catchUp calls mergeMain from t1."},
+  {"id":"t4","checkpoint":"c2","title":"Carry: catch up before the ship, unless main already holds the branch","owns":["src/cmd/start.ts","test/start.test.ts"],"waits":[],"why":""}
 ]
 ```
 
@@ -44,12 +44,12 @@ export function mergeMain(root: string, planId: string, opts?: { keep?: boolean 
 - Otherwise run `git merge --no-ff -m "selfwind: <plan id> merge main" <main>` in the work tree, through `spawnSync` so that the exit code and git's output are kept (the same way `succeeds` does it). Always use `--no-ff`: the first-parent history of the branch must hold only the plan's own commits and merge commits.
 - Exit 0: return `{ state: 'merged', commit: <the full HEAD hash of the work tree> }`.
 - Non-zero: `files` is `git diff --name-only --diff-filter=U -z`, split on NUL, empty strings dropped, sorted. When `files` is empty (git refused the merge without a conflict), run `git merge --abort` (ignore its failure) and throw an `Error` whose message holds git's output. When `files` is not empty: unless `opts.keep` is true, run `git merge --abort`. Return `{ state: 'conflict', files }`. With `keep: true` the merge stays in progress with its conflict markers and `MERGE_MSG`.
-- Do not change `ensureWork`, `resetWork` or `makeScratch`. Do not write the text `resetWork(work);` inside `mergeMain` (see Pinned lines).
+- Do not change `ensureWork`, `resetWork` or `makeScratch`. Do not write the text `resetWork(work);` inside `mergeMain`.
 
 Tests in `test/tree.test.ts`, each in a fresh repo like the existing ones. Make the plan branch with `ensureWork`, then commit to main in the root:
 - `main merged in: a branch behind main gets one merge commit with main as second parent`. After `mergeMain`, the state is `merged`, `commit` equals `git rev-parse HEAD` in the work tree, `HEAD^2` is the root's HEAD, and main's file is in the work tree.
 - `no empty merge: a branch already up to date gets no commit`. The state is `current` and HEAD is unchanged. Do this both right after `ensureWork` and right after a first `mergeMain`.
-- `main conflict: a conflict is aborted and names the files`. Both sides change `shared.txt` and `also.txt` in different ways. The state is `conflict`, `files` equals `['also.txt', 'shared.txt']` (both files, sorted, no empty entry), `git status --porcelain` in the work tree is empty, and no `MERGE_HEAD` is left. With `keep: true`, `MERGE_HEAD` exists and `shared.txt` holds `<<<<<<<`.
+- `main conflict: a conflict is aborted and names the files`. Both sides change `shared.txt` and `also.txt` in different ways. The state is `conflict`, `files` equals `['also.txt', 'shared.txt']`, `git status --porcelain` in the work tree is empty, and no `MERGE_HEAD` is left. With `keep: true`, `MERGE_HEAD` exists and `shared.txt` holds `<<<<<<<`.
 - `merge refused: a merge git refuses without a conflict throws git's message`. Main adds `new.txt`, and the work tree has an untracked `new.txt` with other content. `mergeMain` throws an error whose message contains `new.txt`, no `MERGE_HEAD` is left, and HEAD of the work tree is unchanged.
 
 ### t2
@@ -69,7 +69,7 @@ export function resolveBrief(planId: string, files: string[]): string
 export async function catchUp(opts: CatchUpOpts): Promise<CatchUpResult>
 ```
 
-`import type { Start } from './run.ts'`, and import `skillBody` from `./run.ts`. Call it only inside `catchUp`, never when the module loads: `run.ts` will import this file. `<short>` is always the first 7 characters of a commit hash.
+`import type { Start } from './run.ts'`, and import `skillBody` from `./run.ts`. Call it only inside `catchUp`, never when the module loads: `run.ts` imports this file. `<short>` is always the first 7 characters of a commit hash.
 
 `catchUp`:
 1. `ensureWork(root, planId)`. Note `before` = `git rev-parse HEAD` of the work tree. Run `mergeMain(root, planId, { keep: true })`. On `current`, return it and log nothing. On `merged`, log exactly one line, `merged main into selfwind/<plan id> at <short>`, and return it.
@@ -82,7 +82,7 @@ export async function catchUp(opts: CatchUpOpts): Promise<CatchUpResult>
 
 `resolveBrief` returns a short Markdown brief that starts with the line `## Resolve the merge of main`. It says the newest main is being merged into the branch of plan `<plan id>`, lists each conflicting file on its own line as `` - `<file>` ``, and holds these three sentences word for word: `Change only these files.`, `Remove every conflict marker and keep what both sides meant.`, `Run no git command.` It says there is no plan task and there are no pins.
 
-Tests in `test/catchup.test.ts`. Use a temp repo like the one in `test/tree.test.ts`, a fake `start` that records its calls, one seat, a recording `log`, a fake `now` and a `sleep` that moves the fake clock on and records its argument, and `defaults()` config with `suite` set to a node command that exits 0:
+Tests in `test/catchup.test.ts`. Use a temp repo like the one in `test/tree.test.ts`, a fake `start` that records its calls, one seat, a recording `log`, a fake `now`, a `sleep` that moves the fake clock on and records its argument, and `defaults()` config with `suite` set to a node command that exits 0:
 - `catch up current: an up-to-date branch gets no commit, no session and no log line`.
 - `catch up merged: a clean merge is one commit and one log line`. The log holds exactly one line, `merged main into selfwind/p1 at <first 7 of the work tree HEAD>`, and `HEAD^2` is main.
 - `resolve task: a conflict runs one builder session in the plan worktree and lands the merge when the suite is green`. The fake builder writes resolved content into `shared.txt`, also writes an untracked `stray.txt` and changes the tracked `other.txt`; its `cwd` is the work tree. The result is `resolved`, `HEAD^2` is main, `shared.txt` holds the resolved content, `stray.txt` is gone, `other.txt` is as committed, the status is clean, the log holds `main conflicts with selfwind/p1: shared.txt` and `resolved main into selfwind/p1 at <short>`, and the ledger has one session line with task `merge-main`.
@@ -96,23 +96,9 @@ Tests in `test/catchup.test.ts`. Use a temp repo like the one in `test/tree.test
 
 ### t3
 
-In `ship` (`src/ship.ts`), in step 4, after the `config.suite === null` park and before `const tested = ...`, call `mergeMain(root, planId)`:
-- On `merged`, log `ship <plan id> merged main <short>`, where `<short>` is the first 7 characters of the merge commit.
-- On `conflict`, return `{ state: 'parked', question: 'Main conflicts with the branch of plan <plan id> in <files joined by ", ">. Merge main into selfwind/<plan id> first?', recommendation: 'Run the plan again: the factory merges main and resolves the conflict before the ship.' }` and run no suite.
-- On `current`, go on.
-
-`tested` is then the tree of the merged branch. Leave every pinned line untouched.
-
-Tests in `test/ship.test.ts`:
-- Replace `a conflict fails at merge, leaves the tree clean and main where it was` with `conflict parks: main that conflicts with the branch parks before the suite`. The state is `parked`, the question names `shared.txt`, main is unmoved, the root status is clean, and the suite did not run.
-- Add `behind main: the suite runs on the branch with main merged in`. Commit a file to main after `makeBranch`. Use a suite that exits 0 only when that file exists in its cwd. The ship is `shipped`, `tested` equals the tree of the new main, and the log holds `ship <plan id> merged main <first 7 of HEAD^2 of the new main>` (the merge commit on the branch is the second parent of the ship merge).
-- Keep every other test green.
-
-### t4
-
 In `runPlan` (`src/run.ts`):
 
-1. Import `catchUp` from `./catchup.ts`. In the outer loop, right after `currentCp = cp.id;` and before the checkpoint's tasks are read, call `await catchUp({ root, planId, checkpoint: cp.id, start, seats, config, now, sleep, log })`. On `parked`, call `dropAllScratch()` and return `{ state: 'parked', checkpoint: cp.id, tasks: [], question, recommendation }`, and start no task. Otherwise go on. This runs before the re-plan for an answer or replies, so a plan that comes back after an answer is re-planned on the newest main.
+1. Import `catchUp` from `./catchup.ts`. In the outer loop, right after `currentCp = cp.id;` and before the checkpoint's tasks are read, call `await catchUp({ root, planId, checkpoint: cp.id, start, seats, config, now, sleep, log });`. On `parked`, call `dropAllScratch()` and return `{ state: 'parked', checkpoint: cp.id, tasks: [], question, recommendation }`, and start no task. Otherwise go on. This runs before the re-plan for an answer or replies, so a plan that comes back after an answer is re-planned on the newest main.
 2. Add `export function ownDiff(work: string, base: string, planFile: string): { diff: string; names: string[] }`. Its paths are the files the checkpoint's own commits touch: `git log --first-parent --no-merges --name-only --format= <base>..HEAD` in `work`, split on line breaks, empty lines dropped, `planFile` dropped, duplicates removed. When that list is empty, return `{ diff: '', names: [] }` and run no diff: an empty pathspec would diff the whole repo. Otherwise `diff` is the same `git diff` call `reviewStep` makes today, and `names` the same `--name-only --no-renames -z` call split on NUL with empties dropped, both with `--` and exactly these paths in place of `-- . :(exclude)<planFile>`.
 3. In `reviewStep`, keep `base` as it is and take `diff` and the names from `ownDiff(work, base, planFile)`. Main's changes brought in by a catch-up merge then never reach the reviewer.
 
@@ -125,12 +111,14 @@ Tests in `test/run.test.ts`:
 - `catch up parks: a conflict the resolve cannot fix parks the checkpoint before any task`. Use a plan with two open checkpoints and a suite in the config. The c1 builder changes `shared.txt` in its cwd and commits another change of `shared.txt` to main in the root. The fake builder called with a prompt that holds `## Resolve the merge of main` returns not ok. The result is `parked` with checkpoint `c2`, `tasks` `[]` and a question that holds `shared.txt`, there is one resolve call, and no c2 task builder ran.
 - `answer from main: a plan that comes back after an answer is re-planned on the newest main`. Make the branch with one commit of the plan, then commit `main.txt` to main in the root, and call `runPlan` with `answered` set. The `cwd` of the first lead session holds `main.txt`, and the branch has a commit `selfwind: p1 merge main` made before that session.
 
-### t5
+### t4
 
-In `carry` (`src/cmd/start.ts`), just before `return shipIt(root, planId, d, ledger);`:
+`src/ship.ts` is not changed. In `carry` (`src/cmd/start.ts`), just before `return shipIt(root, planId, d, ledger);`:
 
 - Skip the catch-up when main already holds the branch or there is no branch: `refs/heads/selfwind/<plan id>` does not exist in the root (`git rev-parse --verify --quiet` throws), or `git merge-base --is-ancestor refs/heads/selfwind/<plan id> HEAD` succeeds in the root. Use `git` from `../tree.ts` inside a small local helper with `try`/`catch`. A plan that shipped and waits for its release then reaches `shipIt` unchanged, and ship's merged-already step still finds the branch in main.
 - Otherwise call `catchUp({ root, planId, checkpoint: '', start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log })`. Write the object so that the call holds no `log: d.log });` text: that text is pinned and must stay unique. On `parked`, add the question `{ id: 'park-main', question, recommendation }` with `addQuestions` and `writeQuestions`, and return `parkedState(root, planId, d.log)`. Otherwise ship.
+
+Because `carry` runs this before `shipIt`, the factory's ship suite runs on the branch with main merged in. A bare `selfwind ship` command keeps its current behavior: it does not merge main. This keeps the ship and queue tests that depend on it unchanged.
 
 Do not change any pinned line.
 
@@ -144,14 +132,14 @@ Tests in `test/start.test.ts`, with the harness and a plan of one checkpoint, so
 
 ```json
 [
-  {"id":"c1","title":"Main merges into a plan branch, and a conflict gets one resolve session","delivers":"mergeMain merges the newest main into a plan branch, or does nothing when the branch is up to date; catchUp turns a conflict into one builder session proved by the suite; selfwind ship runs its suite on the branch with main merged in and parks on a conflict instead of failing at the merge.","use":["node","--test","test/tree.test.ts","test/catchup.test.ts","test/ship.test.ts"],"status":"open","commit":null,"evidence":null},
-  {"id":"c2","title":"Every checkpoint and every ship starts from the newest main","delivers":"runPlan catches up before every checkpoint and before the re-plan for an answer, the reviewer sees only the plan's own changes, and carry catches up before the ship unless main already holds the branch, so a conflict becomes a resolve session instead of a park.","use":["node","--test","test/*.test.ts"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"Main merges into a plan branch, a conflict gets one resolve session, and every checkpoint starts from the newest main","delivers":"mergeMain merges the newest main into a plan branch, or does nothing when the branch is up to date; catchUp turns a conflict into one builder session proved by the suite; runPlan catches up before every checkpoint and before the re-plan for an answer, and the reviewer sees only the plan's own changes.","use":["node","--test","test/tree.test.ts","test/catchup.test.ts","test/run.test.ts"],"status":"open","commit":null,"evidence":null},
+  {"id":"c2","title":"Every ship starts from the newest main","delivers":"carry catches up before the ship unless main already holds the branch, so a conflict with main becomes a resolve session instead of a park, and the whole suite passes.","use":["npm","test"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
 ## How it runs
 
-Within c1, t1 goes first, then t2 and t3 run side by side. In c2, t4 and t5 run side by side: they own different files, and both use `catchUp` from c1. No step needs a human.
+Within c1, t1 goes first, then t2, then t3: t2 imports t1's `mergeMain`, and t3 imports t2's `catchUp`. In c2, t4 runs alone and uses `catchUp` from c1. No step needs a human.
 
 ## The proof
 
@@ -165,16 +153,14 @@ Within c1, t1 goes first, then t2 and t3 run side by side. In c2, t4 and t5 run 
   {"id":"catchup-park","task":"t2","claim":"A resolve the suite fails parks with the files named and puts the branch back where it was.","test":["node","--test","--test-name-pattern","resolve fails","test/catchup.test.ts"],"mutation":{"file":"src/catchup.ts","intent":"Treat a red suite run after the resolve as green.","find":"if (suite.code !== 0)","replace":"if (suite.code < 0)"},"status":"failed","evidence":null},
   {"id":"catchup-markers","task":"t2","claim":"A resolve that leaves conflict markers parks without a suite run.","test":["node","--test","--test-name-pattern","markers left","test/catchup.test.ts"],"mutation":{"file":"src/catchup.ts","intent":"Skip the conflict marker check after the session.","find":"if (marked !== undefined)","replace":"if (marked !== undefined && false)"},"status":"failed","evidence":null},
   {"id":"catchup-merged","task":"t2","claim":"A clean merge of main is committed and logged in one line.","test":["node","--test","--test-name-pattern","catch up merged","test/catchup.test.ts"],"mutation":{"file":"src/catchup.ts","intent":"Leave out the log line of a clean merge.","find":"log(`merged main","replace":"void (`merged main"},"status":"failed","evidence":null},
-  {"id":"ship-behind-main","task":"t3","claim":"The ship suite runs on the plan branch with the newest main merged in.","test":["node","--test","--test-name-pattern","behind main","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Leave out the mergeMain call before the suite.","find":"const merge = mergeMain(root, planId);","replace":"const merge: { state: 'current' } = { state: 'current' };"},"status":"failed","evidence":null},
-  {"id":"ship-conflict-park","task":"t3","claim":"Main that conflicts with the branch parks the ship before the suite, naming the files.","test":["node","--test","--test-name-pattern","conflict parks","test/ship.test.ts"],"mutation":{"file":"src/ship.ts","intent":"Go on to the suite after a conflict instead of returning parked.","find":"if (merge.state === 'conflict') {","replace":"if (merge.state === 'conflict' && false) {"},"status":"failed","evidence":null},
-  {"id":"run-behind-main","task":"t4","claim":"Main is merged into the plan branch before the first task of the next checkpoint.","test":["node","--test","--test-name-pattern","behind main","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave out the catchUp call at the start of a checkpoint.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-own-changes","task":"t4","claim":"The review diff of a checkpoint after a catch-up holds only the plan's own files.","test":["node","--test","--test-name-pattern","own changes","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Drop --no-merges from the git log that collects the checkpoint's paths.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-own-paths","task":"t4","claim":"ownDiff gives an empty diff and no names when the checkpoint's commits touch only the plan file.","test":["node","--test","--test-name-pattern","own paths","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Drop the early return for an empty path list, so an empty pathspec diffs the whole repo.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-catchup-parks","task":"t4","claim":"A conflict the resolve cannot fix parks the checkpoint before any of its tasks runs.","test":["node","--test","--test-name-pattern","catch up parks","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Go on with the checkpoint when catchUp returns parked instead of returning the park.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"run-answer-from-main","task":"t4","claim":"A plan that comes back after an answer is re-planned on a branch with the newest main merged in.","test":["node","--test","--test-name-pattern","answer from main","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave out the catchUp call at the start of a checkpoint.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"carry-resolve-before-ship","task":"t5","claim":"A conflict with main before the ship becomes one resolve session and the plan ships.","test":["node","--test","--test-name-pattern","resolve before ship","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Leave out the catchUp call before shipIt.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"carry-main-park","task":"t5","claim":"A failed resolve before the ship parks the plan on the question park-main.","test":["node","--test","--test-name-pattern","main park","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Go on to shipIt when catchUp returns parked instead of asking park-main.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"carry-shipped-branch","task":"t5","claim":"carry merges nothing into a branch that main already holds.","test":["node","--test","--test-name-pattern","shipped branch","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Drop the already-in-main check, so carry calls catchUp on a branch that main holds.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"run-behind-main","task":"t3","claim":"Main is merged into the plan branch before the first task of the next checkpoint.","test":["node","--test","--test-name-pattern","behind main","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave out the catchUp call at the start of a checkpoint.","find":"await catchUp({ root, planId, checkpoint: cp.id, start, seats, config, now, sleep, log });","replace":"void 0;"},"status":"failed","evidence":null},
+  {"id":"run-own-changes","task":"t3","claim":"The review diff of a checkpoint after a catch-up holds only the plan's own files.","test":["node","--test","--test-name-pattern","own changes","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Collect the checkpoint's paths from merge commits too, so main's files reach the review.","find":"--no-merges","replace":"--merges"},"status":"failed","evidence":null},
+  {"id":"run-own-paths","task":"t3","claim":"ownDiff gives an empty diff and no names when the checkpoint's commits touch only the plan file.","test":["node","--test","--test-name-pattern","own paths","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Drop the early return for an empty path list, so an empty pathspec diffs the whole repo.","find":"if (paths.length === 0) return { diff: '', names: [] };","replace":"if (paths.length === -1) return { diff: '', names: [] };"},"status":"failed","evidence":null},
+  {"id":"run-catchup-parks","task":"t3","claim":"A conflict the resolve cannot fix parks the checkpoint before any of its tasks runs.","test":["node","--test","--test-name-pattern","catch up parks","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Go on with the checkpoint when catchUp returns parked instead of returning the park.","find":"return { state: 'parked', checkpoint: cp.id, tasks: [], question, recommendation };","replace":"if (false) return { state: 'parked', checkpoint: cp.id, tasks: [], question, recommendation };"},"status":"failed","evidence":null},
+  {"id":"run-answer-from-main","task":"t3","claim":"A plan that comes back after an answer is re-planned on a branch with the newest main merged in.","test":["node","--test","--test-name-pattern","answer from main","test/run.test.ts"],"mutation":{"file":"src/run.ts","intent":"Leave out the catchUp call at the start of a checkpoint, so a re-plan after an answer runs on the old branch.","find":"await catchUp({ root, planId, checkpoint: cp.id, start, seats, config, now, sleep, log });","replace":"void 0;"},"status":"failed","evidence":null},
+  {"id":"carry-resolve-before-ship","task":"t4","claim":"A conflict with main before the ship becomes one resolve session and the plan ships.","test":["node","--test","--test-name-pattern","resolve before ship","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Leave out the catchUp call before shipIt.","find":"return shipIt(root, planId, d, ledger);","replace":"return parkedState(root, planId, d.log);"},"status":"failed","evidence":null},
+  {"id":"carry-main-park","task":"t4","claim":"A failed resolve before the ship parks the plan on the question park-main.","test":["node","--test","--test-name-pattern","main park","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Give the main park question a different id, so parkAnswers never finds it.","find":"'park-main'","replace":"'park-mian'"},"status":"failed","evidence":null},
+  {"id":"carry-shipped-branch","task":"t4","claim":"carry merges nothing into a branch that main already holds.","test":["node","--test","--test-name-pattern","shipped branch","test/start.test.ts"],"mutation":{"file":"src/cmd/start.ts","intent":"Break the is-ancestor check, so carry calls catchUp on a branch that main holds.","find":"--is-ancestor","replace":"--is-ancestor-x"},"status":"failed","evidence":null}
 ]
 ```
 
@@ -185,5 +171,5 @@ Within c1, t1 goes first, then t2 and t3 run side by side. In c2, t4 and t5 run 
 - Check that a conflict parks only after the resolve session, its marker check or its suite fails, or when there is no suite, and that the branch is then back at its HEAD from before the merge with a clean work tree.
 - Check that the reviewer never sees files that only main changed, and that an empty path list never diffs the whole repo.
 - Check that carry skips the catch-up for a branch that main already holds, so a plan waiting for its release still ships as already merged.
-- Check that every pinned line is unchanged and still occurs once in its file.
-- Hand over: `npm test` green. In the summary, name the new log lines (`merged main into ...`, `main conflicts with ...`, `resolved main into ...`, `ship <plan id> merged main ...`) and the new question id `park-main`.
+- Check that `src/ship.ts` and every pinned line are unchanged and still occur once in their files.
+- Hand over: `npm test` green. In the summary, name the new log lines (`merged main into ...`, `main conflicts with ...`, `resolved main into ...`) and the new question id `park-main`. Say plainly that the bare `selfwind ship` command does not merge main; only the factory's carry path does.
