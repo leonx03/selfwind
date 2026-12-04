@@ -1504,3 +1504,4 @@ Learned in checkpoint 7: every first proof was green a sixth time, 9 of 9 at hai
 
 - ship-parked-release, replaced by 0006-cut-off-ship: A merge that is in place ends the call only when the ledger says that the ship ran to its end, as ship-cut-off holds.
 - answer-gate, replaced by 0009-answers-on-disk: Only an answer that is the question's recommendation approves a gate, as approvals-accepted holds.
+- start-rejected, replaced by 0067-each-checkpoint-used-through: A plan that the check rejects, run with the suite of the config, is not run and goes back to the lead with the errors.
