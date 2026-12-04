@@ -53,6 +53,17 @@ test('commands doc: the file is its title, what selfwind stands for, the list ab
   assert.deepEqual(text.split('\n'), DOC);
 });
 
+test('commands doc: AGENTS.md has the paragraph on the board\'s labels right after the paragraph that starts with Four states', () => {
+  const agents = readFileSync(new URL('../AGENTS.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n').split('\n');
+  const at = agents.findIndex((line) => line.startsWith('Four states:'));
+  assert.notEqual(at, -1);
+  assert.equal(agents[at + 1], '');
+  assert.equal(
+    agents[at + 2],
+    'The board shows its fixed labels and buttons in the owner\'s language. Their translations, in `src/boardwords.ts`, are the only text in another language in the source: an exception to rule 1 that improves Time, because an owner reads a label in their own language sooner.',
+  );
+});
+
 test('commands all: every command that selfwind lists is named in the file', () => {
   const r = spawnSync(process.execPath, [BIN], { encoding: 'utf8', timeout: 120000 });
   assert.equal(r.status, 2);
