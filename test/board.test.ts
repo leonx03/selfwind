@@ -2543,7 +2543,7 @@ test('glance direction code: text between backticks becomes a code element, and 
 
 test('glance direction pills: picked options go with Yes, start it and the correction, and the picks survive a redraw', async () => {
   const r = boardRig();
-  await drawList(r, [intakeRec({ id: 'p1', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  await drawEach(r, [intakeRec({ id: 'p1', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
   const pills = () => classed(r.intakeNow.kids[0], 'opt').map((n: any) => [n.textContent, n.getAttribute('aria-pressed')]);
   const yesPosts = () => r.intakePosts.filter((p: any) => p.url === '/intake/yes');
   const press = async (label: string): Promise<void> => {
@@ -2641,7 +2641,7 @@ test('glance direction edges: a block of a wrong type is left out without a thro
 
 test('glance direction pills: a correction that the board accepts clears the picks of its record', async () => {
   const r = boardRig();
-  await drawList(r, [intakeRec({ id: 'p2', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
+  await drawEach(r, [intakeRec({ id: 'p2', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
   buttonNamed(r.intakeNow.kids[0], 'Both').listeners.click({});
   buttonNamed(r.intakeNow.kids[0], 'Correct it').listeners.click({});
   const correct = r.intakeNow.kids[0].kids.find((k: any) => k.className === 'correct');
