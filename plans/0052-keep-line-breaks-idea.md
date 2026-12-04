@@ -86,7 +86,7 @@ The thumbnails use the existing `.images` and `.images a.thumb` rules.
 
 ```json
 [
-  {"id":"c1","title":"The intake card keeps line breaks and shows screenshots as thumbnails","delivers":"A running intake card shows the idea's paragraphs on their own lines with blank-line spacing, and each pasted screenshot as a thumbnail on its own row instead of an Image line in the text.","use":["node","--test","--test-name-pattern","board intake idea","test/board.test.ts"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The intake card keeps line breaks and shows screenshots as thumbnails","delivers":"A running intake card shows the idea's paragraphs on their own lines with blank-line spacing, and each pasted screenshot as a thumbnail on its own row instead of an Image line in the text.","use":["node","--test","--test-name-pattern","board intake idea","test/board.test.ts"],"status":"done","commit":"d8c76b1b08d022e7a4dc1cb6228cb4d4568f4b43","evidence":"2026-12-04T09:07:06.599Z: 2 of 2 criteria proved. Tokens 1386802, wall clock 882 s, human touches 0. Levels: t1 haiku/high, reviewer sonnet/medium."}
 ]
 ```
 
@@ -98,8 +98,8 @@ There is one checkpoint with one task. t1 changes the CSS line and the script in
 
 ```json
 [
-  {"id":"intake-idea-breaks","task":"t1","claim":"The intake card's idea paragraph keeps its line breaks and blank lines through white-space pre-line.","test":["node","--test","--test-name-pattern","board intake idea breaks","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Drop white-space: pre-line from the .intake-idea CSS line.","find":"line-height: 1.25; white-space: pre-line; margin: 0; }","replace":"line-height: 1.25; margin: 0; }"},"status":"failed","evidence":null},
-  {"id":"intake-idea-images","task":"t1","claim":"The Image lines of an idea leave the text and show as thumbnail links to /attachment for the intake's folder.","test":["node","--test","--test-name-pattern","board intake idea images","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"In recordOf, put plain(rec.idea) in the intake-idea paragraph instead of idea.text.","find":"el('p', 'intake-idea', idea.text)","replace":"el('p', 'intake-idea', plain(rec.idea))"},"status":"failed","evidence":null}
+  {"id":"intake-idea-breaks","task":"t1","claim":"The intake card's idea paragraph keeps its line breaks and blank lines through white-space pre-line.","test":["node","--test","--test-name-pattern","board intake idea breaks","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Drop white-space: pre-line from the .intake-idea CSS line.","find":"line-height: 1.25; white-space: pre-line; margin: 0; }","replace":"line-height: 1.25; margin: 0; }"},"status":"passed","evidence":"2026-12-04T09:06:56.997Z test 201 ms, changed run exit 1"},
+  {"id":"intake-idea-images","task":"t1","claim":"The Image lines of an idea leave the text and show as thumbnail links to /attachment for the intake's folder.","test":["node","--test","--test-name-pattern","board intake idea images","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"In recordOf, put plain(rec.idea) in the intake-idea paragraph instead of idea.text.","find":"el('p', 'intake-idea', idea.text)","replace":"el('p', 'intake-idea', plain(rec.idea))"},"status":"passed","evidence":"2026-12-04T09:06:57.315Z test 156 ms, changed run exit 1"}
 ]
 ```
 
