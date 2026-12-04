@@ -35,7 +35,17 @@ test('lead replaced: the plan rules of the lead skill say that a plan which chan
   assert.ok(at > smallest && at < replan, 'the rule stands after the smallest change and before the re-plan rule');
 });
 
-test('lead open point: the lead skill says that an open point of the goal is settled from the code and asked about only when the code does not answer it', () => {
+test('lead use: the lead skill says the use command runs the program the way a user does and never the test runner', () => {
+  const lines = skill.replace(/\r\n/g, '\n').split('\n');
+  const checkpoint = '- Checkpoint: `id`, `title`, `delivers`, `use`, `status`, `commit`, `evidence`. Start it as `"open"`, `null`, `null` for status, commit and evidence. `delivers` says what works on its own once the checkpoint is done. `use` runs the program the way a user does, through its real entry point, in a temp folder with a home of its own; it never runs the test runner or a file under a test folder.';
+  const checkRule = "- An open checkpoint's `use` neither equals nor starts with the `suite` command of `selfwind.config.json`, and names no path under a `test`, `tests` or `__tests__` folder. Only a checkpoint whose tasks own nothing but files under such a folder may use the `suite` command itself.";
+  assert.equal(lines.filter((l) => l === checkpoint).length, 1, 'the Checkpoint line stands in the file exactly once');
+  assert.equal(lines.filter((l) => l === checkRule).length, 1, 'the check rule stands in the file exactly once');
+  const useLine = lines.findIndex((l) => l.startsWith('- `test` and `use` are non-empty lists'));
+  assert.ok(useLine >= 0 && lines[useLine + 1] === checkRule, 'the check rule comes right after the line about test and use');
+});
+
+test('lead open point:the lead skill says that an open point of the goal is settled from the code and asked about only when the code does not answer it', () => {
   const lines = skill.replace(/\r\n/g, '\n').split('\n');
   const line = '4. An open point that the goal names is yours to settle. Read the code first, and ask about it only when the code does not answer it and only the human can decide it. Never ask what the code answers.';
   assert.equal(lines.filter((l) => l === line).length, 1, 'the line stands in the file exactly once');
