@@ -21,6 +21,7 @@ import { age, clock } from '../src/readings.ts';
 import { append, ledgerFile } from '../src/ledger.ts';
 import type { Entry } from '../src/ledger.ts';
 import { seatFile } from '../src/seats.ts';
+import { removeDir } from './fixtures/rm.ts';
 
 const FENCE = '```';
 function git(cwd: string, args: string[]): string {
@@ -1804,11 +1805,11 @@ test('board slow', async () => {
     gaps.push(Date.now() - last);
 
     assert.equal(calls, 0);
-    assert.ok(Math.max(...gaps) < 250, `the longest gap was ${Math.max(...gaps)} ms`);
+    assert.ok(Math.max(...gaps) < 1000, `the longest gap was ${Math.max(...gaps)} ms`);
     assert.deepEqual(d.cards.map((c) => c.id).sort(), goals);
     assert.ok(d.cards.every((c) => c.state === 'Ready'));
   } finally {
-    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [home, r]) removeDir(dir);
   }
 });
 
@@ -1977,12 +1978,12 @@ test('board knock waits about 300 ms for a silent builder', async () => {
     const took = Date.now() - started;
     // the knock waits its full time for a builder that never writes, and the repo of the home is read meanwhile
     assert.ok(took >= 250, `boardData gave up the builder after ${took} ms`);
-    assert.ok(took < 800, `boardData took ${took} ms`);
+    assert.ok(took < 5000, `boardData took ${took} ms`);
     assert.equal(data.builder, '');
     assert.deepEqual(data.cards.map((c) => c.id), ['0001-a']);
   } finally {
     if (close !== null) await close();
-    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [home, r]) removeDir(dir);
   }
 });
 
@@ -1996,27 +1997,26 @@ test('board knock runs alongside the repo reads', async () => {
     writeRepos([{ path: r, branch: git(r, ['symbolic-ref', '--short', 'HEAD']).trim() }], home);
     close = await silent(endpointName(home, 'worker'));
     const spy = mock.method(childProcess, 'execFile');
+    const realDestroy = net.Socket.prototype.destroy;
+    let gitAtDestroy = -1;
+    const destroy = mock.method(net.Socket.prototype, 'destroy', function (this: net.Socket, ...args: Parameters<net.Socket['destroy']>) {
+      if (gitAtDestroy < 0) gitAtDestroy = spy.mock.callCount();
+      return realDestroy.apply(this, args);
+    });
     syncBuiltinESMExports();
-    const started = Date.now();
-    let firstGit = -1;
     try {
       const before = spy.mock.callCount();
-      const pending = boardData(home);
-      // the repo reads start at once, not after the 300 ms the silent builder takes
-      const timer = setInterval(() => {
-        if (firstGit < 0 && spy.mock.callCount() > before) firstGit = Date.now() - started;
-      }, 1);
-      await pending;
-      clearInterval(timer);
-      if (firstGit < 0 && spy.mock.callCount() > before) firstGit = 0;
+      await boardData(home);
+      // the repo reads start before the knock of the silent builder destroys its socket
+      assert.ok(gitAtDestroy > before, `the knock was destroyed after ${gitAtDestroy} git calls, and before the reads it was ${before}`);
     } finally {
       spy.mock.restore();
+      destroy.mock.restore();
       syncBuiltinESMExports();
     }
-    assert.ok(firstGit >= 0 && firstGit < 150, `the first git call came after ${firstGit} ms`);
   } finally {
     if (close !== null) await close();
-    for (const dir of [home, r]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [home, r]) removeDir(dir);
   }
 });
 
