@@ -18,18 +18,19 @@ function refuses(edit: (d: any) => void, path: string): void {
 
 const SHAPE = [
   'The direction is one JSON object. Only title and summary are required; leave out a block you have nothing for. No other key is allowed.',
-  '- "title": the idea in at most 8 words.',
+  '- "title": the idea in at most 8 words. The whole title is at most 80 characters.',
   '- "labels": {"bug": true or false, "plans": the number of plans it becomes, 1 to 9}.',
   '- "idea": the owner\'s own words, as they wrote them, with their line breaks, at most 300 characters. Cut a longer idea at a word and end it with "…".',
-  '- "summary": what changes and why, in at most two sentences.',
-  '- "beforeAfter": {"before": picture, "after": picture}, the screen or the flow now and after. A picture is {"label": text, "lanes": 1 to 4 of {"name": text, "cards": 0 to 6 of {"text": at most 40 characters, "state": "idle", "run" or "wrong", "progress": {"done": n, "total": m}, which is optional}}}.',
+  '- "summary": what changes and why, in at most 2 sentences and at most 400 characters.',
+  '- "beforeAfter": {"before": picture, "after": picture}, the screen or the flow now and after. A picture is {"label": text, "lanes": 1 to 4 of {"name": text, "cards": 0 to 6 of {"text": at most 40 characters, "state": "idle", "run" or "wrong", "progress": {"done": 0 to total, "total": 1 to 9}, which is optional}}}.',
   '- "in": what the change covers, 1 to 8 lines.',
   '- "out": what it leaves alone, each with its reason, 1 to 8 lines.',
   '- "doneWhen": what the owner runs or sees when it is done, 1 to 8 lines.',
-  '- "openPoints": what you do not know, 1 to 6 of {"question": text, "options": 2 to 4 short answers, "recommended": the index from 0 of the option you advise}.',
+  '- "openPoints": what you do not know, 1 to 6 of {"question": text, "options": 2 to 4 short answers of at most 60 characters each, "recommended": the index from 0 of the option you advise}.',
   '- "evidence": code refs such as src/status.ts:80 and commits such as commit 1a5defb, 1 to 12, each at most 80 characters.',
   '- "parts": only for an idea too big for one plan: the goals it becomes, 2 to 9 lines, in build order.',
   'Every text except idea is one line and in English, with code names in backticks.',
+  'A text is at most 300 characters, unless its own line names another limit.',
 ];
 
 const EXPECTED_TEXT = [
@@ -297,10 +298,96 @@ test('direction one line: every text but idea is refused when it holds a line br
 });
 
 test('direction idea shape: DIRECTION_SHAPE says every text but idea is one line', () => {
-  assert.equal(DIRECTION_SHAPE.length, 13);
+  assert.equal(DIRECTION_SHAPE.length, 14);
   assert.ok(DIRECTION_SHAPE.includes('- "idea": the owner\'s own words, as they wrote them, with their line breaks, at most 300 characters. Cut a longer idea at a word and end it with "…".'));
   assert.ok(DIRECTION_SHAPE.includes('Every text except idea is one line and in English, with code names in backticks.'));
   assert.ok(!DIRECTION_SHAPE.includes('Every text is one line, in English except idea, with code names in backticks.'));
+});
+
+type Seg = string | number;
+const pathOf = (segs: Seg[]): string => segs.reduce<string>(
+  (acc, s) => (typeof s === 'number' ? `${acc}[${s}]` : acc === '' ? s : `${acc}.${s}`),
+  '',
+);
+const valueAt = (root: any, segs: Seg[]): any => segs.reduce((v, s) => v[s], root);
+// A deep copy of root with the value put at segs.
+const withAt = (root: any, segs: Seg[], value: unknown): any => {
+  const copy = JSON.parse(JSON.stringify(root));
+  const parent = valueAt(copy, segs.slice(0, -1));
+  parent[segs[segs.length - 1]] = value;
+  return copy;
+};
+// Every text, number and non-empty list of a direction, by its path segments.
+function walk(v: unknown, segs: Seg[], found: Seg[][]): void {
+  if (Array.isArray(v)) {
+    if (v.length > 0) found.push(segs);
+    v.forEach((x, i) => walk(x, [...segs, i], found));
+  } else if (typeof v === 'object' && v !== null) {
+    for (const k of Object.keys(v)) walk((v as any)[k], [...segs, k], found);
+  } else found.push(segs);
+}
+
+test('shape in step: every limit the check reports stands in the shape line of its key', () => {
+  const full: any = { ...fresh(), parts: ['a', 'b'] };
+  assert.deepEqual(checkDirection(full), []);
+  const lineOf = (key: string): string => {
+    const lines = DIRECTION_SHAPE.filter((l) => l.startsWith(`- "${key}":`));
+    assert.equal(lines.length, 1, `one shape line for ${key}`);
+    return lines[0];
+  };
+  const general = DIRECTION_SHAPE.filter((l) => !l.startsWith('- "'));
+  const probe = (segs: Seg[], value: unknown): { at: string; errs: string[]; err: string } => {
+    const at = pathOf(segs);
+    const errs = checkDirection(withAt(full, segs, value));
+    const err = errs.find((e) => e.startsWith(`${at} `));
+    assert.ok(err, `expected an error at ${at}, got ${JSON.stringify(errs)}`);
+    return { at, errs, err };
+  };
+  const found: Seg[][] = [];
+  walk(full, [], found);
+  let probes = 0;
+  for (const segs of found) {
+    const at = pathOf(segs);
+    const key = at.split(/[.[]/)[0];
+    const last = segs[segs.length - 1];
+    const v = valueAt(full, segs);
+    if (Array.isArray(v)) {
+      const r = probe(segs, Array(100).fill(v[0]));
+      const m = /must have (\d+) to (\d+) items$/.exec(r.err);
+      assert.ok(m, `list error of ${at}: ${r.err}`);
+      assert.ok(lineOf(key).includes(`${m[1]} to ${m[2]}`), `${key} shape must name ${m[1]} to ${m[2]}`);
+      probes++;
+    } else if (typeof v === 'string') {
+      if (last === 'state') continue;
+      const r = probe(segs, 'a'.repeat(5000));
+      const m = /is longer than (\d+) characters$/.exec(r.err);
+      assert.ok(m, `text error of ${at}: ${r.err}`);
+      const phrase = `at most ${m[1]} characters`;
+      assert.ok(lineOf(key).includes(phrase) || general.some((l) => l.includes(phrase)), `${key} shape must name ${phrase}`);
+      probes++;
+      if (at === 'title') {
+        const w = probe(segs, Array(40).fill('a').join(' '));
+        const n = /has more than (\d+) words$/.exec(w.err);
+        assert.ok(n, `word error of title: ${w.err}`);
+        assert.ok(lineOf('title').includes(`at most ${n[1]} words`), `title shape must name ${n[1]} words`);
+        probes++;
+      }
+      if (at === 'summary') {
+        const s = probe(segs, Array(20).fill('A.').join(' '));
+        const n = /has more than (\d+) sentences$/.exec(s.err);
+        assert.ok(n, `sentence error of summary: ${s.err}`);
+        assert.ok(lineOf('summary').includes(`at most ${n[1]} sentences`), `summary shape must name ${n[1]} sentences`);
+        probes++;
+      }
+    } else if (typeof v === 'number' && last !== 'recommended') {
+      const r = probe(segs, 1000);
+      const m = /must be an integer from (.+)$/.exec(r.err);
+      assert.ok(m, `number error of ${at}: ${r.err}`);
+      assert.ok(lineOf(key).includes(m[1]), `${key} shape must name ${m[1]}`);
+      probes++;
+    }
+  }
+  assert.ok(probes > 0);
 });
 
 test('direction idea text: a multi-line idea prints as indented lines under Your idea:', () => {
