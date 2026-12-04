@@ -457,11 +457,21 @@ test('session abort: a signal that aborts while the session runs, or has aborted
   for (const early of [false, true]) {
     await inDir(async (dir) => {
       const controller = new AbortController();
+      let poll: ReturnType<typeof setInterval> | undefined;
       if (early) controller.abort();
-      else setTimeout(() => controller.abort(), 500);
+      else {
+        // The fake harness writes out.json only after it has started its child, so the abort comes after that.
+        const giveUp = Date.now() + 30000;
+        poll = setInterval(() => {
+          if (existsSync(join(dir, 'out.json')) || Date.now() >= giveUp) {
+            clearInterval(poll);
+            controller.abort();
+          }
+        }, 20);
+      }
       const started = Date.now();
-      const { value: r, pids } = await spawnLog(() => startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 20000, signal: controller.signal })));
-      assert.ok(Date.now() - started < 6000, 'the promise waited past the abort');
+      const { value: r, pids } = await spawnLog(() => startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 20000, signal: controller.signal }))).finally(() => clearInterval(poll));
+      assert.ok(Date.now() - started < 15000, 'the promise waited past the abort');
       assert.equal(r.ok, false);
       assert.equal(r.text, 'aborted');
       assert.equal(r.timedOut, false);
