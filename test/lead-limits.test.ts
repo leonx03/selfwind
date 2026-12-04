@@ -97,3 +97,15 @@ test('board image lead skill: the section Images stands just before Plan rules w
   assert.equal(lines[images + 2], 'A line `Image: <full path>` in the goal, a reply or an answer names a screenshot the owner pasted. Read that file with Read before you plan. A builder reads only its brief: copy the `Image: ` line of each image a task needs into that task\'s `### <task id>` section. Never copy an image into the repo.');
   assert.equal(lines[images + 3], '', 'an empty line comes before Plan rules');
 });
+
+test('lead rules: the lead skill names the field rules of a task, its record of rule and test, and that each rule names the one test that holds it', () => {
+  const lines = skill.replace(/\r\n/g, '\n').split('\n');
+  const want = [
+    "- Task: `id`, `checkpoint`, `title`, `owns`, `waits`, `why`, `rules`. `owns` is a list of files the task alone may change. `waits` is a list of task ids, empty when none. `rules` lists every rule of the task, each a record with exactly `rule`, one sentence, and `test`, the full name of the one test that fails when that rule is broken, in a test file the task owns. Give each task a `### <task id>` section with its signatures and the facts a builder needs, and no rule that `rules` does not list. A sentence a task writes into a documentation file is no rule.",
+    "- Every checkpoint has a task; every task owns a file and has a criterion. Every task has a non-empty `rules`, each rule names a test, and no two rules of one task name the same test.",
+    "- Each criterion names one test and one intent that the test would catch, and each rule names the one test that holds it.",
+  ];
+  for (const line of want) {
+    assert.equal(lines.filter((l) => l === line).length, 1, `the line stands in the file exactly once: ${line}`);
+  }
+});
