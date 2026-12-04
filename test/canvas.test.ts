@@ -66,6 +66,36 @@ test('canvas behind: one commit after the last publish gives the state', async (
   }
 });
 
+test('canvas behind: a base in canvas.json must be 4 to 64 hex characters', async () => {
+  const root = repo();
+  try {
+    put(root, 'DESIGN.md', `Canvas: ${LINK}\n`);
+    put(root, 'design/project/Board.dc.html', 'v1');
+    const first = commit(root, 'first');
+    put(root, 'design/project/Board.dc.html', 'v2');
+    const second = commit(root, 'second');
+    put(root, 'design/project/Board.dc.html', 'v3');
+    const third = commit(root, 'third');
+    const fallback = { link: LINK, base: first, head: third, commits: 2, artboards: ['Board.dc.html'] };
+    const read = (text: string): Promise<unknown> => {
+      put(root, '.selfwind/canvas.json', `{"commit":"${text}"}`);
+      return canvasBehind(root, 'HEAD');
+    };
+
+    // too short or too long: the file is ignored, so the base is the commit that last changed DESIGN.md
+    assert.deepEqual(await read('abc'), fallback);
+    assert.deepEqual(await read('a'.repeat(65)), fallback);
+
+    // in range: the file's commit is the base
+    assert.deepEqual(await read(second), { link: LINK, base: second, head: third, commits: 1, artboards: ['Board.dc.html'] });
+    assert.deepEqual(await read(second.slice(0, 4)), { link: LINK, base: second.slice(0, 4), head: third, commits: 1, artboards: ['Board.dc.html'] });
+    // 64 hex characters are in range, so git is asked about that base; no such commit makes git fail, so null
+    assert.equal(await read('0'.repeat(64)), null);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test('canvas quiet: no canvas state without a design change', async () => {
   // a later commit that changes only src/x.ts
   const a = repo();
@@ -112,7 +142,9 @@ test('canvas quiet: no canvas state without a design change', async () => {
     commit(d, 'first');
     put(d, 'DESIGN.md', `Canvas: ${LINK}\n`);
     put(d, 'design/project/Board.dc.html', 'v2');
-    commit(d, 'second');
+    run(d, ['add', 'design']);
+    run(d, ['commit', '-m', 'second']);
+    assert.equal(run(d, ['ls-files', 'DESIGN.md']), '');
     assert.equal(await canvasBehind(d, 'HEAD'), null);
   } finally {
     cleanup(d);
