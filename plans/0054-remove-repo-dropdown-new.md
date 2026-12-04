@@ -6,7 +6,7 @@ The New goal form on the board has a plain repo dropdown, `<select name="repo">`
 
 ## Read first
 
-- `src/board.ts`: the script lines `var intakeSelect = intakeForm.querySelector('select');` (about line 519), `var repoList = [];` (535), `function fillRepos` (847), `listIntakes` (1225, which calls `fillRepos` while the form is hidden), the submit handler of `intakeForm` (1251, which posts `repo: intakeSelect.value`), and the form markup in `pageHtml` (1392–1394, with the `<select name="repo" aria-label="Repo"></select>` line).
+- `src/board.ts`: the script lines `var intakeSelect = intakeForm.querySelector('select');` (about line 519), `var repoList = [];` (535), `function fillRepos` (847), `listIntakes` (1225, which calls `fillRepos` while the form is hidden), the submit handler of `intakeForm` (1251, which posts `repo: intakeSelect.value`), and the form markup in `pageHtml` (1392–1394, with the `<select name="repo" aria-label="Repo"></select>` line). The markup array is joined with `'\n'` (line 1439).
 - `src/board.ts` repo tabs: the tab links are `/` for All repos and `/?repo=<encodeURIComponent(path)>` for one repo. `/events` already reads `location.search`.
 - `test/board.test.ts`: `boardRig` (line 387) with `intakeSelect` (440, 444, 566) and the context's `location: { search: '' }` (532). The tests `board new goal` (1015), `board intake script` (1047, whose first part checks the picker and whose submit sets `r.intakeSelect.value`) and `board image new goal` (2351, which sets `r.intakeSelect.value`).
 
@@ -28,11 +28,11 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 
 `src/board.ts`:
 
-- In `pageHtml`, remove the line `'<select name="repo" aria-label="Repo"></select>',`. The form keeps, in this order: the `New goal` title, the hint label, the textarea, the thumbs, `Show the direction`, `Cancel` and the `p.refused`.
+- In `pageHtml`, remove the line `'<select name="repo" aria-label="Repo"></select>',`. Leave the label line and the textarea line as two separate array entries, so the joined page holds `</label>\n<textarea id="intake-idea"` (the label line ends in `</label>`, the join adds one `\n`, and the textarea line starts with `<textarea id="intake-idea"`). The form keeps, in this order: the `New goal` title, the hint label, the textarea, the thumbs, `Show the direction`, `Cancel` and the `p.refused`.
 - In the script, remove `var intakeSelect = …`, the whole `function fillRepos(repos) { … }`, and the line `if (intakeForm.hidden) fillRepos(reply.repos);` in `listIntakes`. `repoList = reply.repos;` stays, because `nameOf` and the new rule below read it.
 - Add one script function, `goalRepo()`, that returns the repo to post:
   - It reads `location.search` each time it is called, when the form is sent, not when the page loads.
-  - When the search has a `repo` parameter (match `/[?&]repo=([^&]*)/`), it returns that value through `decodeURIComponent`. If the value does not decode, it returns the raw value, and the daemon refuses it with its reason.
+  - When the search has a `repo` parameter (match `/[?&]repo=([^&]*)/`), it returns that value through `decodeURIComponent`. An empty value (`?repo=`) is still a present parameter: it returns `''`, never the first listed repo. If the value does not decode (`decodeURIComponent` throws), it returns the raw value, and the daemon refuses it with its reason.
   - When there is no `repo` parameter (the All repos tab), it returns `repoList[0].path` if `repoList` has an entry, and `''` otherwise. The daemon refuses `''` and the form shows that reason as it does today.
   - Do not use `URLSearchParams`: the test rig runs the script in a `vm` context that does not have it.
 - The submit handler posts `{ repo: goalRepo(), idea: intakeIdea.value, images: … }`. Nothing else in it changes.
@@ -40,13 +40,17 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 `test/board.test.ts`:
 
 - In `boardRig`, remove `intakeSelect`, its `select` entry in `intakeForm.querySelector`, and its key in the returned object. A test sets the tab through `r.run.location.search`.
-- `board new goal`: drop the `<select …>` part from the list. Assert that the page holds no `<select` at all, and that the hint label's `</label>` is followed directly by `<textarea id="intake-idea"`.
+- `board new goal`: drop the `<select …>` part from the list. Assert that the page holds no `<select` at all, and that the page contains the exact string `</label>\n<textarea id="intake-idea"`, so the hint label is followed by the idea field with only the join's line break between them.
 - `board intake script`: drop the opening part that checks the picker (`r.intakeSelect.kids …`). Before the first submit, set `r.run.location.search = '?repo=' + encodeURIComponent('C:\\r')`. Keep the `deepEqual` on `{ repo: 'C:\\r', idea: 'a thing' }`.
 - `board image new goal`: replace `r.intakeSelect.value = 'C:\r'` with `r.run.location.search = '?repo=' + encodeURIComponent('C:\r')`. Keep the expected bodies.
 - New test `board goal repo tab`:
   - Set `/intake/list` to repos `[{ path: 'C:\\first', name: 'first' }, { path: 'C:\\r', name: 'r' }]` and call `listIntakes`.
   - With `location.search = '?repo=' + encodeURIComponent('C:\\r')`, a submit posts `repo: 'C:\\r'`. This shows the open tab wins over the first repo in the list.
   - Then with `location.search = '?repo=%2Fr%2Fbeta'`, the next submit posts `repo: '/r/beta'`.
+- New test `board goal repo empty`:
+  - With the list `[{ path: 'C:\\first', name: 'first' }]` loaded through `listIntakes` and `location.search = '?repo='`, a submit posts `repo: ''`, not `'C:\\first'`.
+- New test `board goal repo raw`:
+  - With the list `[{ path: 'C:\\first', name: 'first' }]` loaded through `listIntakes` and `location.search = '?repo=100%'` (a value `decodeURIComponent` throws on), a submit posts `repo: '100%'`, and the submit does not throw.
 - New test `board goal repo all`:
   - With `location.search = ''` and the list `[{ path: 'C:\\a', name: 'a' }, { path: 'C:\\b', name: 'b' }]` loaded through `listIntakes`, a submit posts `repo: 'C:\\a'`.
   - With an empty repo list loaded, a submit posts `repo: ''`. When the reply is `{ ok: false, reason: 'not a listed repo: ' }`, the form shows that reason.
@@ -70,7 +74,7 @@ There is one checkpoint with one task. The form markup, the submit script, the t
 
 Nothing changes on the server: `/intake/new` already takes a repo path and refuses an unlisted or empty one with a reason, and the form already shows that reason. The repo tabs already set `?repo=<path>` in the URL, and All repos links to `/`. So the page only has to read the URL when the form is sent.
 
-The `use` command runs the two new tests through the page script as the board serves it. This plan names no manual action.
+The `use` command runs the four new tests through the page script as the board serves it. This plan names no manual action.
 
 ## The proof
 
@@ -78,6 +82,8 @@ The `use` command runs the two new tests through the page script as the board se
 [
   {"id":"goal-form-no-select","task":"t1","claim":"The New goal form holds no repo dropdown: the hint label is followed directly by the idea field.","test":["node","--test","--test-name-pattern","board new goal","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Put the line '<select name=\"repo\" aria-label=\"Repo\"></select>', back into the form markup.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"goal-repo-tab","task":"t1","claim":"A goal sent while a repo tab is open is posted to /intake/new with that tab's repo from the URL, not the first listed repo.","test":["node","--test","--test-name-pattern","board goal repo tab","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make goalRepo ignore the repo parameter of the URL and always return the first listed repo.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"goal-repo-empty","task":"t1","claim":"A goal sent with an empty repo parameter in the URL is posted with an empty repo, not the first listed repo.","test":["node","--test","--test-name-pattern","board goal repo empty","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make goalRepo treat an empty repo parameter as missing, so it returns the first listed repo.","find":"","replace":""},"status":"failed","evidence":null},
+  {"id":"goal-repo-raw","task":"t1","claim":"A goal sent with a repo parameter that does not decode is posted with the raw parameter value.","test":["node","--test","--test-name-pattern","board goal repo raw","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make goalRepo return '' instead of the raw value when decodeURIComponent throws.","find":"","replace":""},"status":"failed","evidence":null},
   {"id":"goal-repo-all","task":"t1","claim":"A goal sent from the All repos tab is posted to /intake/new with the first listed repo.","test":["node","--test","--test-name-pattern","board goal repo all","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make goalRepo return '' instead of the first listed repo when the URL has no repo parameter.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
