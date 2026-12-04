@@ -12,13 +12,16 @@ The rule "the newest merge must be a ship, otherwise nothing is reverted" stays 
 
 - `src/heal.ts`: `lastShip` (line 54), `revertShip` (line 74), and `heal`, which fixes `sha` at line 136 and uses `lastShip` / `revertShip` at lines 156 and 162.
 - `test/heal.test.ts`: the helpers `makeRepo`, `ship`, `sh`, `head`, `scriptFile`, `outFile`, `cfg`, `read`, `ledgerFile`, and the existing heal, revert, flaky and lastShip tests. They must all still pass unchanged.
-- Pinned lines: none. No criterion of an older plan pins a line this plan changes.
+- `plans/0001-the-loop.md`: `revertShip` is specified at its line 873 and 893, and `heal` calls it at its line 907.
+- Pinned lines:
+  - `const rv = revertShip(root, detail, now());` in `src/heal.ts`, pinned by `heal-revert` of `0001-the-loop` (`plans/0001-the-loop.md`, criteria list). This plan changes that line to `const rv = revertShip(root, detail, now(), sha);`. The line must stand exactly once in `src/heal.ts`.
+  - `plans/0041-bug-one-red-suite-run-reverts-or-stops-a.md` and `plans/0061-skip-the-second-suite-run-after-a-ship.md` quote the same line in their text. Their criteria are not known to pin it; the reviewer confirms that no criterion of theirs does.
 
 ## Tasks
 
 ```json
 [
-  {"id":"t1","checkpoint":"c1","title":"lastShip and revertShip search from the sha heal tested","owns":["src/heal.ts","test/heal.test.ts"],"waits":[],"why":"The bug sits in one function and its two callers in heal; the tests that pin it live with the other heal tests."}
+  {"id":"t1","checkpoint":"c1","title":"lastShip and revertShip search from the sha heal tested","owns":["src/heal.ts","test/heal.test.ts","plans/0001-the-loop.md"],"waits":[],"why":"The bug sits in one function and its two callers in heal; the tests that pin it live with the other heal tests. The pinned line of 0001 changes here, so its plan file is owned here too and gets its Replaced entry in the same commit."}
 ]
 ```
 
@@ -35,8 +38,9 @@ Rules:
 - Leave the subject check (`SHIP`) and the `Plan:` line parsing as they are. A newest merge that is no ship still returns null.
 - The "reverted since" check still reads `${merge}..HEAD`, where HEAD is the current main. A revert that landed after the tested sha also counts.
 - `revertShip` passes `from` to `lastShip`. Then it runs `git revert -m 1 --no-edit <merge>` on the current checked-out main, as today, even when commits came after the merge. When the revert fails, keep today's `revert --abort` and the `revert failed: …` error. Reopen, drop the worktree, delete the branch and push as today.
-- In `heal`, pass `sha` (the commit the suite ran on) to `revertShip(root, detail, now(), sha)` and to `lastShip(root, sha)` in the flaky ledger line.
+- In `heal`, the line is exactly `const rv = revertShip(root, detail, now(), sha);`, and the flaky ledger line calls `lastShip(root, sha)`. Do not add a local `revertShip` that shadows the export, and do not add an alias for `sha`. The old line `const rv = revertShip(root, detail, now());` must be gone from `src/heal.ts`.
 - Don't change `release`. It calls `revertShip` without `from`.
+- In `plans/0001-the-loop.md`, append to `## Replaced` (the last section of that file) this line: `- heal-revert, replaced by 0064: heal calls revertShip(root, detail, now(), sha) with the sha it ran the suite on, so the pinned line is const rv = revertShip(root, detail, now(), sha);`. Change nothing else in that file.
 
 Add three tests to `test/heal.test.ts`. Keep every existing test unchanged and passing. Clean up repos, counter files and scripts in `finally`, as the other tests do.
 
@@ -83,7 +87,7 @@ When the "reverted since" check reads `${merge}..${from}` instead of `${merge}..
 
 ## How it runs
 
-One checkpoint with one task. t1 changes `src/heal.ts` and adds the three tests to `test/heal.test.ts` in the same commit. The driver runs each criterion, applies its mutation to confirm its test turns red, and then runs `npm test` before it ships. Nothing here needs the human.
+One checkpoint with one task. t1 changes `src/heal.ts`, adds the three tests to `test/heal.test.ts`, and appends the Replaced line to `plans/0001-the-loop.md`, all in the same commit. The driver runs each criterion, applies its mutation to confirm its test turns red, and then runs `npm test` before it ships. Nothing here needs the human.
 
 ## The proof
 
@@ -98,7 +102,9 @@ One checkpoint with one task. t1 changes `src/heal.ts` and adds the three tests 
 ## Review and hand over
 
 - Check that the reviewer sees `lastShip` start its search from the tested sha, while the "reverted since" check still reads up to the current `HEAD`.
-- Check that `heal` passes `sha` both to `revertShip` and to `lastShip` in the flaky ledger line.
+- Check that `heal` calls `revertShip(root, detail, now(), sha)` exactly, with no shadowing local function and no alias, and that `lastShip(root, sha)` is used in the flaky ledger line.
+- Check that `plans/0001-the-loop.md` gained only the Replaced line for `heal-revert`, and that the pinned line `const rv = revertShip(root, detail, now());` no longer stands in `src/heal.ts`.
 - Check that `release` still calls `revertShip` without `from`, and that every existing test in `test/heal.test.ts` passes unchanged.
+- Check that no criterion of `0041` or `0061` pins the old heal line. Both plans quote it, and this plan did not read their criteria in full.
 - `npm test` passes. A red run caused by EPERM on a temp folder belongs to plan 0062 and is no reason to change this plan.
 - In the hand-over, record that a hand merge as the newest merge of the tested sha still gives "no ship to revert" by design.
