@@ -512,7 +512,7 @@ function postTo(port: number, path: string, headers: Record<string, string>, bod
   return raw(port, 'POST', path, { ...headers, 'content-length': String(Buffer.byteLength(body)) }, body);
 }
 
-const INTAKE_ROUTES = ['list', 'new', 'yes', 'cancel'] as const;
+const INTAKE_ROUTES = ['list', 'new', 'yes', 'cancel', 'retry'] as const;
 
 test('server intake routes: a post from the board page reaches the intake handler with its action and body, and refreshes the open pages on new, yes and cancel but not on list', async () => {
   let text = 'before';
@@ -915,6 +915,30 @@ test('board image route: GET /attachment hands repo, id and name to its handler 
     assert.equal(post.status, 405);
     assert.equal(seen.length, 1);
   } finally {
+    await board.close();
+  }
+});
+
+test('server intake retry: a post to /intake/retry from the board page reaches the intake handler with the action retry and its body, and refreshes the open pages', async () => {
+  let text = 'before';
+  const calls: Array<[string, unknown]> = [];
+  const board = await startBoard({
+    port: 0, debounceMs: 50, page: (token) => token,
+    fragment: async () => text,
+    intake: async (action, body) => { calls.push([action, body]); return { ok: true }; },
+  });
+  const port = Number(new URL(board.url).port);
+  let s: Opened | undefined;
+  try {
+    s = await openStream(`${board.url}events`);
+    assert.equal(await s.next(3000), 'before');
+    text = 'after-retry';
+    const res = await postTo(port, '/intake/retry', good(port, board.token), '{"id":"f1"}');
+    assert.equal(res.status, 200);
+    assert.deepEqual(calls[0], ['retry', { id: 'f1' }]);
+    assert.equal(await s.next(3000), 'after-retry');
+  } finally {
+    s?.abort();
     await board.close();
   }
 });

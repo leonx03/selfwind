@@ -21,7 +21,7 @@ import { readRepos, sameRepo } from './repos.ts';
 import { limitLine, loadSeats, pickModel, seatFile } from './seats.ts';
 import type { Seat } from './seats.ts';
 
-export type IntakeAction = 'list' | 'new' | 'yes' | 'cancel';
+export type IntakeAction = 'list' | 'new' | 'yes' | 'cancel' | 'retry';
 export type IntakeState = 'running' | 'waiting' | 'writing' | 'started' | 'failed';
 export interface Intake { id: string; repo: string; idea: string; state: IntakeState; direction: string | null; answer: string | null; choices?: Choice[]; plans: string[]; error: string | null; at: number }
 export interface IntakeRepo { path: string; name: string }
@@ -464,6 +464,23 @@ export async function boardIntake(home: string, action: IntakeAction, body: unkn
       });
       if (!found) throw new Refusal(`no intake ${f.id}`);
       return { ok: true, removed: f.id };
+    }
+    if (action === 'retry') {
+      const f = strings(body, ['id']);
+      const d = intakeDeps(home, deps);
+      const rec = readIntakes(home).find((x) => x.id === f.id);
+      if (rec === undefined) throw new Refusal(`no intake ${f.id}`);
+      if (rec.state !== 'failed') throw new Refusal(`the intake ${f.id} has not failed`);
+      if (rec.plans.length > 0) throw new Refusal(`the intake ${f.id} already started ${rec.plans.join(', ')}`);
+      const listed = readRepos(home).find((r) => sameRepo(r.path, rec.repo));
+      if (listed === undefined) throw new Refusal(`not a listed repo: ${rec.repo}`);
+      configOf(listed.path);
+      const next = patchRecord(home, rec.id, {
+        state: 'running', direction: null, answer: null, choices: [], error: null, at: d.now(),
+      });
+      if (next === null) throw new Refusal(`no intake ${f.id}`);
+      background(d, listed.path, next.id, () => direction(home, listed.path, next.id, next.idea, d));
+      return { ok: true, intake: next };
     }
     throw new Refusal(`unknown action: ${String(action)}`);
   } catch (e) {

@@ -815,3 +815,75 @@ test('intake json old record: a record with a markdown direction and no choices 
     assert.deepEqual(readIntakes(home)[0].choices, []);
   });
 });
+
+test('intake retry: a failed record is answered at once as running with its error, direction, answer and choices cleared and a new at, and one direction session then leaves it waiting with the stored idea and its Image line', async () => {
+  await withHome(async (home, root) => {
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(intakeFile(home), JSON.stringify([record('f1', {
+      repo: root, state: 'failed', direction: EXAMPLE_JSON, answer: 'yes', choices: [{ question: 'q', option: 'o' }],
+      idea: 'Add a thing\nImage: /x/a.png', error: 'boom', at: 5,
+    })]));
+    const gate = deferred();
+    const s = scripted([async () => { await gate.promise; return reply(VALID); }]);
+    const { d } = rig(s.start, { now: () => 2000 });
+    const res = await boardIntake(home, 'retry', { id: 'f1' }, d);
+    assert.equal(res.ok, true);
+    const made = (res as { ok: true; intake: Intake }).intake;
+    assert.deepEqual(
+      [made.id, made.state, made.error, made.direction, made.answer, made.choices, made.at],
+      ['f1', 'running', null, null, null, [], 2000],
+    );
+    assert.deepEqual(readIntakes(home)[0], made);
+    gate.open();
+    await intakesIdle();
+    assert.equal(s.calls.length, 1);
+    assert.ok(s.calls[0].prompt.includes('Add a thing\nImage: /x/a.png'));
+    assert.equal(readIntakes(home)[0].state, 'waiting');
+    assert.equal(readIntakes(home)[0].direction, EXAMPLE_JSON);
+  });
+});
+
+test('intake retry refuses: a retry of a waiting, running or planned record, an unknown id, a bad body, an unlisted repo or a broken config is refused and leaves intake.json unchanged with no session', async () => {
+  await withHome(async (home, root) => {
+    const file = intakeFile(home);
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(file, JSON.stringify([
+      record('w1', { repo: root, state: 'waiting', direction: 'd' }),
+      record('r1', { repo: root, state: 'running' }),
+      record('p1', { repo: root, state: 'failed', plans: ['0001-a'], error: 'x' }),
+      record('f1', { repo: root, state: 'failed', error: 'x', direction: EXAMPLE_JSON, idea: 'Add a thing' }),
+    ], null, 2));
+    const before = readFileSync(file, 'utf8');
+    const s = scripted([]);
+    const { d } = rig(s.start);
+    const cases: Array<[unknown, RegExp]> = [
+      [{ id: 'w1' }, /the intake w1 has not failed/],
+      [{ id: 'r1' }, /the intake r1 has not failed/],
+      [{ id: 'p1' }, /the intake p1 already started 0001-a/],
+      [{ id: 'nope' }, /no intake nope/],
+      [{ id: 'f1', extra: 1 }, /unknown key: extra/],
+      [{}, /id is missing/],
+      [{ id: 7 }, /id must be a string/],
+      [null, /not a JSON object/],
+    ];
+    for (const [body, reason] of cases) {
+      const res = await boardIntake(home, 'retry', body, d);
+      assert.equal(res.ok, false, `retry ${JSON.stringify(body)} should be refused`);
+      assert.match((res as { reason: string }).reason, reason);
+      assert.equal(readFileSync(file, 'utf8'), before);
+    }
+    assert.equal(s.calls.length, 0);
+
+    writeRepos([], home);
+    const unlisted = await boardIntake(home, 'retry', { id: 'f1' }, d);
+    assert.deepEqual(unlisted, { ok: false, reason: `not a listed repo: ${root}` });
+    assert.equal(readFileSync(file, 'utf8'), before);
+    writeRepos([{ path: root, branch: 'other' }], home);
+
+    writeFileSync(join(root, 'selfwind.config.json'), '{');
+    const badConfig = await boardIntake(home, 'retry', { id: 'f1' }, d);
+    assert.deepEqual(badConfig, { ok: false, reason: 'config is not valid JSON' });
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.equal(s.calls.length, 0);
+  });
+});
