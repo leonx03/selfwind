@@ -515,3 +515,4 @@ The driver runs the proof and the whole suite, and ships. After the ship, the ow
 ## Replaced
 
 - board-new-goal, replaced by 0042-bug-the-board-page-does-not-follow-the: The + New goal button sits in the header row after the daemon pill, as <button type="button" id="new-goal" class="new-goal">+ New goal</button>, yellow with a coral shadow.
+- board-new-goal, replaced by 0054-remove-repo-dropdown-new: The New goal panel holds the hint, the idea field, Show the direction and Cancel with no repo picker, and a goal goes to the repo of the open tab, or to the first listed repo on All repos.

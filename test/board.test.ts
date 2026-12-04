@@ -437,11 +437,10 @@ function boardRig(): any {
   intakeSection.hidden = true;
   const intakeForm = fakeNode();
   intakeForm.hidden = true;
-  const intakeSelect = domNode();
   const intakeIdea = fakeNode();
   const intakeRefused = fakeNode();
   intakeRefused.hidden = true;
-  intakeForm.querySelector = (sel: string) => ({ select: intakeSelect, textarea: intakeIdea, '.refused': intakeRefused } as Record<string, unknown>)[sel] ?? null;
+  intakeForm.querySelector = (sel: string) => ({ textarea: intakeIdea, '.refused': intakeRefused } as Record<string, unknown>)[sel] ?? null;
   const intakeCancel = fakeNode();
   const intakeList = domNode();
   const intakeThumbs = domNode();
@@ -563,7 +562,7 @@ function boardRig(): any {
   return {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, planForms, plans, heldPlans, timers,
-    newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, intakeThumbs, timeouts,
+    newGoal, intakeSection, intakeForm, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, intakeThumbs, timeouts,
     page: pageEl, tabBoard, tabIntake, intakeCount, intakeYes, intakeView, intakeNow, intakeWaitingCount, intakeFailed,
     attachSection, attachStep, attachStepNodes, attachPath, attachCheck, attachCancel, attachRefused1, attachHead, attachFound,
     attachSuite, attachNext, attachBack2, attachRefused2, attachGo, attachBack3, attachRefused3, attachPosts,
@@ -1023,7 +1022,6 @@ test('board new goal', () => {
   const form = page.indexOf('<form id="intake-form" hidden>');
   assert.ok(form > section && form < view);
   for (const part of [
-    '<select name="repo" aria-label="Repo"></select>',
     '<textarea id="intake-idea" name="idea" rows="4"></textarea>',
     '<button type="submit" class="send">Show the direction</button>',
     '<button type="button" id="intake-cancel" class="reply">Cancel</button>',
@@ -1031,6 +1029,8 @@ test('board new goal', () => {
     '<div id="intake-list"></div>',
   ]) assert.ok(page.includes(part), part);
   assert.ok(page.includes('<form id="intake-form" hidden><h2 class="panel-title">New goal</h2><label class="hint" for="intake-idea">Your idea or the bug, in a few words.</label>'));
+  assert.equal(page.includes('<select'), false);
+  assert.ok(page.includes('</label>\n<textarea id="intake-idea"'));
   assert.ok(page.indexOf('<label class="hint" for="intake-idea">') < page.indexOf('<textarea id="intake-idea"'));
   assert.ok(page.indexOf('<p class="refused" role="alert" hidden></p>') < page.indexOf('</form>'));
   const intakeView = page.indexOf('<section id="intake-view" class="intake-view" aria-label="Intake" hidden>');
@@ -1049,13 +1049,9 @@ test('board intake script', async () => {
   const posted = (url: string) => r.intakePosts.filter((p: any) => p.url === url);
   const btn = (box: any, label: string) => box.kids.find((k: any) => k.tag === 'button' && k.textContent === label);
 
-  // The repo list fills the picker while the form is hidden.
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [] };
   r.run.listIntakes();
   await settle();
-  assert.equal(r.intakeSelect.kids.length, 1);
-  assert.equal(r.intakeSelect.kids[0].value, 'C:\\r');
-  assert.equal(r.intakeSelect.kids[0].textContent, 'r');
   assert.equal(r.intakeSection.hidden, true);
 
   // + New goal shows the form and the section; Cancel hides the form, clears the idea and posts nothing.
@@ -1072,7 +1068,7 @@ test('board intake script', async () => {
 
   // Show the direction posts the repo and the idea with the token; a refusal shows its reason in the form.
   r.newGoal.listeners.click({});
-  r.intakeSelect.value = 'C:\\r';
+  r.run.location.search = '?repo=' + encodeURIComponent('C:\\r');
   r.intakeIdea.value = 'a thing';
   r.state.intake['/intake/new'] = { ok: false, reason: 'not a listed repo: x' };
   const refusedSubmit = fakeEvent({});
@@ -2348,10 +2344,84 @@ test('board image paste: selecting another card or closing the panel clears the 
   assert.equal(rig.replyThumbs.hidden, true);
 });
 
+test('board goal repo tab: a goal goes to the open repo tab, not the first listed repo', async () => {
+  const r = boardRig();
+  const sent = () => r.intakePosts.filter((p: any) => p.url === '/intake/new');
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\first', name: 'first' }, { path: 'C:\\r', name: 'r' }], intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  r.state.intake['/intake/new'] = { ok: true, intake: intakeRec({ id: 'a1' }) };
+
+  r.run.location.search = '?repo=' + encodeURIComponent('C:\\r');
+  r.intakeIdea.value = 'a thing';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  assert.equal(JSON.parse(sent()[0].init.body).repo, 'C:\\r');
+
+  r.run.location.search = '?repo=%2Fr%2Fbeta';
+  r.intakeIdea.value = 'b thing';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  assert.equal(JSON.parse(sent()[1].init.body).repo, '/r/beta');
+});
+
+test('board goal repo empty: an empty repo parameter posts an empty repo, not the first listed repo', async () => {
+  const r = boardRig();
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\first', name: 'first' }], intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  r.state.intake['/intake/new'] = { ok: false, reason: 'not a listed repo: ' };
+  r.run.location.search = '?repo=';
+  r.intakeIdea.value = 'a thing';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const sent = r.intakePosts.filter((p: any) => p.url === '/intake/new');
+  assert.equal(JSON.parse(sent[0].init.body).repo, '');
+});
+
+test('board goal repo raw: a repo parameter that does not decode is posted raw and does not throw', async () => {
+  const r = boardRig();
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\first', name: 'first' }], intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  r.state.intake['/intake/new'] = { ok: false, reason: 'not a listed repo: 100%' };
+  r.run.location.search = '?repo=100%';
+  r.intakeIdea.value = 'a thing';
+  assert.doesNotThrow(() => r.intakeForm.listeners.submit(fakeEvent({})));
+  await settle();
+  const sent = r.intakePosts.filter((p: any) => p.url === '/intake/new');
+  assert.equal(JSON.parse(sent[0].init.body).repo, '100%');
+});
+
+test('board goal repo all: on All repos a goal goes to the first listed repo, or an empty repo when none is listed', async () => {
+  const r = boardRig();
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\a', name: 'a' }, { path: 'C:\\b', name: 'b' }], intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  r.state.intake['/intake/new'] = { ok: true, intake: intakeRec({ id: 'a1' }) };
+  r.run.location.search = '';
+  r.intakeIdea.value = 'a thing';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const sent = () => r.intakePosts.filter((p: any) => p.url === '/intake/new');
+  assert.equal(JSON.parse(sent()[0].init.body).repo, 'C:\\a');
+
+  r.state.intake['/intake/list'] = { ok: true, repos: [], intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  r.state.intake['/intake/new'] = { ok: false, reason: 'not a listed repo: ' };
+  r.intakeIdea.value = 'b thing';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  assert.equal(JSON.parse(sent()[1].init.body).repo, '');
+  assert.equal(r.intakeRefused.textContent, 'not a listed repo: ');
+  assert.equal(r.intakeRefused.hidden, false);
+});
+
 test('board image new goal: a pasted png in the New goal text shows a thumbnail and is posted to /intake/new as type and data, an ok reply clears it so the next post has no images, and Cancel clears it', async () => {
   const r = boardRig();
   r.newGoal.listeners.click({});
-  r.intakeSelect.value = 'C:\r';
+  r.run.location.search = '?repo=' + encodeURIComponent('C:\r');
   r.intakeIdea.value = 'a thing';
   assert.equal(r.intakeThumbs.hidden, true);
 
