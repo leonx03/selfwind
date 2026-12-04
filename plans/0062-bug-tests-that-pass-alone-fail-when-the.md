@@ -79,11 +79,12 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - Keep the lower limit `took >= 250`. A timer never fires early, so load cannot break it.
   - Raise the upper limit from 800 to 5000 ms. Only a knock that hangs misses that.
 - `board knock runs alongside the repo reads`:
-  - Replace the millisecond check with an order of events. Spy on `childProcess.execFile` as now, and also spy on `net.Socket.prototype.destroy` with `mock.method`, with no implementation so the real one still runs.
-  - `knock` destroys its socket when it settles. Record the call count of each spy in the order the calls come, for example with one shared counter that each spy implementation increments and calls the original, or by comparing `spy.mock.calls` order through a shared sequence.
-  - Assert that the first `execFile` call came before the first `destroy` call.
+  - Replace the millisecond check with an order of events. `knock` in `src/endpoint.ts` calls `socket.destroy()` when it settles, and the repo reads call `childProcess.execFile`.
+  - Keep the `execFile` spy exactly as it is now: `mock.method(childProcess, 'execFile')` with no implementation, and `const before = spy.mock.callCount()` taken just before `boardData(home)`.
+  - Add a second spy on `net.Socket.prototype.destroy`, and this one has an implementation. Before you mock it, keep the real method in `const realDestroy = net.Socket.prototype.destroy`. The implementation is a plain `function` (not an arrow, so `this` is the socket). On its first call only, it stores `spy.mock.callCount()` (the `execFile` count) in a variable `gitAtDestroy` that starts as `-1`. On every call it returns `realDestroy.apply(this, args)`.
+  - After `await boardData(home)`, assert `gitAtDestroy > before`, with a message that gives both numbers. So the first git call came before the knock's socket was destroyed.
   - Restore both spies in `finally`, then call `syncBuiltinESMExports()`.
-  - Drop `firstGit < 150` and the `setInterval` poller.
+  - Drop `started`, `firstGit`, the `setInterval` poller and the `firstGit < 150` check.
 - `src/board.ts` does not change.
 
 ### t3
@@ -107,7 +108,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - In the not-early case, replace `setTimeout(() => controller.abort(), 500)` with an abort that comes once `out.json` exists in `dir`. The fake harness writes that file after it has started its child. For example, poll every 20 ms, with a 30000 ms deadline that aborts anyway.
   - Clear that poller when the session ends.
   - The time check becomes `Date.now() - started < 15000`, with the same message. That limit is still below the session's 20000 ms deadline, and `r.timedOut === false` stays asserted.
-- `gone(pid)`: poll for up to 30000 ms instead of 5000.
+- `gone(pid)` does not change. It keeps its 5000 ms limit (50 polls of 100 ms). The `hang` harness and its child each live only 8000 ms, and the abort comes right after the child starts. A limit of 8 s or more lets them end on their own, and the test would then pass even when the abort leaves them running.
 - No other assertion changes.
 - `src/adapters/claude-code.ts` does not change.
 
@@ -121,7 +122,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ## How it runs
 
-The four tasks run side by side. Each owns its own test file, and the three `src/` files it owns only for its mutation. `t1` changes the default wait of the fixture `removeDir`. `test/board.test.ts` and `test/adapter.test.ts` use that fixture too, but they work with either default, so no task waits for another.
+The four tasks run side by side. Each owns its own test file. Three of them also own one `src/` file, which they use only for their mutation. `t1` changes the default wait of the fixture `removeDir`. `test/board.test.ts` and `test/adapter.test.ts` use that fixture too, but they work with either default, so no task waits for another.
 
 The driver runs the proof and then `npm test`.
 
