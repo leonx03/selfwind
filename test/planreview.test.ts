@@ -43,7 +43,7 @@ function json(value: unknown): string {
 
 // A plan with one checkpoint c1, one task t1 and one criterion, all open and failed. `goal` is the text of its Goal.
 function planOne(goal: string = 'First goal.'): string {
-  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: '' }];
+  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: '', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] }];
   const cps = [{ id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: ['node', '-e', 'process.exit(0)'], status: 'open', commit: null, evidence: null }];
   const criteria = [{
     id: 't1-run', task: 't1', claim: 'returns one',
@@ -331,7 +331,7 @@ test('build begun: a plan with a park question or with its branch has begun, a p
 
 // A plan with one task per entry, each in the checkpoint it names and owning the files it names.
 function planWith(tasks: { id: string; cp: string; owns: string[] }[]): string {
-  const records = tasks.map((t) => ({ id: t.id, checkpoint: t.cp, title: `Task ${t.id}`, owns: t.owns, waits: [], why: '' }));
+  const records = tasks.map((t) => ({ id: t.id, checkpoint: t.cp, title: `Task ${t.id}`, owns: t.owns, waits: [], why: '', rules: [{ rule: `The module of ${t.id} returns one.`, test: `${t.id} returns one` }] }));
   const cps = [...new Set(tasks.map((t) => t.cp))].map((id) => ({
     id, title: `Checkpoint ${id}`, delivers: 'x', use: ['node', '-e', 'process.exit(0)'], status: 'open', commit: null, evidence: null,
   }));

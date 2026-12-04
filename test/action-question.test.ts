@@ -64,7 +64,7 @@ function json(value: unknown): string {
 
 // The plan of one task t1 and checkpoints c1 on, all open. With a block, How it runs holds it as its actions block.
 function planWith(block: string | null, checkpoints = 1): string {
-  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test' }];
+  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] }];
   const cps = Array.from({ length: checkpoints }, (_, i) => ({
     id: `c${i + 1}`, title: `Checkpoint c${i + 1}`, delivers: 'x', use: NODE_OK,
     status: 'open', commit: null, evidence: null,

@@ -46,7 +46,7 @@ function planText(tasks: unknown[], cps: unknown[], crits: unknown[]): string {
   return lines.join('\n');
 }
 
-const TASK = { id: 't1', checkpoint: 'c1', title: 'Task', owns: ['src/a.ts'], waits: [], why: '' };
+const TASK = { id: 't1', checkpoint: 'c1', title: 'Task', owns: ['src/a.ts'], waits: [], why: '', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] };
 const CP = { id: 'c1', title: 'Checkpoint', delivers: 'Something', use: ['node', 'x.ts'], status: 'open', commit: null, evidence: null };
 const CRIT = { id: 'c1-a', task: 't1', claim: 'Claim.', test: ['node', '--test'], mutation: { file: 'src/a.ts', intent: 'Break it.', find: 'a', replace: 'b' }, status: 'failed', evidence: null };
 
