@@ -445,6 +445,17 @@ function boardRig(): any {
   const intakeList = domNode();
   const intakeThumbs = domNode();
   intakeThumbs.hidden = true;
+  const pageEl = fakeNode();
+  const tabBoard = fakeNode();
+  const tabIntake = fakeNode();
+  const intakeCount = fakeNode();
+  const intakeYes = fakeNode();
+  intakeYes.hidden = true;
+  const intakeView = fakeNode();
+  intakeView.hidden = true;
+  const intakeNow = domNode();
+  const intakeWaitingCount = fakeNode();
+  const intakeFailed = domNode();
   const pillBox = fakeNode();
   const pillText = fakeNode();
   const planClose = fakeNode();
@@ -490,6 +501,8 @@ function boardRig(): any {
     'attach-head': attachHead, 'attach-found': attachFound, 'attach-suite': attachSuite, 'attach-next': attachNext, 'attach-back-2': attachBack2,
     'attach-refused-2': attachRefused2, 'attach-go': attachGo, 'attach-back-3': attachBack3, 'attach-refused-3': attachRefused3,
     'intake-thumbs': intakeThumbs,
+    page: pageEl, 'tab-board': tabBoard, 'tab-intake': tabIntake, 'intake-count': intakeCount, 'intake-yes': intakeYes,
+    'intake-view': intakeView, 'intake-now': intakeNow, 'intake-waiting-count': intakeWaitingCount, 'intake-failed': intakeFailed,
   };
 
   const sources: any[] = [];
@@ -550,6 +563,7 @@ function boardRig(): any {
     card, form, textarea, refused, follow, open, cancel, buttons, dd, board, offline, said, pillNode, pillBox, pillText, planClose,
     handlers, sources, posts, state, cards, panel, panelHandlers, planBody, planForms, plans, heldPlans, timers,
     newGoal, intakeSection, intakeForm, intakeSelect, intakeIdea, intakeRefused, intakeCancel, intakeList, intakePosts, intakeThumbs, timeouts,
+    page: pageEl, tabBoard, tabIntake, intakeCount, intakeYes, intakeView, intakeNow, intakeWaitingCount, intakeFailed,
     attachSection, attachStep, attachStepNodes, attachPath, attachCheck, attachCancel, attachRefused1, attachHead, attachFound,
     attachSuite, attachNext, attachBack2, attachRefused2, attachGo, attachBack3, attachRefused3, attachPosts,
     replyForm, replyText, replySend, replyRefused, replyThumbs,
@@ -1018,7 +1032,9 @@ test('board new goal', () => {
   assert.ok(page.includes('<form id="intake-form" hidden><h2 class="panel-title">New goal</h2><label class="hint" for="intake-idea">Your idea or the bug, in a few words.</label>'));
   assert.ok(page.indexOf('<label class="hint" for="intake-idea">') < page.indexOf('<textarea id="intake-idea"'));
   assert.ok(page.indexOf('<p class="refused" role="alert" hidden></p>') < page.indexOf('</form>'));
-  assert.ok(page.indexOf('<div id="intake-list"></div>') < page.indexOf('</section>'));
+  const intakeView = page.indexOf('<section id="intake-view" class="intake-view" aria-label="Intake" hidden>');
+  assert.ok(intakeView > view && page.indexOf('<div id="intake-list"></div>') > intakeView);
+  assert.ok(page.indexOf('<div id="intake-list"></div>') > page.indexOf('</section>'));
 
   assert.ok(page.includes('.new-goal { font-family'));
   assert.match(page, /\.intake \{ background: var\(--card\);[^}]*box-shadow: 6px 6px 0 var\(--yellow\);/);
@@ -1077,15 +1093,15 @@ test('board intake script', async () => {
   await settle();
   assert.equal(r.intakeForm.hidden, true);
   assert.equal(r.intakeIdea.value, '');
-  assert.equal(r.intakeList.kids.length, 1);
-  assert.equal(r.intakeList.kids[0].getAttribute('data-intake'), 'a1');
-  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === RUNNING_LINE));
+  assert.equal(r.intakeNow.kids.length, 1);
+  assert.equal(r.intakeNow.kids[0].getAttribute('data-intake'), 'a1');
+  assert.ok(r.intakeNow.kids[0].kids.some((k: any) => k.textContent === RUNNING_LINE));
 
   // A waiting direction: Yes, start it posts its id; Correct it opens a field whose Send posts the text.
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'waiting', direction: 'Goal: z\nIn: y' })] };
   r.run.listIntakes();
   await settle();
-  const wait = r.intakeList.kids[0];
+  const wait = r.intakeNow.kids[0];
   assert.equal(wait.kids.find((k: any) => k.className === 'direction').textContent, 'Goal: z\nIn: y');
   assert.ok(btn(wait, 'Yes, start it') && btn(wait, 'Correct it') && btn(wait, 'Cancel'));
   r.state.intake['/intake/yes'] = { ok: true, intake: intakeRec({ id: 'b2', state: 'writing' }) };
@@ -1106,7 +1122,7 @@ test('board intake script', async () => {
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'waiting', direction: 'Goal: z' })] };
   r.run.listIntakes();
   await settle();
-  const again = r.intakeList.kids[0];
+  const again = r.intakeNow.kids[0];
   r.state.intake['/intake/yes'] = { ok: false, reason: 'the intake b2 does not wait for a yes' };
   btn(again, 'Yes, start it').listeners.click({});
   await settle();
@@ -1120,25 +1136,13 @@ test('board intake script', async () => {
   r.state.intakeReject = false;
   assert.deepEqual(JSON.parse(posted('/intake/cancel')[0].init.body), { id: 'b2' });
 
-  // Cancel on a waiting record posts its id; a started intake names its plans.
-  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\r', name: 'r' }], intakes: [intakeRec({ id: 'b2', state: 'started', plans: ['0040-a', '0041-b'] })] };
-  r.run.listIntakes();
-  await settle();
-  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Started #40, #41: the new cards are in Ready.'));
-  const dismissBefore = posted('/intake/cancel').length;
-  btn(r.intakeList.kids[0], 'Dismiss').listeners.click({});
-  await settle();
-  const dismissed = posted('/intake/cancel');
-  assert.equal(dismissed.length, dismissBefore + 1);
-  assert.deepEqual(JSON.parse(dismissed[dismissed.length - 1].init.body), { id: 'b2' });
-
   // A waiting intake's Cancel posts its id to cancel.
   const repoOf = [{ path: 'C:\\r', name: 'r' }];
   r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'e5', state: 'waiting', direction: 'Goal: q' })] };
   r.run.listIntakes();
   await settle();
   const cancelBefore = posted('/intake/cancel').length;
-  btn(r.intakeList.kids[0], 'Cancel').listeners.click({});
+  btn(r.intakeNow.kids[0], 'Cancel').listeners.click({});
   await settle();
   const cancelled = posted('/intake/cancel');
   assert.equal(cancelled.length, cancelBefore + 1);
@@ -1148,29 +1152,30 @@ test('board intake script', async () => {
   r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'h8', state: 'waiting', direction: 'Goal: one' })] };
   r.run.listIntakes();
   await settle();
-  const open = r.intakeList.kids[0];
+  const open = r.intakeNow.kids[0];
   btn(open, 'Correct it').listeners.click({});
   r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'h8', state: 'waiting', direction: 'Goal: two' })] };
   r.run.listIntakes();
   await settle();
-  assert.equal(r.intakeList.kids[0], open);
+  assert.equal(r.intakeNow.kids[0], open);
   assert.equal(open.kids.find((k: any) => k.className === 'direction').textContent, 'Goal: one');
   const openCorrect = open.kids.find((k: any) => k.className === 'correct');
   assert.equal(openCorrect.hidden, false);
   btn(openCorrect, 'Cancel').listeners.click({});
-  assert.equal(r.intakeList.kids[0].kids.find((k: any) => k.className === 'direction').textContent, 'Goal: two');
+  assert.equal(r.intakeNow.kids[0].kids.find((k: any) => k.className === 'direction').textContent, 'Goal: two');
 
-  // A writing intake shows its line; with the form shut, the section shows while a record exists and hides with none.
+  // A writing intake shows its line; with the form shut, the section stays hidden while the record shows in #intake-now.
   r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [intakeRec({ id: 'g7', state: 'writing' })] };
   r.run.listIntakes();
   await settle();
-  assert.ok(r.intakeList.kids[0].kids.some((k: any) => k.textContent === 'Writing the goals…'));
+  assert.ok(r.intakeNow.kids[0].kids.some((k: any) => k.textContent === 'Writing the goals…'));
   assert.equal(r.intakeForm.hidden, true);
-  assert.equal(r.intakeSection.hidden, false);
+  assert.equal(r.intakeSection.hidden, true);
   r.state.intake['/intake/list'] = { ok: true, repos: repoOf, intakes: [] };
   r.run.listIntakes();
   await settle();
-  assert.equal(r.intakeList.kids.length, 0);
+  assert.equal(r.intakeNow.kids.length, 1);
+  assert.equal(r.intakeNow.kids[0].textContent, 'No intake runs. Add a goal to start one.');
   assert.equal(r.intakeSection.hidden, true);
 });
 
@@ -1206,9 +1211,9 @@ test('board intake text', async () => {
     ok: true,
     repos: [{ path: 'C:\\r', name: '<i>r</i>' }],
     intakes: [
-      intakeRec({ id: 'b2', idea: 'hostile', state: 'waiting', direction: hostile, error: '<u>e</u>' }),
-      intakeRec({ id: 'c3', state: 'failed', error: '<s>f</s>' }),
-      intakeRec({ id: 'd4', state: 'started', plans: ['<em>p</em>'] }),
+      intakeRec({ id: 'b2', idea: 'hostile', state: 'waiting', direction: hostile, error: '<u>e</u>', at: 1 }),
+      intakeRec({ id: 'c3', state: 'failed', error: '<s>f</s>', at: 2 }),
+      intakeRec({ id: 'd4', state: 'started', plans: ['<em>p</em>'], at: 3 }),
     ],
   };
   r.run.listIntakes();
@@ -1216,18 +1221,22 @@ test('board intake text', async () => {
 
   const all: any[] = [];
   const walk = (node: any) => { all.push(node); for (const k of node.kids) walk(k); };
+  for (const k of r.intakeNow.kids) walk(k);
   for (const k of r.intakeList.kids) walk(k);
+  for (const k of r.intakeFailed.kids) walk(k);
   assert.ok(all.length > 0);
+  assert.equal(r.intakeNow.innerHTML, '');
   assert.equal(r.intakeList.innerHTML, '');
+  assert.equal(r.intakeFailed.innerHTML, '');
   for (const node of all) assert.equal(node.innerHTML, '', node.textContent);
 
   const pre = all.find((n) => n.className === 'direction');
   assert.equal(pre.textContent, hostile);
   assert.ok(all.some((n) => n.textContent === '<u>e</u>'));
   assert.ok(all.some((n) => n.textContent === '<s>f</s>'));
-  assert.ok(all.some((n) => n.textContent === 'Started <em>p</em>: the new cards are in Ready.'));
-  assert.equal(r.intakeList.kids[0].kids[0].textContent, '<i>r</i>');
-  const head = r.intakeList.kids[0].kids;
+  assert.ok(all.every((n) => !String(n.textContent ?? '').includes('d4')));
+  assert.equal(r.intakeNow.kids[0].kids[0].textContent, '<i>r</i>');
+  const head = r.intakeNow.kids[0].kids;
   assert.equal(head[0].tag, 'span');
   assert.equal(head[0].className, 'chip chip-0');
   assert.equal(head[0].textContent, '<i>r</i>');
@@ -1239,8 +1248,7 @@ test('board intake text', async () => {
 
 test('board intake idea breaks', async () => {
   const r = boardRig();
-  await drawList(r, [intakeRec({ id: 'k1', idea: 'first line\nsecond line\n\nnext paragraph' })]);
-  const box = r.intakeList.kids[0];
+  const [box] = await drawEach(r, [intakeRec({ id: 'k1', idea: 'first line\nsecond line\n\nnext paragraph' })]);
   const idea = classed(box, 'intake-idea');
   assert.equal(idea.length, 1);
   assert.equal(idea[0].textContent, 'first line\nsecond line\n\nnext paragraph');
@@ -1252,14 +1260,14 @@ test('board intake idea breaks', async () => {
 test('board intake idea images', async () => {
   const r = boardRig();
   const two = 'two\n\nparas\n\nImage: C:\\r\\.selfwind\\attachments\\intake-k2\\idea-1.png\nImage: C:\\r\\.selfwind\\attachments\\intake-k2\\idea-2.png';
-  await drawList(r, [
+  const boxes = await drawEach(r, [
     intakeRec({ id: 'k2', idea: two }),
     intakeRec({ id: 'k3', idea: 'plain idea' }),
     intakeRec({ id: 'k4', idea: 'note\nImage: C:\\r\\notes.txt' }),
     intakeRec({ id: 'k5', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }), idea: two }),
   ]);
 
-  const box = r.intakeList.kids[0];
+  const box = boxes[0];
   const idea = classed(box, 'intake-idea')[0];
   assert.equal(idea.textContent, 'two\n\nparas');
   assert.ok(treeOf(box).every((n) => !String(n.textContent ?? '').includes('Image:')));
@@ -1280,15 +1288,15 @@ test('board intake idea images', async () => {
   assert.equal(img.getAttribute('src'), href);
   assert.equal(img.getAttribute('alt'), 'idea-1.png');
   assert.equal(img.getAttribute('loading'), 'lazy');
-  assert.ok(treeOf(r.intakeList).every((n) => n.innerHTML === ''));
+  assert.ok(boxes.flatMap((b) => treeOf(b)).every((n) => n.innerHTML === ''));
 
-  assert.equal(classed(r.intakeList.kids[1], 'images').length, 0);
+  assert.equal(classed(boxes[1], 'images').length, 0);
 
-  const note = r.intakeList.kids[2];
+  const note = boxes[2];
   assert.equal(classed(note, 'intake-idea')[0].textContent, 'note\nImage: C:\\r\\notes.txt');
   assert.equal(classed(note, 'images').length, 0);
 
-  const waiting = r.intakeList.kids[3];
+  const waiting = boxes[3];
   assert.equal(classed(waiting, 'dir-title').length, 1);
   assert.equal(classed(waiting, 'intake-idea').length, 0);
   assert.equal(classed(waiting, 'images').length, 0);
@@ -2067,16 +2075,6 @@ test('short names labels: a chip never breaks and the row wraps whole labels', (
   assert.ok(lines.includes(".plan-no { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--muted); }"));
 });
 
-test('short names intake: a started intake names its plans by number', async () => {
-  const r = boardRig();
-  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\r', name: 'r' }], intakes: [intakeRec({ id: 'b3', state: 'started', plans: ['0048-a', 'x'] })] };
-  r.run.listIntakes();
-  await settle();
-  const kids = r.intakeList.kids[0].kids;
-  assert.ok(kids.some((k: any) => k.textContent === 'Started #48, x: the new cards are in Ready.'));
-  assert.ok(kids.every((k: any) => k.innerHTML === ''));
-});
-
 test('short names design: the artboards show no id on a card and #number before the card and panel titles', () => {
   const board = readFileSync(new URL('../design/project/Board.dc.html', import.meta.url), 'utf8');
   assert.equal(board.includes('>{{ item.id }}</span>'), false);
@@ -2435,14 +2433,23 @@ async function drawList(r: any, intakes: unknown[]): Promise<void> {
   await settle();
 }
 
+// Each record drawn alone: the record in #intake-now, one per record, in order.
+async function drawEach(r: any, recs: unknown[]): Promise<any[]> {
+  const boxes: any[] = [];
+  for (const rec of recs) {
+    await drawList(r, [rec]);
+    boxes.push(r.intakeNow.kids[0]);
+  }
+  return boxes;
+}
+
 test('glance direction view: a waiting JSON direction draws its blocks in order, and a text direction stays plain', async () => {
   const r = boardRig();
-  await drawList(r, [
+  const [box, text, broken] = await drawEach(r, [
     intakeRec({ id: 'v1', idea: 'a short idea', state: 'waiting', direction: JSON.stringify(EXAMPLE) }),
     intakeRec({ id: 'v2', state: 'waiting', direction: 'Goal: z' }),
     intakeRec({ id: 'v3', state: 'waiting', direction: '{"title": "t"' }),
   ]);
-  const box = r.intakeList.kids[0];
   assert.deepEqual(classed(box, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'bug', '1 plan', 'waiting for your yes']);
   assert.equal(classed(box, 'dir-title')[0].textContent, EXAMPLE.title);
   assert.equal(classed(box, 'dir-idea')[0].textContent, `Your idea: “${EXAMPLE.idea}”`);
@@ -2476,10 +2483,8 @@ test('glance direction view: a waiting JSON direction draws its blocks in order,
   assert.equal(pill.getAttribute('data-option'), '0');
   assert.equal(buttonNamed(box, 'Both').getAttribute('data-option'), '1');
 
-  const text = r.intakeList.kids[1];
   assert.equal(classed(text, 'direction')[0].textContent, 'Goal: z');
   assert.equal(classed(text, 'intake-idea').length, 1);
-  const broken = r.intakeList.kids[2];
   assert.equal(classed(broken, 'direction')[0].textContent, '{"title": "t"');
   assert.equal(classed(broken, 'dir-title').length, 0);
 });
@@ -2487,7 +2492,7 @@ test('glance direction view: a waiting JSON direction draws its blocks in order,
 test('glance direction edges: a JSON direction with a block of the wrong type draws what it can, and the rest stays plain', async () => {
   const r = boardRig();
   const direction = (d: unknown) => JSON.stringify(d);
-  await drawList(r, [
+  const list = await drawEach(r, [
     intakeRec({ id: 'e1', state: 'waiting', direction: direction({ title: 1, summary: 's' }) }),
     intakeRec({ id: 'e2', state: 'waiting', direction: direction({ title: 't' }) }),
     intakeRec({ id: 'e3', state: 'waiting', direction: direction({ title: 't', summary: 's', in: 'x', openPoints: 'x', beforeAfter: { before: null } }) }),
@@ -2496,7 +2501,6 @@ test('glance direction edges: a JSON direction with a block of the wrong type dr
     intakeRec({ id: 'e6', state: 'waiting', direction: direction({ ...EXAMPLE, parts: ['a', 'b'] }) }),
     intakeRec({ id: 'e7', state: 'waiting', error: 'went wrong', direction: direction(EXAMPLE) }),
   ]);
-  const list = r.intakeList.kids;
   assert.equal(classed(list[0], 'direction')[0].textContent, '{"title":1,"summary":"s"}');
   assert.equal(classed(list[0], 'intake-idea').length, 1);
   assert.equal(classed(list[1], 'direction')[0].textContent, '{"title":"t"}');
@@ -2531,7 +2535,7 @@ test('glance direction code: text between backticks becomes a code element, and 
   const r = boardRig();
   const direction = JSON.stringify({ title: 't', summary: 's', out: ['`answer` and `boardAnswer`: they only write and wake', 'x `y` z `w'] });
   await drawList(r, [intakeRec({ id: 'c1', state: 'waiting', direction })]);
-  const out = classed(r.intakeList.kids[0], 'dir-out')[0];
+  const out = classed(r.intakeNow.kids[0], 'dir-out')[0];
   const cell = (i: number) => rowsOf(out)[i].kids[1].kids.map((k: any) => [k.tag, k.textContent]);
   assert.deepEqual(cell(0), [['code', 'answer'], ['span', ' and '], ['code', 'boardAnswer'], ['span', ': they only write and wake']]);
   assert.deepEqual(cell(1), [['span', 'x '], ['code', 'y'], ['span', ' z `w']]);
@@ -2540,25 +2544,25 @@ test('glance direction code: text between backticks becomes a code element, and 
 test('glance direction pills: picked options go with Yes, start it and the correction, and the picks survive a redraw', async () => {
   const r = boardRig();
   await drawList(r, [intakeRec({ id: 'p1', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
-  const pills = () => classed(r.intakeList.kids[0], 'opt').map((n: any) => [n.textContent, n.getAttribute('aria-pressed')]);
+  const pills = () => classed(r.intakeNow.kids[0], 'opt').map((n: any) => [n.textContent, n.getAttribute('aria-pressed')]);
   const yesPosts = () => r.intakePosts.filter((p: any) => p.url === '/intake/yes');
   const press = async (label: string): Promise<void> => {
-    buttonNamed(r.intakeList.kids[0], label).listeners.click({});
+    buttonNamed(r.intakeNow.kids[0], label).listeners.click({});
     await settle();
   };
 
   await press('Yes, start it');
   assert.deepEqual(JSON.parse(yesPosts()[0].init.body), { id: 'p1' });
 
-  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeNow.kids[0], 'Both').listeners.click({});
   assert.deepEqual(pills(), [['★ Board only', 'false'], ['Both', 'true'], ['★ Progress bar', 'false'], ['A label resumes', 'false']]);
-  buttonNamed(r.intakeList.kids[0], '★ Board only').listeners.click({});
+  buttonNamed(r.intakeNow.kids[0], '★ Board only').listeners.click({});
   assert.deepEqual(pills().slice(0, 2), [['★ Board only', 'true'], ['Both', 'false']]);
-  buttonNamed(r.intakeList.kids[0], '★ Board only').listeners.click({});
+  buttonNamed(r.intakeNow.kids[0], '★ Board only').listeners.click({});
   assert.deepEqual(pills().slice(0, 2), [['★ Board only', 'false'], ['Both', 'false']]);
 
-  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
-  buttonNamed(r.intakeList.kids[0], '★ Progress bar').listeners.click({});
+  buttonNamed(r.intakeNow.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeNow.kids[0], '★ Progress bar').listeners.click({});
   r.run.listIntakes();
   await settle();
   assert.deepEqual(pills().filter((p: any[]) => p[1] === 'true').map((p: any[]) => p[0]), ['Both', '★ Progress bar']);
@@ -2567,9 +2571,9 @@ test('glance direction pills: picked options go with Yes, start it and the corre
   assert.deepEqual(JSON.parse(yesPosts()[1].init.body), { id: 'p1', choices: [{ point: 0, option: 1 }, { point: 1, option: 0 }] });
   assert.ok(pills().every((p: any[]) => p[1] === 'false'));
 
-  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeNow.kids[0], 'Both').listeners.click({});
   await press('Correct it');
-  const correct = r.intakeList.kids[0].kids.find((k: any) => k.className === 'correct');
+  const correct = r.intakeNow.kids[0].kids.find((k: any) => k.className === 'correct');
   assert.equal(correct.hidden, false);
   correct.kids.find((k: any) => k.tag === 'textarea').value = 'use x';
   await press('Send');
@@ -2604,7 +2608,7 @@ test('glance direction artboard: the Board artboard shows the direction view wit
 test('glance direction view: the In and Out rows carry their marks, the recommended option is marked, and Cancel is the dir-x link', async () => {
   const r = boardRig();
   await drawList(r, [intakeRec({ id: 'v4', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
-  const box = r.intakeList.kids[0];
+  const box = r.intakeNow.kids[0];
   assert.deepEqual(rowsOf(classed(box, 'dir-in')[0]).map((row: any) => row.kids[0].textContent), ['✓', '✓', '✓']);
   assert.deepEqual(rowsOf(classed(box, 'dir-out')[0]).map((row: any) => row.kids[0].textContent), ['–', '–', '–']);
   assert.equal(buttonNamed(box, '★ Board only').className, 'opt opt-rec');
@@ -2616,16 +2620,15 @@ test('glance direction edges: an idea over 120 characters with no space is cut a
   const r = boardRig();
   const idea = 'x'.repeat(130);
   await drawList(r, [intakeRec({ id: 'e8', idea, state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }) })]);
-  assert.equal(classed(r.intakeList.kids[0], 'dir-idea')[0].textContent, 'Your idea: “' + 'x'.repeat(120) + '…”');
+  assert.equal(classed(r.intakeNow.kids[0], 'dir-idea')[0].textContent, 'Your idea: “' + 'x'.repeat(120) + '…”');
 });
 
 test('glance direction edges: a block of a wrong type is left out without a throw, for out, doneWhen, evidence, parts and labels', async () => {
   const r = boardRig();
-  await drawList(r, [
+  const [wrong, typed] = await drawEach(r, [
     intakeRec({ id: 'e9', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's', out: 'x', doneWhen: 'x', evidence: 'x', parts: 'x', labels: 'x' }) }),
     intakeRec({ id: 'e10', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's', labels: { bug: 'yes', plans: '2' } }) }),
   ]);
-  const wrong = r.intakeList.kids[0];
   assert.equal(classed(wrong, 'dir-title')[0].textContent, 't');
   assert.equal(classed(wrong, 'dir-out').length, 0);
   assert.equal(classed(wrong, 'dir-check').length, 0);
@@ -2633,7 +2636,6 @@ test('glance direction edges: a block of a wrong type is left out without a thro
   assert.equal(classed(wrong, 'dir-parts').length, 0);
   assert.deepEqual(classed(wrong, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'waiting for your yes']);
 
-  const typed = r.intakeList.kids[1];
   assert.deepEqual(classed(typed, 'dir-labels')[0].kids.map((k: any) => k.textContent), ['r', 'waiting for your yes']);
   assert.equal(classed(typed, 'chip-bug').length, 0);
 });
@@ -2641,15 +2643,15 @@ test('glance direction edges: a block of a wrong type is left out without a thro
 test('glance direction pills: a correction that the board accepts clears the picks of its record', async () => {
   const r = boardRig();
   await drawList(r, [intakeRec({ id: 'p2', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
-  buttonNamed(r.intakeList.kids[0], 'Both').listeners.click({});
-  buttonNamed(r.intakeList.kids[0], 'Correct it').listeners.click({});
-  const correct = r.intakeList.kids[0].kids.find((k: any) => k.className === 'correct');
+  buttonNamed(r.intakeNow.kids[0], 'Both').listeners.click({});
+  buttonNamed(r.intakeNow.kids[0], 'Correct it').listeners.click({});
+  const correct = r.intakeNow.kids[0].kids.find((k: any) => k.className === 'correct');
   correct.kids.find((k: any) => k.tag === 'textarea').value = 'use x';
   buttonNamed(correct, 'Send').listeners.click({});
   await settle();
   const posts = r.intakePosts.filter((p: any) => p.url === '/intake/yes');
   assert.deepEqual(JSON.parse(posts[0].init.body), { id: 'p2', correction: 'use x', choices: [{ point: 0, option: 1 }] });
-  const pressed = classed(r.intakeList.kids[0], 'opt').map((n: any) => n.getAttribute('aria-pressed'));
+  const pressed = classed(r.intakeNow.kids[0], 'opt').map((n: any) => n.getAttribute('aria-pressed'));
   assert.deepEqual(pressed, ['false', 'false', 'false', 'false']);
 });
 
@@ -2658,12 +2660,156 @@ test('glance direction css: a record with a direction view spaces its blocks 18p
   assert.ok(page.includes('.intake-dir { gap: 18px; }'));
   assert.ok(page.indexOf('.intake-dir { gap: 18px; }') > page.indexOf('.intake { background: var(--card);'));
   const r = boardRig();
-  await drawList(r, [
+  const [first, second] = await drawEach(r, [
     intakeRec({ id: 'g1', state: 'waiting', direction: JSON.stringify(EXAMPLE) }),
     intakeRec({ id: 'g2', state: 'waiting', direction: 'Goal: z' }),
   ]);
-  assert.equal(r.intakeList.kids[0].className, 'intake intake-dir');
-  assert.equal(r.intakeList.kids[1].className, 'intake');
+  assert.equal(first.className, 'intake intake-dir');
+  assert.equal(second.className, 'intake');
+});
+
+// Every node drawn in the Intake view: #intake-now, the waiting rows and the failed rows.
+function intakeNodes(r: any): any[] {
+  return [r.intakeNow, r.intakeList, r.intakeFailed].flatMap((n: any) => treeOf(n));
+}
+
+test('tabs board: the page opens on Board, and the chosen tab stays through a push and a click on + New goal', async () => {
+  const r = boardRig();
+  assert.equal(r.tabBoard.getAttribute('aria-pressed'), 'true');
+  assert.equal(r.tabIntake.getAttribute('aria-pressed'), 'false');
+  assert.equal(r.page.getAttribute('data-view'), 'board');
+  assert.equal(r.intakeView.hidden, true);
+
+  r.tabIntake.listeners.click({});
+  assert.equal(r.intakeView.hidden, false);
+  assert.equal(r.page.getAttribute('data-view'), 'intake');
+  assert.equal(r.tabBoard.getAttribute('aria-pressed'), 'false');
+  assert.equal(r.tabIntake.getAttribute('aria-pressed'), 'true');
+
+  r.sources[0].onmessage({ data: '<p>P</p>' });
+  assert.equal(r.page.getAttribute('data-view'), 'intake');
+  assert.equal(r.intakeView.hidden, false);
+
+  r.newGoal.listeners.click({});
+  assert.equal(r.intakeForm.hidden, false);
+  assert.equal(r.page.getAttribute('data-view'), 'intake');
+
+  r.tabBoard.listeners.click({});
+  assert.equal(r.page.getAttribute('data-view'), 'board');
+  assert.equal(r.intakeView.hidden, true);
+});
+
+test('tabs count: the Intake tab counts the open and failed intakes but not the started ones, and waits for your yes only when the current intake waits', async () => {
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'r1', state: 'running', at: 2 }),
+    intakeRec({ id: 'w1', state: 'waiting', direction: 'Goal: z', at: 3 }),
+    intakeRec({ id: 'f1', state: 'failed', error: 'broke', at: 4 }),
+    intakeRec({ id: 's1', state: 'started', plans: ['0040-a'], at: 1 }),
+  ]);
+  assert.equal(r.intakeCount.textContent, '3');
+  assert.ok(intakeNodes(r).every((n) => n.getAttribute('data-intake') !== 's1'));
+  assert.equal(r.intakeYes.hidden, true);
+
+  await drawList(r, [
+    intakeRec({ id: 'w1', state: 'waiting', direction: 'Goal: z', at: 1 }),
+    intakeRec({ id: 'r1', state: 'running', at: 2 }),
+  ]);
+  assert.equal(r.intakeYes.hidden, false);
+  assert.equal(r.intakeCount.textContent, '2');
+
+  await drawList(r, []);
+  assert.equal(r.intakeCount.textContent, '0');
+  assert.equal(r.intakeYes.hidden, true);
+  assert.equal(r.intakeNow.kids.length, 1);
+  assert.equal(r.intakeNow.kids[0].textContent, 'No intake runs. Add a goal to start one.');
+  assert.equal(r.intakeWaitingCount.textContent, '0');
+  assert.equal(r.intakeList.kids.length, 1);
+  assert.equal(r.intakeList.kids[0].textContent, 'Nothing waits. A new goal starts at once.');
+
+  await drawList(r, [intakeRec({ id: 'f2', state: 'failed', error: 'broke' })]);
+  assert.equal(r.intakeCount.textContent, '1');
+  assert.equal(r.intakeYes.hidden, true);
+});
+
+test('tabs failed row: a failed intake stands as one row whose Retry posts its id to /intake/retry, and Remove to /intake/cancel', async () => {
+  const r = boardRig();
+  await drawList(r, [intakeRec({ id: 'f1', state: 'failed', idea: 'an idea', error: 'it broke', at: 5 })]);
+  assert.equal(r.intakeFailed.kids.length, 1);
+  const row = r.intakeFailed.kids[0];
+  assert.equal(row.className, 'failed-row');
+  assert.equal(row.getAttribute('data-intake'), 'f1');
+  assert.ok(treeOf(row).some((n) => n.className === 'chip chip-failed' && n.textContent === 'failed'));
+  assert.ok(treeOf(row).some((n) => n.textContent === 'r'));
+  assert.equal(classed(row, 'failed-idea')[0].textContent, 'an idea');
+  assert.equal(classed(row, 'failed-reason')[0].textContent, 'it broke');
+  assert.equal(treeOf(r.intakeFailed).filter((n) => n.tag === 'button').length, 2);
+
+  buttonNamed(row, 'Retry').listeners.click({});
+  await settle();
+  const retries = r.intakePosts.filter((p: any) => p.url === '/intake/retry');
+  assert.equal(retries.length, 1);
+  assert.deepEqual(JSON.parse(retries[0].init.body), { id: 'f1' });
+
+  buttonNamed(r.intakeFailed.kids[0], 'Remove').listeners.click({});
+  await settle();
+  const removes = r.intakePosts.filter((p: any) => p.url === '/intake/cancel');
+  assert.deepEqual(JSON.parse(removes[removes.length - 1].init.body), { id: 'f1' });
+
+  await drawList(r, [
+    intakeRec({ id: 'f3', state: 'failed', error: 'late', at: 9 }),
+    intakeRec({ id: 'f2', state: 'failed', error: 'early', at: 3 }),
+  ]);
+  assert.deepEqual(r.intakeFailed.kids.map((k: any) => k.getAttribute('data-intake')), ['f2', 'f3']);
+
+  r.state.intake['/intake/retry'] = { ok: false, reason: 'no such intake' };
+  buttonNamed(r.intakeFailed.kids[0], 'Retry').listeners.click({});
+  await settle();
+  const shown = classed(r.intakeFailed.kids[0], 'refused');
+  assert.equal(shown[0].textContent, 'no such intake');
+  assert.equal(shown[0].hidden, false);
+
+  r.state.intake['/intake/cancel'] = { ok: false, reason: 'cannot remove' };
+  buttonNamed(r.intakeFailed.kids[0], 'Remove').listeners.click({});
+  await settle();
+  assert.equal(classed(r.intakeFailed.kids[0], 'refused')[0].textContent, 'cannot remove');
+
+  assert.ok(intakeNodes(r).every((n) => n.textContent !== 'Dismiss'));
+});
+
+test('tabs line: Intake now shows the oldest open intake, and Intake waiting lists the others numbered in at order', async () => {
+  const r = boardRig();
+  await drawList(r, [
+    intakeRec({ id: 'L3', state: 'waiting', direction: 'Goal: c', at: 30 }),
+    intakeRec({ id: 'L1', state: 'running', at: 10 }),
+    intakeRec({ id: 'L2', state: 'writing', at: 20 }),
+  ]);
+  assert.equal(r.intakeNow.kids[0].getAttribute('data-intake'), 'L1');
+  assert.deepEqual(r.intakeList.kids.map((k: any) => k.className), ['wait-row', 'wait-row']);
+  assert.deepEqual(r.intakeList.kids.map((k: any) => k.getAttribute('data-intake')), ['L2', 'L3']);
+  assert.deepEqual(r.intakeList.kids.map((k: any) => classed(k, 'wait-no')[0].textContent), ['1', '2']);
+  assert.equal(r.intakeWaitingCount.textContent, '2');
+
+  await drawList(r, [
+    intakeRec({ id: 'B1', state: 'running', idea: 'Bug: x', at: 1 }),
+    intakeRec({ id: 'B2', state: 'running', idea: 'Bug: y', at: 2 }),
+    intakeRec({ id: 'B3', state: 'running', idea: 'plain', direction: JSON.stringify({ title: 't', summary: 's', labels: { bug: true } }), at: 3 }),
+    intakeRec({ id: 'B4', state: 'running', idea: 'plain two', at: 4 }),
+  ]);
+  const chips = r.intakeList.kids.map((k: any) => classed(k, 'chip').map((c: any) => c.textContent)[0]);
+  assert.deepEqual(chips, ['bug', 'bug', 'feature']);
+  assert.ok(treeOf(r.intakeList.kids[0]).some((n) => n.className === 'chip chip-bug' && n.textContent === 'bug'));
+  assert.ok(treeOf(r.intakeList.kids[2]).some((n) => n.className === 'chip chip-feature' && n.textContent === 'feature'));
+
+  buttonNamed(r.intakeList.kids[0], 'Remove').listeners.click({});
+  await settle();
+  const removed = r.intakePosts.filter((p: any) => p.url === '/intake/cancel');
+  assert.deepEqual(JSON.parse(removed[removed.length - 1].init.body), { id: 'B2' });
+
+  r.state.intake['/intake/cancel'] = { ok: false, reason: 'not now' };
+  buttonNamed(r.intakeList.kids[0], 'Remove').listeners.click({});
+  await settle();
+  assert.equal(classed(r.intakeList.kids[0], 'refused')[0].textContent, 'not now');
 });
 
 test('compact card: a red suite shows #number, the badge, the summary with the test in bold, the advice and the buttons', () => {

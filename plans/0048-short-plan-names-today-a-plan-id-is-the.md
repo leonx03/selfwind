@@ -368,3 +368,4 @@ Hand over:
 ## Replaced
 
 - card-no-id, replaced by 0047-question-cards-and-the-selected-plan: A card shows no plan id and no number in its label row; the kind badge stands between the repo chip and the mark chip, as card-compact-badge holds.
+- intake-started-number, replaced by 0058-the-board-follows-the-board-artboard-a: A started intake leaves the Intake tab at once and is not drawn; its plans show by #number on their own cards in Ready.
