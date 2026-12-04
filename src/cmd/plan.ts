@@ -69,7 +69,8 @@ function showDirection(file: string): number {
   try {
     text = readFileSync(file, 'utf8');
   } catch (e) {
-    process.stderr.write(`${(e as Error).message}\n`);
+    const reason = (e as Error).message;
+    process.stderr.write(`${reason}\n`);
     return 1;
   }
   const got = directionOf(text);
