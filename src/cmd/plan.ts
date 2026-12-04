@@ -74,7 +74,7 @@ function showDirection(file: string): number {
   }
   const got = directionOf(text);
   if ('error' in got) {
-    process.stderr.write(`the direction does not pass the check: ${got.error}\n`);
+    process.stderr.write(`the direction does not pass the check: ${got.error}\nFix only what failed in the direction file, keep the rest as it is, and run the show command again.\n`);
     return 1;
   }
   process.stdout.write(`${directionText(got.direction)}\n`);

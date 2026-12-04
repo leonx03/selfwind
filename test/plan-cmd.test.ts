@@ -418,7 +418,10 @@ test('show entry: a file that fails the check exits 1 with the reason on stderr 
   writeTree(root, { 'direction.md': '# Direction\n\nSome text.\n' });
   const r = spawnSync(process.execPath, [BIN, 'plan', '--show', join(root, 'direction.md')], { cwd: root, encoding: 'utf8', timeout: 120000 });
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'the direction does not pass the check: the json does not parse\n');
+  assert.equal(
+    r.stderr,
+    'the direction does not pass the check: the json does not parse\nFix only what failed in the direction file, keep the rest as it is, and run the show command again.\n',
+  );
   assert.equal(r.stdout, '');
 });
 
@@ -428,6 +431,17 @@ test('show entry: a path that does not exist exits 1 with stderr and nothing on 
   assert.equal(r.status, 1);
   assert.ok(r.stderr.length > 0);
   assert.equal(r.stdout, '');
+});
+
+test('show entry: a file that cannot be read writes only its own message, without the fix line', () => {
+  const root = tempDir();
+  const r = spawnSync(process.execPath, [BIN, 'plan', '--show', join(root, 'none.json')], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.ok(r.stderr.length > 0);
+  assert.ok(r.stderr.endsWith('\n'));
+  assert.equal(r.stderr.slice(0, -1).includes('\n'), false, r.stderr);
+  assert.ok(!r.stderr.includes('Fix only what failed'), r.stderr);
 });
 
 test('show entry: --show with the wrong arguments exits 2 with the usage on stderr', () => {
