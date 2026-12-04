@@ -71,6 +71,15 @@
       "fill": "yellow",
       "size": "m",
       "page": "screens"
+    },
+    "intakeRules": {
+      "x": 1360,
+      "y": 620,
+      "w": 420,
+      "text": "Intake area. Intake now shows one intake: a bug with its evidence, or a feature with its direction card and Yes, start it / Correct it / No. Intake waiting lists the rest in order, then the failed ones, each with its reason in one line and Retry / Remove. A started intake leaves the intake area at once: its cards stand in Ready. No history of finished intakes on the board.",
+      "fill": "teal",
+      "size": "m",
+      "page": "screens"
     }
   },
   "designSystems": []

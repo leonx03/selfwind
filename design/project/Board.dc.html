@@ -83,14 +83,16 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 <div style="flex: 999 1 520px; background: #2C2856; border: 3px solid #FFF8EE; border-radius: 12px; box-shadow: 6px 6px 0 #B9A8FF; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap"><span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em">Intake now</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">one at a time</span></div>
 <sc-if value="{{ hasCurrent }}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{ curIsBug }}" hint-placeholder-val="{{ false }}">
 <span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: {{ cur.kindColor }}; border-radius: 6px; padding: 2px 7px">{{ cur.kindLabel }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px; font-weight: 600">{{ cur.repo }}</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ cur.stage }}</span></span>
 <span style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 18px; line-height: 1.25">{{ cur.idea }}</span>
+</sc-if>
 <sc-if value="{{ curIsBug }}" hint-placeholder-val="{{ false }}">
 <span style="font-size: 14px; line-height: 1.5; color: #CFC8E8; max-width: 72ch; white-space: pre-line">{{ cur.text }}</span>
 </sc-if>
 <sc-if value="{{ curNeedsYes }}" hint-placeholder-val="{{ true }}">
 <div style="display: flex; flex-direction: column; gap: 18px; min-width: 0">
-<div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px">r</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">bug</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #7FD8FF; border-radius: 6px; padding: 2px 7px">1 plan</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #FFD166; border: 2px solid #FFD166; border-radius: 999px; padding: 1px 9px; margin-left: auto">waiting for your yes</span></div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FFD166; border-radius: 6px; padding: 2px 7px">selfwind</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 2px 7px">bug</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #7FD8FF; border-radius: 6px; padding: 2px 7px">1 plan</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #FFD166; border: 2px solid #FFD166; border-radius: 999px; padding: 1px 9px; margin-left: auto">waiting for your yes</span></div>
 <h3 style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 22px; line-height: 1.2; margin: 0">Only the plan being built stands in Building</h3>
 <p style="font-size: 13px; font-style: italic; color: #CFC8E8; border-left: 4px solid #CFC8E8; padding-left: 10px; margin: 0">Your idea: “after answering a question a plan goes straight back to building even when one is already there”</p>
 <p style="font-family: 'Rubik', system-ui, sans-serif; font-size: 16px; line-height: 1.5; max-width: 760px; margin: 0">After an answer, a parked plan jumps to Building, even when the builder is busy with another plan. The queue itself still builds one at a time; only the lane is wrong.</p>
@@ -139,6 +141,17 @@ textarea::placeholder,input::placeholder{color:#9E97C4}
 </div>
 </sc-for>
 <sc-if value="{{ waitingEmpty }}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: #CFC8E8">Nothing waits. A new goal starts at once.</span></sc-if>
+<sc-for list="{{ failed }}" as="f" hint-placeholder-count="1">
+<div data-part="intake-failed" style="display: flex; gap: 10px; align-items: flex-start; border-top: 2px solid #4A4580; padding-top: 10px">
+<span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; color: #FF8A65; min-width: 18px">!</span>
+<div style="display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1">
+<span style="display: flex; gap: 6px; flex-wrap: wrap"><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; font-weight: 600; color: #1D1A3A; background: #FF8A65; border-radius: 6px; padding: 1px 6px">failed</span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; color: #CFC8E8">{{ f.repo }}</span></span>
+<span style="font-size: 14px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ f.idea }}</span>
+<span style="font-size: 12px; line-height: 1.4; color: #FF8A65">{{ f.reason }}</span>
+</div>
+<span style="display: flex; flex-direction: column; gap: 6px"><button onClick="{{ f.retry }}" aria-label="Retry {{ f.idea }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 800; font-size: 11px; background: #FFD166; color: #1D1A3A; border: 3px solid #FFF8EE; border-radius: 10px; min-height: 30px; padding: 3px 8px; cursor: pointer">Retry</button><button onClick="{{ f.remove }}" aria-label="Remove {{ f.idea }}" style="font-family: 'Rubik', system-ui, sans-serif; font-weight: 600; font-size: 11px; background: transparent; color: #FFF8EE; border: 3px solid #FFF8EE; border-radius: 10px; min-height: 30px; padding: 3px 8px; cursor: pointer">Remove</button></span>
+</div>
+</sc-for>
 </div>
 </div>
 
@@ -266,6 +279,7 @@ class Component extends DCLogic {
       repo: 'all', repos: ['selfwind', 'infrastructure'], answering: null, answerText: '', goalOpen: false, goalText: '', toast: '', selected: 'selfwind/0040', n: 43, iid: 4,
       correcting: false, correctText: '', attach: 0, logOpen: false, planOpen: false, repoPath: 'C:\\src\\kampensolutions', suiteText: 'npm test',
       seats: [{ name: 'leon', week: 71 }, { name: 'agents', week: 15 }],
+      failed: [{ id: 'f1', repo: 'selfwind', kind: 'feature', idea: 'Why are the recent intake design changes not in the prototype?', reason: 'The direction did not pass the check: the title has more than 8 words.' }],
       intakes: [
         { id: 'i1', repo: 'selfwind', kind: 'feature', idea: 'Attach a repo from the board', stage: 'Direction · waits for your yes', text: 'Goal: an Add repo button on the board that checks a folder, writes the config and the .gitignore line, and puts the repo on the list.\nIn: the check, the files it writes, the repo tab.\nOut: the groom of open issues, which comes later.\nWorks when: you add C:\\src\\kampensolutions from the board and its tab appears.' },
         { id: 'i2', repo: 'selfwind', kind: 'bug', idea: 'bug: board cards of a bug show only Bug', stage: 'waiting', text: '' },
@@ -368,7 +382,8 @@ class Component extends DCLogic {
       sendCorrect: () => this.finishIntake('Started after your correction: ' + (s.correctText.trim() || 'no text')),
       yesIntake: () => this.finishIntake(cur && cur.kind === 'bug' ? 'Bug goal with the evidence. The planner writes a test that fails on main first.' : 'You said yes to the direction. The planner reads the code and may ask one round of questions.'),
       dropIntake: () => { this.setState({ intakes: this.advance(s.intakes.slice(1)), correcting: false }); this.say('Intake ended, nothing started'); },
-      waiting, waitingCount: waiting.length, waitingEmpty: waiting.length === 0,
+      waiting, waitingCount: waiting.length + s.failed.length, waitingEmpty: waiting.length === 0 && s.failed.length === 0,
+      failed: s.failed.map((f) => ({ ...f, retry: () => { const it = { ...f, id: 'i' + s.iid, stage: 'waiting', text: '' }; const list = this.advance([...s.intakes, it]); this.setState({ failed: s.failed.filter((x) => x.id !== f.id), intakes: list, iid: s.iid + 1 }); this.say('Back in the intake line'); }, remove: () => this.setState({ failed: s.failed.filter((x) => x.id !== f.id) }) })),
       goalOpen: s.goalOpen, goalText: s.goalText,
       onGoalText: (e) => this.setState({ goalText: e.target.value }),
       openGoal: () => this.setState({ goalOpen: true, attach: 0 }),
