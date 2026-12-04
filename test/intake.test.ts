@@ -243,7 +243,7 @@ test('intake direction: an idea is answered at once with a running record, and o
   });
 });
 
-test('intake yes: a yes is answered at once with a writing record, then a goals session leads to each goal written with startGoal in reply order, one wake, and a started record', async () => {
+test('intake yes: a yes is answered at once with a writing record, then a goals session leads to each goal written with startGoal in reply order, one wake, and no record left', async () => {
   await withHome(async (home, root) => {
     const gate = deferred();
     const s = scripted([reply(VALID), async () => { await gate.promise; return reply('```json\n["First goal", "Second goal"]\n```'); }]);
@@ -255,11 +255,9 @@ test('intake yes: a yes is answered at once with a writing record, then a goals 
     assert.equal(wakes.count, 0);
     gate.open();
     await intakesIdle();
-    const after = readIntakes(home)[0];
-    assert.equal(after.state, 'started');
-    assert.deepEqual(after.plans, ['0001-first-goal', '0002-second-goal']);
-    assert.equal(after.error, null);
+    assert.deepEqual(readIntakes(home), []);
     assert.equal(wakes.count, 1);
+    assert.equal(existsSync(join(root, 'plans', '0002-second-goal.goal.txt')), true);
     assert.equal(readFileSync(join(root, 'plans', '0001-first-goal.goal.txt'), 'utf8'), 'First goal\n');
     assert.ok(s.calls[1].prompt.includes(EXAMPLE_JSON));
     assert.ok(s.calls[1].prompt.includes('Yes.'));
@@ -280,7 +278,7 @@ test('intake correction: a correction reaches the goals prompt before any goal i
     assert.equal(existsSync(join(root, 'plans')), false);
     gate.open();
     await intakesIdle();
-    assert.equal(readIntakes(home)[0].state, 'started');
+    assert.deepEqual(readIntakes(home), []);
   });
 });
 
@@ -359,6 +357,83 @@ test('intake failures: a failed or empty direction leaves a failed record, a goa
     assert.equal(readFileSync(join(root, 'plans', '0001-one.goal.txt'), 'utf8'), 'One\n');
     assert.equal(existsSync(join(root, 'plans', '0003-three.goal.txt')), false);
     assert.equal(wakes.count, 0);
+  });
+});
+
+test('intake started clears: a yes whose goals are all written removes its record, logs the started line and wakes once, and the other records stay byte for byte', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply('```json\n["First goal", "Second goal"]\n```')]);
+    const { d, logs, wakes } = rig(s.start);
+    const yes = record('y', { state: 'waiting', repo: root, direction: EXAMPLE_JSON });
+    const waiting = record('w', { state: 'waiting', repo: root, direction: EXAMPLE_JSON });
+    const failed = record('f', { state: 'failed', repo: root, error: 'e' });
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    writeFileSync(intakeFile(home), JSON.stringify([yes, waiting, failed], null, 2) + '\n');
+    assert.equal((await boardIntake(home, 'yes', { id: 'y' }, d)).ok, true);
+    await intakesIdle();
+    assert.equal(existsSync(join(root, 'plans', '0001-first-goal.goal.txt')), true);
+    assert.equal(existsSync(join(root, 'plans', '0002-second-goal.goal.txt')), true);
+    assert.deepEqual(readIntakes(home).map((r) => r.id), ['w', 'f']);
+    assert.equal(readFileSync(intakeFile(home), 'utf8'), JSON.stringify([waiting, failed], null, 2) + '\n');
+    assert.deepEqual(logs, [`intake y ${root}: started 0001-first-goal, 0002-second-goal`]);
+    assert.equal(wakes.count, 1);
+  });
+});
+
+test('intake started clears: a record that is gone before its last goal is written still gets the started line and one wake', async () => {
+  await withHome(async (home, root) => {
+    const s = scripted([reply(VALID), reply('```json\n["One", "Two"]\n```')]);
+    const { d, logs, wakes } = rig(s.start);
+    const id = await newIdea(home, root, d);
+    logs.length = 0;
+    // The record is cancelled from the file just before the goal of the last plan is written.
+    const real = fs.writeFileSync;
+    let dropped = false;
+    fs.writeFileSync = (...args: Parameters<typeof fs.writeFileSync>): void => {
+      if (!dropped && String(args[0]).includes('0002-')) {
+        dropped = true;
+        const left = JSON.parse(readFileSync(intakeFile(home), 'utf8')).filter((x: Intake) => x.id !== id);
+        real(intakeFile(home), JSON.stringify(left, null, 2) + '\n');
+      }
+      return real(...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      await boardIntake(home, 'yes', { id }, d);
+      await intakesIdle();
+    } finally {
+      fs.writeFileSync = real;
+      syncBuiltinESMExports();
+    }
+    assert.equal(existsSync(join(root, 'plans', '0001-one.goal.txt')), true);
+    assert.equal(existsSync(join(root, 'plans', '0002-two.goal.txt')), true);
+    assert.equal(readIntakes(home).some((r) => r.id === id), false);
+    assert.deepEqual(logs, [`intake ${id} ${root}: started 0001-one, 0002-two`]);
+    assert.equal(wakes.count, 1);
+  });
+});
+
+test('intake restart clears: recoverIntakes removes every stored started record, keeps waiting and failed records and an invalid entry as they are, and writes nothing on a second call', async () => {
+  await withHome(async (home) => {
+    mkdirSync(join(home, '.selfwind'), { recursive: true });
+    const file = intakeFile(home);
+    const started = record('s', { state: 'started', plans: ['0001-x'] });
+    const waiting = record('w', { state: 'waiting', direction: 'd' });
+    const failed = record('f', { state: 'failed', error: 'e' });
+    const bad = { id: 'bad', state: 'gone' };
+    writeFileSync(file, JSON.stringify([started, waiting, record('r', { state: 'running' }), failed, record('x', { state: 'writing', answer: 'c' }), bad]));
+    assert.deepEqual(readIntakes(home).find((r) => r.id === 's'), started);
+    recoverIntakes(home);
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Array<Record<string, unknown>>;
+    assert.equal(raw.some((x) => x.state === 'started'), false);
+    assert.deepEqual(raw.find((x) => x.id === 'w'), waiting);
+    assert.deepEqual(raw.find((x) => x.id === 'f'), failed);
+    assert.deepEqual(raw.find((x) => x.id === 'bad'), bad);
+    assert.equal(raw.find((x) => x.id === 'r')?.state, 'failed');
+    assert.equal(raw.find((x) => x.id === 'x')?.state, 'waiting');
+    const once = readFileSync(file, 'utf8');
+    recoverIntakes(home);
+    assert.equal(readFileSync(file, 'utf8'), once);
   });
 });
 
@@ -452,20 +527,18 @@ test('intake recover: a waiting record stays, a running one turns failed, a writ
     const file = intakeFile(home);
     mkdirSync(join(home, '.selfwind'), { recursive: true });
     const waiting = record('w', { state: 'waiting', direction: 'd' });
-    const started = record('s', { state: 'started', plans: ['0001-x'] });
     const failed = record('f', { state: 'failed', error: 'e' });
-    writeFileSync(file, JSON.stringify([waiting, record('r', { state: 'running' }), record('x', { state: 'writing', answer: 'c' }), started, failed]));
+    writeFileSync(file, JSON.stringify([waiting, record('r', { state: 'running' }), record('x', { state: 'writing', answer: 'c' }), failed]));
     recoverIntakes(home);
     const after = readIntakes(home);
     assert.deepEqual(after.find((r) => r.id === 'w'), waiting);
-    assert.deepEqual(after.find((r) => r.id === 's'), started);
     assert.deepEqual(after.find((r) => r.id === 'f'), failed);
     assert.equal(after.find((r) => r.id === 'r')?.state, 'failed');
     assert.equal(after.find((r) => r.id === 'r')?.error, 'the daemon stopped while the intake ran');
     assert.equal(after.find((r) => r.id === 'x')?.state, 'waiting');
     assert.equal(after.find((r) => r.id === 'x')?.error, 'the daemon stopped before the goals were written; give the yes again');
 
-    const compact = JSON.stringify([waiting, started, failed]);
+    const compact = JSON.stringify([waiting, failed]);
     writeFileSync(file, compact);
     recoverIntakes(home);
     assert.equal(readFileSync(file, 'utf8'), compact);
@@ -636,17 +709,18 @@ test('board image new idea: an idea with an image keeps it under the intake fold
 test('board image goals: each goal written from an intake with images gets them in its own plan folder and its goal file', async () => {
   await withHome(async (home, root) => {
     const s = scripted([reply(VALID), reply('```json\n["First goal", "Second goal"]\n```')]);
-    const { d } = rig(s.start);
+    const { d, logs } = rig(s.start);
     await boardIntake(home, 'new', { repo: root, idea: 'Two things', images: [{ type: 'image/png', data: pngOf().toString('base64') }] }, d);
     await intakesIdle();
     const id = readIntakes(home)[0].id;
     const yes = await boardIntake(home, 'yes', { id }, d);
     assert.equal(yes.ok, true);
     await intakesIdle();
-    const rec = readIntakes(home)[0];
-    assert.equal(rec.state, 'started');
-    assert.equal(rec.plans.length, 2);
-    for (const plan of rec.plans) {
+    assert.deepEqual(readIntakes(home), []);
+    const started = logs.find((line) => line.includes(': started ')) as string;
+    const plans = started.slice(started.indexOf(': started ') + ': started '.length).split(', ');
+    assert.equal(plans.length, 2);
+    for (const plan of plans) {
       const kept = join(root, '.selfwind', 'attachments', plan, 'goal-1.png');
       assert.deepEqual(readFileSync(kept), pngOf());
       assert.equal(readFileSync(join(root, 'plans', `${plan}.goal.txt`), 'utf8'), `${plan.endsWith('first-goal') ? 'First goal' : 'Second goal'}\n\nImage: ${kept}\n`);
@@ -740,7 +814,7 @@ test('intake json choices: a yes with picks stores the choices sorted by open po
     assert.ok(prompt.includes("## The owner's choices"));
     assert.ok(prompt.includes('- How does a Ready card show it is half built? Picked: A label resumes'));
     assert.ok(prompt.includes(OPEN_POINT_LINE));
-    assert.equal(readIntakes(home)[0].state, 'started');
+    assert.deepEqual(readIntakes(home), []);
   });
 });
 
@@ -793,8 +867,7 @@ test('intake json choices: a yes without choices stores an empty list of choices
     assert.equal((await boardIntake(home, 'yes', { id }, d)).ok, true);
     assert.deepEqual(readIntakes(home)[0].choices, []);
     await intakesIdle();
-    assert.deepEqual(readIntakes(home)[0].choices, []);
-    assert.equal(readIntakes(home)[0].state, 'started');
+    assert.deepEqual(readIntakes(home), []);
   });
 });
 
@@ -810,9 +883,9 @@ test('intake json old record: a record with a markdown direction and no choices 
     assert.deepEqual(await boardIntake(home, 'yes', { id: 'old', choices: [{ point: 0, option: 0 }] }, d), { ok: false, reason: 'the direction has no open points' });
     assert.equal(s.calls.length, 0);
     assert.equal((await boardIntake(home, 'yes', { id: 'old' }, d)).ok, true);
-    await intakesIdle();
-    assert.equal(readIntakes(home)[0].state, 'started');
     assert.deepEqual(readIntakes(home)[0].choices, []);
+    await intakesIdle();
+    assert.deepEqual(readIntakes(home), []);
   });
 });
 

@@ -219,14 +219,16 @@ export function goalsOf(text: string): { goals: string[] } | { error: string } {
   return { goals };
 }
 
-// Settles what the last daemon left behind: a running record failed, a writing record waits for the yes again.
+// Settles what the last daemon left behind: a started record is dropped, a running record failed, a writing record waits for the yes again.
 export function recoverIntakes(home: string): void {
   mutate(home, (list) => {
-    list.forEach((x, i) => {
-      if (!isIntake(x)) return;
-      if (x.state === 'running') list[i] = { ...x, state: 'failed', error: 'the daemon stopped while the intake ran' };
+    for (let i = list.length - 1; i >= 0; i--) {
+      const x = list[i];
+      if (!isIntake(x)) continue;
+      if (x.state === 'started') list.splice(i, 1);
+      else if (x.state === 'running') list[i] = { ...x, state: 'failed', error: 'the daemon stopped while the intake ran' };
       else if (x.state === 'writing') list[i] = { ...x, state: 'waiting', error: 'the daemon stopped before the goals were written; give the yes again' };
-    });
+    }
   });
 }
 
@@ -288,7 +290,6 @@ function settle(home: string, root: string, id: string, fields: Partial<Intake>,
     return null;
   }
   if (next.state === 'waiting') d.log(`intake ${id} ${root}: waiting for the yes${next.error === null ? '' : `: ${next.error}`}`);
-  else if (next.state === 'started') d.log(`intake ${id} ${root}: started ${next.plans.join(', ')}`);
   else if (next.state === 'failed') d.log(`intake ${id} ${root}: failed: ${next.error}`);
   return next;
 }
@@ -353,7 +354,11 @@ async function goals(home: string, root: string, rec: Intake, d: IntakeResolved)
       return;
     }
   }
-  settle(home, root, rec.id, { state: 'started', plans, error: null }, d);
+  mutate(home, (list) => {
+    const at = list.findIndex((x) => isIntake(x) && x.id === rec.id);
+    if (at >= 0) list.splice(at, 1);
+  });
+  d.log(`intake ${rec.id} ${root}: started ${plans.join(', ')}`);
   d.wake();
 }
 
