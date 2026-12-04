@@ -12,7 +12,7 @@ Today a task section states its rules in prose. The builder skill says every rul
 - `src/proof.ts`: `run(argv, { cwd, env, timeoutMs })` returns `{ code, timedOut, ms, output }`, where `output` is the last 2000 characters.
 - `src/run.ts:275-298`: `proveStep`, the step after promote and before review. `addNote`, `st.proof`, `st.blamed`. `config.deadlines.test` is the deadline of one test run. `cleanEnv` comes from `src/env.ts`.
 - `src/brief.ts`: the briefs pass each task record whole through `JSON.stringify`, so `rules` reaches builders and reviewers without a change.
-- `test/run.test.ts:31-160`: `Spec`, `planFor`, `testSource`, `writeBuild`, `normal`, `fakeStart`, `runOpts`, `TWO_LEVELS`, `ONE_CP`.
+- `test/run.test.ts:31-160`: `Spec`, `planFor`, `testSource`, `moduleSource`, `writeBuild`, `normal`, `fakeStart`, `runOpts`, `TWO_LEVELS`, `ONE_CP`.
 - `test/add.test.ts:37`: the fixture task record of the add tests.
 - `skills/lead/SKILL.md`, `skills/builder/SKILL.md`, `skills/reviewer/SKILL.md`, `skills/plan-reviewer/SKILL.md`, and their tests `test/lead-limits.test.ts`, `test/builder-skill.test.ts` (line for line), `test/reviewer-skill.test.ts` (line for line), `test/plan-reviewer-skill.test.ts` (line for line). `test/skills.test.ts` holds the lead, builder and reviewer skills to at most 80 lines.
 - Tests use `node:test` and `node:assert/strict`. Imports carry the `.ts` extension. `npm test` runs `node --test "test/*.test.ts"`.
@@ -39,10 +39,10 @@ Pinned lines:
 `src/plan.ts`:
 
 - Add `export interface Rule { rule: string; test: string }` and the optional field `rules?: Rule[]` to `Task`.
-- Rule 1 accepts a task whose keys are exactly `TASK_KEYS`, or exactly `TASK_KEYS` plus `rules`. Keep a constant for the second list (for example `RULE_TASK_KEYS`) so that the check is one condition: `(sameKeys(t, TASK_KEYS) || sameKeys(t, RULE_TASK_KEYS))`.
+- Rule 1 accepts a task whose keys are exactly `TASK_KEYS`, or exactly `TASK_KEYS` plus `rules`. Keep a constant for the second list (for example `RULE_TASK_KEYS`) so that the check is one condition: `(sameKeys(t, TASK_KEYS) || sameKeys(t, RULE_TASK_KEYS))`. A task with `rules` and one more key gets the present Rule 1 error, `<task>: task has a missing field, a wrong type or an empty required string`.
 - Add Rule 12 at the end of `check`. For each task that has the key `rules`:
-  - When `rules` is not an array of at least one item: `<task>: rules must be a non-empty list`.
-  - For rule number n (counting from 1): when `test` is missing, is not a string or is blank, `<task>: rule <n> names no test`. Otherwise, when the item is not an object with exactly the keys `rule` and `test`, or `rule` is not a non-blank string, or `rule` or `test` holds a line break: `<task>: rule <n> must have exactly the fields rule and test, each one line`.
+  - When `rules` is not an array, or is an array with no items: `<task>: rules must be a non-empty list`.
+  - For rule number n (counting from 1): when `test` is missing, is not a string or is blank, `<task>: rule <n> names no test`. Otherwise, when the item is not an object with exactly the keys `rule` and `test`, or `rule` is missing, not a string or blank, or `rule` or `test` holds a line break: `<task>: rule <n> must have exactly the fields rule and test, each one line`.
   - When two rules of one task have the same `test`: `<task>: two rules name the test <test>`, once for each name used more than once.
 - `writePlan` needs no change: it writes the task records as they were read, `rules` included.
 
@@ -51,9 +51,10 @@ Pinned lines:
 `test/plan-rules.test.ts`, new. It builds its plans in memory with the seven sections, as `test/run.test.ts` `planFor` does. It runs the real command with `spawnSync(process.execPath, [CLI, 'check', file], { encoding: 'utf8' })`, where `CLI` is `bin/selfwind.ts`, on a file in a fresh temp directory that it removes in `finally`. Each rule has one test, whose name starts with:
 
 - `plan rules old:` a plan whose task has no `rules` field: `loadPlan` gives no errors, and `selfwind check` on it exits 0.
-- `plan rules no test:` a task with `rules: [{"rule": "x holds"}]`, and another plan with `test: ""`: `selfwind check` exits 1, and stderr holds `t1: rule 1 names no test`.
-- `plan rules empty:` `rules: []` gives the error `t1: rules must be a non-empty list`.
-- `plan rules shape:` a rule with an extra field, and a rule whose `rule` holds a line break, each give `t1: rule 1 must have exactly the fields rule and test, each one line`.
+- `plan rules no test:` three plans, one each with t1 given `rules: [{"rule": "x holds"}]`, `test: ""` and `test: 5`. For each, `selfwind check` exits 1, and stderr holds `t1: rule 1 names no test`.
+- `plan rules empty:` `rules: []` and `rules: "x"` each give the error `t1: rules must be a non-empty list`.
+- `plan rules shape:` four rules, each in its own plan, each give `t1: rule 1 must have exactly the fields rule and test, each one line`: a rule with an extra field, a rule whose `rule` holds a line break, a rule whose `test` holds a line break, a rule whose `rule` is `"  "`, and a rule with no `rule` field.
+- `plan rules keys:` a task with `rules` (one valid rule) and one more key `extra` gives an error that holds `t1: task has a missing field, a wrong type or an empty required string`. The same task without `extra` gives no error.
 - `plan rules twice:` two rules of t1 with the test `a b` give `t1: two rules name the test a b`. The same test name used once each in two different tasks gives no error.
 - `plan rules new:` `checkNewPlan` on an open plan whose task has no `rules` returns an error list that holds `t1: a new plan gives each task its rules`. With one valid rule it returns `[]`.
 - `plan rules kept:` `writePlan` on a plan with rules writes them back, and `loadPlan` reads the same rules again.
@@ -64,27 +65,35 @@ Pinned lines:
 
 ```
 export interface RuleMiss { task: string; rule: string; test: string; reason: string }
+export function escapeName(name: string): string
 export async function checkRules(cwd: string, tasks: { id: string; owns: string[]; rules?: { rule: string; test: string }[] }[], opts: { env?: Record<string, string>; timeoutMs?: number }): Promise<RuleMiss[]>
 ```
 
-It never throws. It returns the misses in the order of the tasks and their rules. A task without `rules` gives none and runs nothing.
+`escapeName` puts a backslash before every one of the fourteen characters `\ ^ $ . * + ? ( ) [ ] { } | /` in the name and leaves every other character as it is.
 
-- **Count.** For each rule, count the occurrences of the name as a string literal (`'<name>'`, `"<name>"` and `` `<name>` ``) in every file the task owns, from `cwd`. A file that is missing, is a directory or cannot be read counts 0.
+`checkRules` never throws. An error while it checks one rule (such as an owned path that is not a string) gives a miss for that rule with the reason `the rule check failed: <message>`, and the check goes on with the next rule. It returns the misses in the order of the tasks and their rules. A task without `rules` gives none and runs nothing.
+
+- **Count.** For each rule, count the occurrences of the name as a string literal (`'<name>'`, `"<name>"` and `` `<name>` ``) in every file the task owns, from `cwd`. A file that cannot be read, such as a missing file or a directory, counts 0.
   - 0 occurrences: reason `no test named "<name>" in the files the task owns`.
   - More than 1: reason `the test name "<name>" stands <n> times in the files the task owns`.
-- **Run.** When the name stands exactly once, in `<file>`, run `[process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', <the name with every one of \ ^ $ . * + ? ( ) [ ] { } | / escaped by a backslash>, <file>]` with `run` from `src/proof.ts`, with `cwd`, `opts.env` and `opts.timeoutMs`.
-  - The run passes when it did not time out, exits 0, its output has a line `# pass <n>` with n of 1 or more, and a line `# fail 0`.
+- **Run.** When the name stands exactly once, in `<file>`, run `[process.execPath, '--test', '--test-reporter=tap', '--test-name-pattern', escapeName(<name>), <file>]` with `run` from `src/proof.ts`, with `cwd`, `opts.env` and `opts.timeoutMs`.
+  - The run passes when it did not time out, exits 0, and its output has a line `# pass <n>` with n of 1 or more.
   - A timed-out run: reason `the test "<name>" in <file> timed out`.
   - Exit 0 with no `# pass` line of 1 or more: reason `the test "<name>" in <file> ran no test`.
   - Any other failure: reason `the test "<name>" in <file> does not pass` and, on the next line, the output of the run.
 
-`test/rules.test.ts`, new. Each test writes its own temp directory with a `package.json` of `{"type":"module"}` and test files `test/x.test.mjs` that use `node:test`, and removes the directory in `finally`. Each rule has one test, whose name starts with:
+`test/rules.test.ts`, new. Each test writes its own temp directory with a `package.json` of `{"type":"module"}` and test files under `test/` that use `node:test`, and removes the directory in `finally`. Each rule has one test, whose name starts with:
 
 - `rules check missing:` a rule whose name stands in no owned file gives one miss whose reason starts with `no test named`, and no process runs (the owned file holds a test that would fail if it ran).
+- `rules check unreadable:` a task owns `test/gone.test.mjs` (missing), `test/dir` (a directory) and `test/x.test.mjs`, which holds a passing test with the rule's name once: the result is `[]`. A rule whose name stands only in a file the task does not own, while the task owns only the missing file and the directory, gives a miss whose reason starts with `no test named`.
 - `rules check twice:` a name that stands in two owned files gives the reason `the test name "<name>" stands 2 times in the files the task owns`.
-- `rules check fails:` a named test that fails gives a reason that starts with `the test "<name>" in test/x.test.mjs does not pass`.
+- `rules check quotes:` a passing test whose name is written in double quotes and another whose name is written as `` String.raw`<name>` `` each give `[]`. A name written once in single quotes and once in double quotes in one owned file gives the reason `the test name "<name>" stands 2 times in the files the task owns`.
+- `rules check fails:` a named test that fails with `assert.equal(1, 2, 'boom here')` gives a reason whose first line is `the test "<name>" in test/x.test.mjs does not pass` and whose lines after the first hold `boom here`.
+- `rules check timeout:` a named test that waits 20 seconds, checked with `timeoutMs: 2000`, gives the reason `the test "<name>" in test/x.test.mjs timed out`.
 - `rules check pass:` a passing test named `holds (one) rule` gives `[]`. The parentheses make this test fail when the name is not escaped.
+- `rules check escape:` `escapeName('a\\^$.*+?()[]{}|/b')` equals `'a\\\\\\^\\$\\.\\*\\+\\?\\(\\)\\[\\]\\{\\}\\|\\/b'`: one backslash before each of the fourteen characters, nothing else changed.
 - `rules check none ran:` a name that stands once, in `test.skip('<name>', ...)`, gives the reason `the test "<name>" in test/x.test.mjs ran no test`.
+- `rules check never throws:` a task whose `owns` is `[42 as never]`, with one rule, makes `checkRules` resolve (not reject) to a list of one miss with that task id and rule.
 - `rules check old:` a task without `rules`, and a task whose owned file does not exist and that has no rules, give `[]`.
 - `rules check order:` two tasks with one miss each give the misses in the order of the tasks, each with its task id, rule and test.
 
@@ -100,6 +109,7 @@ It never throws. It returns the misses in the order of the tasks and their rules
 
 - Give `Spec` tasks an optional `rules`. `planFor` writes the field `rules` only for a task that has one, so every existing test keeps its plan as it is.
 - Test `rules run back: a build whose named test is missing goes back to the builder before any review, with the rule named in its note`. Use `ONE_CP` with t1 given `rules: [{ rule: 't1 keeps its rule', test: 't1 holds its rule' }]`, `ladderCfg(TWO_LEVELS)` and `fakeStart`. The first build is `normal`. The second build also writes `test/t1.test.js` with a second passing test named `t1 holds its rule`. Check the following: no reviewer call comes before the second builder call; the prompt of the second builder call holds `rule not held: t1 keeps its rule (test "t1 holds its rule")`; and the run ends `done`.
+- Test `rules run both: a build that fails a criterion and misses a named test goes back once with both notes`. Same plan and config. The first build writes `moduleSource('t1', 2)`, so the criterion of t1 fails, and leaves the named test out. The second build is as in `rules run back`. Check the following: no reviewer call comes before the second builder call; the prompt of the second builder call holds both `not proved: t1-run` and `rule not held: t1 keeps its rule (test "t1 holds its rule")`; there are exactly two builder calls for t1 before the first reviewer call; and the run ends `done`.
 - The existing tests, whose plans have no rules, still pass: an old plan still runs and proves.
 
 ### t4
@@ -107,10 +117,11 @@ It never throws. It returns the misses in the order of the tasks and their rules
 After t1, `checkNewPlan` refuses a task without `rules`, so fixture plans that go through `addPlan`, `selfwind add`, a lead reply through `startGoal` or the plan review now fail.
 
 - Run `npm test`.
-- For every failing test whose output names `a new plan gives each task its rules`, add `rules: [{ rule: '<a short sentence>', test: '<a name>' }]` to every task record of that test's fixture plan. In JSON text, add `"rules": [{"rule": "...", "test": "..."}]`. The names never run: no fixture plan reaches the driver's rule check with a missing test, because these fixtures do not build.
+- For every failing test whose output names `a new plan gives each task its rules`, add `rules: [{ rule: '<a short sentence>', test: '<a name>' }]` to every task record of that test's fixture plan. In JSON text, add `"rules": [{"rule": "...", "test": "..."}]`.
+- When the same fixture plan also feeds a test that runs the driver (`runPlan`, `startGoal` through a build, the daemon or a carry), the driver checks its rules after the build. Then each rule's `test` is exactly the name of a passing test that the fixture's fake build writes into a file the task owns. For example, `planWith` in `test/action-question.test.ts` feeds both `block checked` and the driver tests `asked at once` and `ship waits`, and its builds write `test('t1 returns one', ...)` into `test/t1.test.js`, so its rule's test is `t1 returns one`. Only a fixture that no driver test runs may use any name.
 - A fixture meant to be refused for another reason gets rules too, so that its error list stays as the test expects.
 - Change no assertion and no other field.
-- In `test/add.test.ts`, the fixture task record at line 37 gets its `rules` on that same line.
+- In `test/add.test.ts`, the fixture task record at line 37 gets its `rules` on that same line. The test `add: a checked plan lands in plans/, is committed and is Ready` then passes again, and it fails when that `rules` field is dropped.
 - A failing file this task does not own is a `skipped` line, never a change.
 - `npm test` passes once t4 is in.
 
@@ -186,7 +197,7 @@ The reviewer gets the records of each checkpoint and the diff, and checks these 
 - Nothing changed outside the owned files.
 - The pinned text `if (failed.length === 0 && r.code === 0) { st.proof = 'passed'; return; }` still stands exactly once in `src/run.ts`. The pinned text `A rule with no such test is a reason.` still stands exactly once in `skills/plan-reviewer/SKILL.md`.
 - A task without `rules` still loads through `loadPlan` and `acceptReplan`. Only `checkNewPlan` asks for the field.
-- t4 changed only fixture plans (it added `rules` fields) and no assertion.
+- t4 changed only fixture plans (it added `rules` fields) and no assertion. A fixture that a driver test runs names, in each rule, a test that its fake build writes.
 - The lead skill has no more lines than before, and every skill keeps to 80 lines.
 
 Hand over: the plan file, the ledger and git hold the whole state.
