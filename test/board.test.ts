@@ -2534,8 +2534,8 @@ test('glance direction edges: a JSON direction with a block of the wrong type dr
 test('glance direction code: text between backticks becomes a code element, and the rest a span', async () => {
   const r = boardRig();
   const direction = JSON.stringify({ title: 't', summary: 's', out: ['`answer` and `boardAnswer`: they only write and wake', 'x `y` z `w'] });
-  await drawList(r, [intakeRec({ id: 'c1', state: 'waiting', direction })]);
-  const out = classed(r.intakeNow.kids[0], 'dir-out')[0];
+  const [box] = await drawEach(r, [intakeRec({ id: 'c1', state: 'waiting', direction })]);
+  const out = classed(box, 'dir-out')[0];
   const cell = (i: number) => rowsOf(out)[i].kids[1].kids.map((k: any) => [k.tag, k.textContent]);
   assert.deepEqual(cell(0), [['code', 'answer'], ['span', ' and '], ['code', 'boardAnswer'], ['span', ': they only write and wake']]);
   assert.deepEqual(cell(1), [['span', 'x '], ['code', 'y'], ['span', ' z `w']]);
@@ -2607,8 +2607,7 @@ test('glance direction artboard: the Board artboard shows the direction view wit
 
 test('glance direction view: the In and Out rows carry their marks, the recommended option is marked, and Cancel is the dir-x link', async () => {
   const r = boardRig();
-  await drawList(r, [intakeRec({ id: 'v4', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
-  const box = r.intakeNow.kids[0];
+  const [box] = await drawEach(r, [intakeRec({ id: 'v4', state: 'waiting', direction: JSON.stringify(EXAMPLE) })]);
   assert.deepEqual(rowsOf(classed(box, 'dir-in')[0]).map((row: any) => row.kids[0].textContent), ['✓', '✓', '✓']);
   assert.deepEqual(rowsOf(classed(box, 'dir-out')[0]).map((row: any) => row.kids[0].textContent), ['–', '–', '–']);
   assert.equal(buttonNamed(box, '★ Board only').className, 'opt opt-rec');
@@ -2619,8 +2618,8 @@ test('glance direction view: the In and Out rows carry their marks, the recommen
 test('glance direction edges: an idea over 120 characters with no space is cut at 120 and gets the ellipsis', async () => {
   const r = boardRig();
   const idea = 'x'.repeat(130);
-  await drawList(r, [intakeRec({ id: 'e8', idea, state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }) })]);
-  assert.equal(classed(r.intakeNow.kids[0], 'dir-idea')[0].textContent, 'Your idea: “' + 'x'.repeat(120) + '…”');
+  const [box] = await drawEach(r, [intakeRec({ id: 'e8', idea, state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }) })]);
+  assert.equal(classed(box, 'dir-idea')[0].textContent, 'Your idea: “' + 'x'.repeat(120) + '…”');
 });
 
 test('glance direction edges: a block of a wrong type is left out without a throw, for out, doneWhen, evidence, parts and labels', async () => {
@@ -2679,6 +2678,10 @@ test('tabs board: the page opens on Board, and the chosen tab stays through a pu
   assert.equal(r.tabIntake.getAttribute('aria-pressed'), 'false');
   assert.equal(r.page.getAttribute('data-view'), 'board');
   assert.equal(r.intakeView.hidden, true);
+  const page = pageHtml('tok');
+  for (const rule of ['.wrap[data-view="intake"] #board > :not(.tabs) { display: none; }', '.wrap[data-view="intake"] #plan { display: none; }']) {
+    assert.ok(page.includes(rule), rule);
+  }
 
   r.tabIntake.listeners.click({});
   assert.equal(r.intakeView.hidden, false);
@@ -2687,6 +2690,11 @@ test('tabs board: the page opens on Board, and the chosen tab stays through a pu
   assert.equal(r.tabIntake.getAttribute('aria-pressed'), 'true');
 
   r.sources[0].onmessage({ data: '<p>P</p>' });
+  assert.equal(r.page.getAttribute('data-view'), 'intake');
+  assert.equal(r.intakeView.hidden, false);
+
+  r.run.listIntakes();
+  await settle();
   assert.equal(r.page.getAttribute('data-view'), 'intake');
   assert.equal(r.intakeView.hidden, false);
 
