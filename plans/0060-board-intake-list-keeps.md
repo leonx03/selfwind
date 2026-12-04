@@ -8,9 +8,9 @@ Both open points are settled from the code. The record leaves at once, because t
 
 ## Read first
 
-- `src/intake.ts`: `goals` (the loop over `startGoal` and the final `settle` to `started`), `settle` (its `started` log branch), `recoverIntakes`, `mutate`, and the `cancel` action, which shows how a record is removed.
+- `src/intake.ts`: `goals` (the loop over `startGoal` and the final `settle` to `started`), `settle` (its `started` log branch), `isIntake`, `readIntakes`, `recoverIntakes`, `mutate`, and the `cancel` action, which shows how a record is removed.
 - `src/cmd/daemon.ts` line 54: the daemon calls `recoverIntakes(home)` at start.
-- `test/intake.test.ts`: the tests named `intake yes`, `intake correction`, `intake recover`, `intake log`, `board image goals`, `intake json choices` and `intake json old record`, which read a `started` record today.
+- `test/intake.test.ts`: the tests named `intake yes`, `intake correction`, `intake failures`, `intake recover`, `intake log`, `board image goals`, `intake json choices` and `intake json old record`, which read a `started` record today.
 - `src/board.ts` `drawIntakes`: it keeps only running, waiting, writing and failed records. Do not change it.
 
 Pinned lines:
@@ -29,18 +29,23 @@ Pinned lines:
 
 In `src/intake.ts`:
 
-- `goals(home, root, rec, d)`: after every goal of the reply is written with `startGoal`, remove the record from `intake.json` instead of calling `settle(..., { state: 'started', plans, error: null }, d)`. Remove it with `mutate`, by its id, the way the `cancel` action does. Then log exactly the line logged today, `intake <id> <root>: started <plan ids joined by ", ">`, and call `d.wake()` once, as now. When the record is already gone at that point (a cancel during `startGoal`), log and wake all the same: the plans exist.
-- A `startGoal` that throws still settles the record `failed` with its error and the plans written so far. That path does not change.
+- `goals(home, root, rec, d)`: after every goal of the reply is written with `startGoal`, remove the record from `intake.json` instead of calling `settle(..., { state: 'started', plans, error: null }, d)`. Remove it with `mutate`, by its id, the way the `cancel` action does. Then log exactly the line logged today, `intake <id> <root>: started <plan ids joined by ", ">`, and call `d.wake()` once, as now. When the record is already gone at that point (a cancel during `startGoal`), log and wake all the same: the plans exist. The test `intake started clears` covers this case (see below).
+- A `startGoal` that throws still settles the record `failed` with its error and the plans written so far. That path does not change. Its test is the last case of `intake failures` (the `disk full` case: a failed record with plans `['0001-one']`, error `disk full` and no wake). Keep that case exactly as it is; it must still pass.
 - `settle`: drop the branch that logs a `started` state. Nothing turns a record `started` any more.
-- `recoverIntakes(home)`: also remove every record in state `started` from the list, next to running → failed and writing → waiting. Leave waiting and failed records and records that are not valid exactly as they are. `mutate` still writes nothing when nothing changed.
+- `recoverIntakes(home)`: also remove every record in state `started` from the list, next to running → failed and writing → waiting. Leave waiting and failed records and entries that are not valid records exactly as they are. `mutate` still writes nothing when nothing changed.
 - Keep `'started'` in `IntakeState` and in `STATES`, so that an old record still reads until a daemon start clears it.
 - `boardIntake` does not change.
 
 In `test/intake.test.ts`:
 
-- Add a test named `intake started clears: ...`. A yes whose goals session gives two goals leaves both goal files under `plans/`, one wake and the log line `intake <id> <root>: started 0001-first-goal, 0002-second-goal`. Its record is gone from `readIntakes(home)`, and a failed record and a waiting record that were in the file before stay byte for byte.
-- Add a test named `intake recover started: ...`. With a file that holds a started, a waiting, a failed, a running and a writing record, `recoverIntakes` leaves no started record, leaves the waiting and failed ones as they were, and repairs the running and writing ones as today. A second call on that result writes nothing.
-- Update the tests that expect a `started` record after a yes to expect no record: `intake yes` (keep `intake yes` in its name), `intake correction`, `intake json choices` (both), and `intake json old record`, where the `choices` check moves to before the goals session ends. In `board image goals`, take the plan ids from the files under `plans/` or from the log line, not from the record. In `intake recover`, a stored started record is now gone. The expected lines of `intake log` stay the same.
+- Add a test named `intake started clears: ...` with two cases.
+  - A yes whose goals session gives two goals leaves both goal files under `plans/`, one wake and the log line `intake <id> <root>: started 0001-first-goal, 0002-second-goal`. Its record is gone from `readIntakes(home)`, and a failed record and a waiting record that were in the file before stay byte for byte.
+  - A record that is gone before the last goal is written still gets the started line and one wake. Patch `fs.writeFileSync` the way the `disk full` case of `intake failures` does: when the goal file of the last goal is written, first write `intake.json` (with the real `writeFileSync`) without that record, then write the goal file. After `intakesIdle()`, both goal files exist, `readIntakes(home)` holds no record with that id, the log holds the started line with both plan ids, and the wake count is 1.
+- Add a test named `intake restart clears: ...`. Its file holds a started, a waiting, a failed, a running and a writing record, plus one entry that is not a valid record (for example `{ "id": "bad", "state": "gone" }`).
+  - Before `recoverIntakes`, `readIntakes(home)` holds the started record unchanged, so the test fails when `'started'` leaves `STATES`.
+  - After `recoverIntakes`, read the raw file with `JSON.parse(readFileSync(intakeFile(home), 'utf8'))`, not through `readIntakes`. No entry has state `started`. The waiting and failed records and the invalid entry are deep-equal to what was written. The running and writing records are repaired as today.
+  - A second call on that result writes nothing: the file text stays the same.
+- Update the tests that expect a `started` record after a yes to expect no record: `intake yes` (keep `intake yes` in its name), `intake correction`, `intake json choices` (both), and `intake json old record`, where the `choices` check moves to before the goals session ends. In `board image goals`, take the plan ids from the files under `plans/` or from the log line, not from the record. In `intake recover`, a stored started record is now gone: drop the `started` record from its fixture and from its expected lists, and keep its name. The expected lines of `intake log` stay the same.
 
 In `plans/0035-board-part-3-of-5-new-goal-from-the-page.md`, add two lines to the end of `## Replaced`:
 
@@ -66,7 +71,7 @@ In `plans/0035-board-part-3-of-5-new-goal-from-the-page.md`, add two lines to th
 ```json
 [
   {"id":"intake-started-clears","task":"t1","claim":"When every goal of a yes is written, the intake record is removed from intake.json, with the started log line and one wake, while the other records stay as they were.","test":["node","--test","--test-name-pattern","intake started clears","test/intake.test.ts"],"mutation":{"file":"src/intake.ts","intent":"Write the record as started with its plans instead of removing it after the last goal is written.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"intake-recover-started","task":"t1","claim":"On daemon start recoverIntakes removes every stored started record and leaves waiting and failed records unchanged.","test":["node","--test","--test-name-pattern","intake recover started","test/intake.test.ts"],"mutation":{"file":"src/intake.ts","intent":"Leave a record in state started in place on recovery.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"intake-recover-started","task":"t1","claim":"On daemon start recoverIntakes removes every stored started record and leaves waiting and failed records unchanged.","test":["node","--test","--test-name-pattern","intake restart clears","test/intake.test.ts"],"mutation":{"file":"src/intake.ts","intent":"Leave a record in state started in place on recovery.","find":"","replace":""},"status":"failed","evidence":null}
 ]
 ```
 
@@ -76,8 +81,10 @@ The reviewer gets the checkpoint's records and the diff, and answers:
 
 - Does each test really test its claim, and does each pin match its intent and change behaviour?
 - Can a record still be written in state `started` anywhere in `src/`?
-- Does a `startGoal` that throws still leave a failed record with its error and the plans written so far, so the owner can read why it failed?
-- Do running, waiting, writing and failed records stay exactly as before, in `goals` and in `recoverIntakes`?
+- Does a `startGoal` that throws still leave a failed record with its error and the plans written so far, so the owner can read why it failed, and does the `disk full` case of `intake failures` still pass unchanged?
+- Does a record that is gone before the last goal is written still get the started line and one wake?
+- Do running, waiting, writing and failed records and invalid entries stay exactly as before, in `goals` and in `recoverIntakes`?
+- Does `'started'` stay in `IntakeState` and `STATES`?
 - Is the started log line still written once, with the same text?
 - Do `src/board.ts`, `startGoal` and the goals prompt stay unchanged?
 - Does `plans/0035-board-part-3-of-5-new-goal-from-the-page.md` get the two `## Replaced` lines in the same commit?
