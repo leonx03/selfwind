@@ -38,13 +38,13 @@ Done when `npm test` passes, including:
 - `src/intake.ts`:
   - `direction` (lines 291-315): the first session, the check with `directionOf`, the one retry on line 302, and the failed settle on line 310.
   - `boardOpening` (line 160) and `goalsPrompt` (line 164), which wraps the direction in `fence`.
-- `src/brief.ts`: `fence` (line 82) gives four lines: one sentence, `BEGIN DATA <marker>`, the text, `END DATA <marker>`. The marker is random on each call.
+- `src/brief.ts`: `fence` (line 82) gives four lines: one sentence, `BEGIN DATA <marker>`, the text, `END DATA <marker>`. The marker is random on each call. A blank text gives an empty line between the `BEGIN DATA` and `END DATA` lines.
 - `src/direction.ts`:
   - `DIRECTION_SHAPE` (lines 18-32).
   - The limits of the check: `str` with its default of 300 (line 50), `title` (78-82), `summary` (84-88), `progress` (98-107), the card text of 40 (line 112), the option of 60 (line 146), and the list sizes in `CHECKS` (152-164).
   - The check words a broken limit in five ways after the path: `is longer than N characters`, `has more than N words`, `has more than N sentences`, `must have A to B items` and `must be an integer from A to B`. For a card's `done` the last one reads `must be an integer from 0 to total`.
 - `src/cmd/plan.ts`: `opening` (line 29) and `showDirection` (lines 67-82).
-- `test/intake.test.ts`: the helpers `withHome`, `reply`, `scripted`, `rig`, `newIdea`, and the constants `EXAMPLE`, `EXAMPLE_JSON`, `VALID`. The three tests named `intake json retry:` stay unchanged and must still pass.
+- `test/intake.test.ts`: the helpers `withHome`, `reply`, `scripted`, `rig`, `newIdea`, and the constants `EXAMPLE`, `EXAMPLE_JSON`, `VALID`. `VALID` pretty-prints the json with an indent of 2; `EXAMPLE_JSON` is compact. The three tests named `intake json retry:` stay unchanged and must still pass.
 - `test/direction.test.ts`: `SHAPE`, `fresh`, and the test `direction idea shape:`.
 - `test/plan-cmd.test.ts`: the tests named `show entry:`.
 - Pinned lines: criteria of older plans pin texts in the three source files. `plans record` in `test/plans-record.test.ts` checks that each one still stands exactly once in its file. This plan replaces none of them, so no older plan gets a Replaced line. Keep each pinned text once and write none of them a second time. The ones next to the change:
@@ -109,7 +109,7 @@ Add two tests to `test/intake.test.ts`. Change no existing test.
 
 **Test 1, the reproducing test.** Its name starts with `intake repair:`. Suggested name: `intake repair: a first reply with a too long summary and a fixed second reply leave a waiting record, and the retry prompt holds the rejected reply and its errors`.
 
-1. `long` is `EXAMPLE` with a summary of 401 times `a`. `bad` is a fenced json block that holds `JSON.stringify(long)`, built the way `VALID` is.
+1. `long` is `EXAMPLE` with a summary of 401 times `a`. `bad` is a fenced json block that holds the compact `JSON.stringify(long)`, with no indent: ``` `\`\`\`json\n${JSON.stringify(long)}\n\`\`\`` ```. Unlike `VALID`, it does not pretty-print, so the compact text stands in the reply as it is.
 2. Script `reply(bad)` and then `reply(VALID)`, and run `newIdea`.
 3. Assert:
    - `s.calls.length` is 2.
@@ -142,6 +142,16 @@ On the current main this test fails, because the second prompt does not hold `JS
   12. the whole last line of the text above, from `Fix only` to `nothing else.`
   13. an empty line
 - A reply of two lines gives 14 lines, with both lines of the reply between the `BEGIN DATA` and `END DATA` lines.
+
+**Test 3, a blank reply.** Its name starts with `intake blank reply:`. Suggested name: `intake blank reply: retryPrompt puts a blank reply in blank between the data lines`.
+
+- Split `retryPrompt('OPENING\n', '', 'the json does not parse')` on line breaks. It gives 13 lines, as in test 2, and line 7, between `BEGIN DATA <marker>` and `END DATA <marker>`, is an empty line.
+- Line 10 is `It did not pass the check: the json does not parse`.
+
+**Test 4, no cap.** Its name starts with `intake no cap:`. Suggested name: `intake no cap: retryPrompt keeps a reply of 100000 characters whole`.
+
+- `big` is 100000 times `a`. Split `retryPrompt('OPENING\n', big, 'summary is longer than 400 characters')` on line breaks.
+- The line right after the `BEGIN DATA <marker>` line equals `big`, and the line after it is `END DATA <marker>`.
 
 ### t2
 
@@ -212,7 +222,16 @@ Rules:
 - A valid file prints as today.
 - `opening` does not change. The terminal brief follows `DIRECTION_SHAPE` by itself, and `show brief:` already checks that.
 
-In `test/plan-cmd.test.ts`, the test `show entry: a file that fails the check exits 1 with the reason on stderr and nothing on stdout` keeps its name. Its expected stderr becomes the two lines above with `the json does not parse` as the error, each ended by a line break. Change no other test.
+In `test/plan-cmd.test.ts`, the test `show entry: a file that fails the check exits 1 with the reason on stderr and nothing on stdout` keeps its name. Its expected stderr becomes the two lines above with `the json does not parse` as the error, each ended by a line break.
+
+Add one test. Its name starts with `show entry: a file that cannot be read`. Suggested name: `show entry: a file that cannot be read writes only its own message, without the fix line`.
+
+- Run `plan --show` on a path that does not exist, as the test `show entry: a path that does not exist` does.
+- Assert the exit code is 1 and stdout is empty.
+- Assert stderr is one line: it is non-empty, ends with one line break, and holds no other line break.
+- Assert stderr does not hold `Fix only what failed`.
+
+Change no other test.
 
 ## Checkpoints
 
@@ -243,9 +262,12 @@ This plan names no manual action.
 [
   {"id": "reproduce", "task": "t1", "claim": "A first reply that breaks a limit gets a retry whose prompt holds the rejected reply and its errors, and a fixed second reply leaves the intake waiting.", "test": ["node", "--test", "--test-name-pattern", "intake repair:", "test/intake.test.ts"], "mutation": {"file": "src/intake.ts", "intent": "In direction, hand retryPrompt an empty text instead of first.text, so the retry prompt holds no rejected reply.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
   {"id": "repair-fix-only", "task": "t1", "claim": "The retry prompt asks the session to fix only what failed and keep the rest.", "test": ["node", "--test", "--test-name-pattern", "intake fix only:", "test/intake.test.ts"], "mutation": {"file": "src/intake.ts", "intent": "Take the sentence that asks to fix only what failed and keep the rest out of the retry prompt.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "repair-blank", "task": "t1", "claim": "A blank reply goes into the retry prompt blank, between the data lines.", "test": ["node", "--test", "--test-name-pattern", "intake blank reply:", "test/intake.test.ts"], "mutation": {"file": "src/intake.ts", "intent": "In retryPrompt, hand fence a placeholder text such as (empty) when the reply is blank.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "repair-no-cap", "task": "t1", "claim": "The retry prompt keeps a long rejected reply whole, with no cap on its length.", "test": ["node", "--test", "--test-name-pattern", "intake no cap:", "test/intake.test.ts"], "mutation": {"file": "src/intake.ts", "intent": "In retryPrompt, hand fence only the first 2000 characters of the reply.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
   {"id": "shape-in-step", "task": "t2", "claim": "A limit in the check that the shape does not name fails the test.", "test": ["node", "--test", "--test-name-pattern", "shape in step:", "test/direction.test.ts"], "mutation": {"file": "src/direction.ts", "intent": "Raise the cap of an open point option in the check from 60 to 61 characters, so the check holds a limit the shape does not name.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
   {"id": "shape-names-summary", "task": "t2", "claim": "The summary line of the shape names the 400 characters of the check.", "test": ["node", "--test", "--test-name-pattern", "shape in step:", "test/direction.test.ts"], "mutation": {"file": "src/direction.ts", "intent": "Take the words and at most 400 characters out of the summary line of DIRECTION_SHAPE.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
-  {"id": "show-fix-only", "task": "t3", "claim": "selfwind plan --show writes the reason and then the line that asks to fix only what failed, for a file that fails the check.", "test": ["node", "--test", "--test-name-pattern", "show entry: a file that fails the check", "test/plan-cmd.test.ts"], "mutation": {"file": "src/cmd/plan.ts", "intent": "Leave the fix line out of what showDirection writes for a file that fails the check.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+  {"id": "show-fix-only", "task": "t3", "claim": "selfwind plan --show writes the reason and then the line that asks to fix only what failed, for a file that fails the check.", "test": ["node", "--test", "--test-name-pattern", "show entry: a file that fails the check", "test/plan-cmd.test.ts"], "mutation": {"file": "src/cmd/plan.ts", "intent": "Leave the fix line out of what showDirection writes for a file that fails the check.", "find": "", "replace": ""}, "status": "failed", "evidence": null},
+  {"id": "show-unread-alone", "task": "t3", "claim": "selfwind plan --show writes only the read error, without the fix line, for a file that cannot be read.", "test": ["node", "--test", "--test-name-pattern", "show entry: a file that cannot be read", "test/plan-cmd.test.ts"], "mutation": {"file": "src/cmd/plan.ts", "intent": "In the catch of showDirection, write the fix line after the read error too.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
 ]
 ```
 
@@ -256,7 +278,7 @@ This plan names no manual action.
 The reviewer gets the records and the diff, and answers:
 
 - Does each test really test its claim, and does each pin match its intent and change behaviour?
-- **Retry.** Is there still exactly one retry and never a third session? Does the retry reuse the first prompt and put the rejected reply inside `fence`? Do the three `intake json retry:` tests pass unchanged?
+- **Retry.** Is there still exactly one retry and never a third session? Does the retry reuse the first prompt and put the rejected reply inside `fence`, blank when blank and whole however long? Do the three `intake json retry:` tests pass unchanged?
 - **Shape.** Do the 14 items match the plan word for word? Is `checkDirection` unchanged, with every limit as it was?
 - **In step.** Does the test read each number from the error text of the check, and hold none of its own?
 - **Terminal.** Does `--show` still print nothing on stdout and exit 1 for a bad file? Does a file that cannot be read keep its own message alone?
