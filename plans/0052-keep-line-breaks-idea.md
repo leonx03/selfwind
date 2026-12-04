@@ -6,11 +6,11 @@ While an intake runs, the board shows an intake card with the owner's idea. Toda
 
 ## Read first
 
-- `src/board.ts`: the CSS line `.intake-idea { … }` (around line 414), the existing `.images a.thumb` and `.thumb` rules (lines 344–348), and in `SCRIPT` the helpers `el`, `plain` and `nameOf`, plus `recordOf` (around line 1008).
+- `src/board.ts`: the CSS line `.intake-idea { … }` (around line 414), the existing `.images a.thumb` and `.thumb` rules (lines 344–348), and in `SCRIPT` the helpers `el`, `plain` and `nameOf`, plus `recordOf` (around line 1008, with `var view = …` at line 1014).
 - `src/boardplan.ts` `thumbsHtml`: the URL shape of a thumbnail is `/attachment?repo=<root>&id=<id>&name=<name>`, with each part passed through `encodeURIComponent`.
 - `src/attachments.ts`: `withImages` writes the typed text, a blank line, then one `Image: <full path>` line per image. `NAME` accepts `idea-[1-5].(png|jpg|webp)`.
 - `src/intake.ts` line 432: intake images are saved under the id `intake-<rec.id>` with the prefix `idea`, in the listed repo `rec.repo`.
-- `test/board.test.ts`: `fakeNode`, `domNode`, `boardRig`, `intakeRec`, `drawList`, `classed`, and the tests `board intake text` and `board look two`.
+- `test/board.test.ts`: `fakeNode`, `domNode`, `boardRig`, `intakeRec`, `drawList`, `classed`, `treeOf`, and the tests `board intake text`, `board look two` and `glance direction view: a waiting JSON direction draws its blocks in order, and a text direction stays plain`.
 - Pinned lines:
   - `box.appendChild(el('p', 'intake-idea', plain(rec.idea)));` is pinned by criterion `board-intake-idea` of `plans/0042-bug-the-board-page-does-not-follow-the.md`. t1 changes this line and adds the Replaced line to that file.
 
@@ -32,7 +32,7 @@ Image: C:\src\selfwind\.selfwind\attachments\0052-keep-line-breaks-idea\goal-1.p
 
 `.intake-idea { font-size: 18px; font-weight: 800; line-height: 1.25; white-space: pre-line; margin: 0; }`
 
-Add no other CSS. The thumbnails use the existing `.images` and `.images a.thumb` rules.
+The thumbnails use the existing `.images` and `.images a.thumb` rules.
 
 **Script in `src/board.ts` (inside `SCRIPT`, which is a list of quoted JS lines; mind the escaping of backslashes and quotes).**
 
@@ -57,6 +57,7 @@ Add no other CSS. The thumbnails use the existing `.images` and `.images a.thumb
 
 - `board look two`: the `.intake-idea` line becomes the new line above.
 - `board intake text` stays as it is: idea `hostile` still gives `head[1]`, a `p` with class `intake-idea`, text `hostile` and `innerHTML` `''`.
+- `glance direction view: a waiting JSON direction draws its blocks in order, and a text direction stays plain` stays as it is and still passes. It already checks that a waiting JSON direction draws the direction view with no `p.intake-idea`.
 - New test `board intake idea breaks`:
   - `drawList` with `intakeRec({ id: 'k1', idea: 'first line\nsecond line\n\nnext paragraph' })`.
   - The record's `p.intake-idea` has `textContent` exactly `'first line\nsecond line\n\nnext paragraph'`.
@@ -66,9 +67,11 @@ Add no other CSS. The thumbnails use the existing `.images` and `.images a.thumb
   - `p.intake-idea` text is `'two\n\nparas'`.
   - No node's text contains `Image:`.
   - There is one `div.images` after the `p.intake-idea` among the box's kids, and it holds two `a.thumb`.
-  - The first link's `href` is `/attachment?repo=C%3A%5Cr&id=intake-k2&name=idea-1.png`, with `target` `_blank`. Its `img` child has the same `src` and `alt` `idea-1.png`.
+  - The first link's `href` is `/attachment?repo=C%3A%5Cr&id=intake-k2&name=idea-1.png`, with `target` `_blank` and `rel` `noopener`. Its `img` child has the same `src`, `alt` `idea-1.png` and `loading` `lazy`.
   - Every node's `innerHTML` is `''`.
   - A record whose idea has no `Image:` line has no `div.images`.
+  - A record with idea `'note\nImage: C:\\r\\notes.txt'` keeps the unmatched line: its `p.intake-idea` text is exactly `'note\nImage: C:\\r\\notes.txt'`, and it has no `div.images`.
+  - A waiting record with `direction: JSON.stringify({ title: 't', summary: 's' })` and the same two-image idea as `k2` still draws the direction view: its box has a `dir-title`, no `p.intake-idea` and no `div.images`.
 
 **Artboard `design/project/Board.dc.html`.**
 
@@ -89,7 +92,7 @@ Add no other CSS. The thumbnails use the existing `.images` and `.images a.thumb
 
 ## How it runs
 
-One checkpoint and one task. t1 changes the CSS line and the script in `src/board.ts`, updates and adds tests in `test/board.test.ts`, updates the board artboard, and adds the Replaced line to plan 0042, all in one commit. Nothing is stored or sent differently: `rec.idea` stays the same text, and only `recordOf` changes how it is drawn. The thumbnails load through the existing `GET /attachment` route, which already accepts the id `intake-<id>` and names like `idea-1.png` for a listed repo. No human action is needed.
+There is one checkpoint with one task. t1 changes the CSS line and the script in `src/board.ts`, updates and adds tests in `test/board.test.ts`, updates the board artboard, and adds the Replaced line to plan 0042, all in one commit. Nothing is stored or sent differently: `rec.idea` stays the same text, and only `recordOf` changes how it is drawn. The thumbnails load through the existing `GET /attachment` route, which already accepts the id `intake-<id>` and names like `idea-1.png` for a listed repo. No human action is needed.
 
 ## The proof
 
@@ -102,10 +105,11 @@ One checkpoint and one task. t1 changes the CSS line and the script in `src/boar
 
 ## Review and hand over
 
-- Does `.intake-idea` hold `white-space: pre-line`, and is it the only CSS line that changed?
+- Does `.intake-idea` hold `white-space: pre-line`?
 - Is every node of the intake card built with `el` and `setAttribute`, with no `innerHTML`?
-- Does the thumbnail URL follow `thumbsHtml` (repo, `intake-<id>`, name, each through `encodeURIComponent`)?
-- Does a waiting intake with a JSON direction still draw the direction view, with no `p.intake-idea`?
+- Does the thumbnail URL follow `thumbsHtml` (repo, `intake-<id>`, name, each through `encodeURIComponent`), and do the link and image carry `rel="noopener"` and `loading="lazy"`?
+- Does an `Image:` line whose file name does not match stay in the text?
+- Does a waiting intake with a JSON direction still draw the direction view, with no `p.intake-idea` and no `div.images`?
 - Do the New goal form, its thumbnails, and the idea stored in the intake record stay unchanged?
 - Is the pinned line of 0042 replaced, with the Replaced line in `plans/0042-bug-the-board-page-does-not-follow-the.md` in the same commit?
 - Does the artboard show the idea with `white-space: pre-line` and an image row?
