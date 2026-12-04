@@ -20,7 +20,7 @@ Every run logs all three. A change to Selfwind itself stays only if these number
 
 ## Rules
 
-1. **English everywhere**: code, docs, board items, commits.
+1. **English everywhere**: code, docs, board items, commits. One exception: the text agents write for the owner, the planner's questions and recommendations and the intake's direction, is in the language set with `selfwind language`. It improves Time: an owner answers a question in their own language sooner. Plans, goals, code, commits and the ledger stay English, because the charter and the planner depend on one language.
 2. **Align, then plan once.** Restate the goal in your own words, ask one round of questions, write one plan file. The plan is the whole hand-off: someone who has never seen the project can build from it.
 3. **The lead writes no code.** Tasks own their files, no two tasks in one checkpoint share a file, and tasks run in parallel unless the plan says why one waits.
 4. **Checkpoints.** Each one delivers something that works on its own, is checked, committed, and recorded in the plan with its evidence.
