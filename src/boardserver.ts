@@ -7,7 +7,7 @@ import { URL } from 'node:url';
 export interface Watcher { on(event: 'error', listener: (e: Error) => void): unknown; close(): void }
 export interface AnswerReply { ok: boolean }
 export interface PlanReply { status: number; body: string }
-export type IntakeRoute = 'list' | 'new' | 'yes' | 'cancel';
+export type IntakeRoute = 'list' | 'new' | 'yes' | 'cancel' | 'retry';
 export type AttachRoute = 'check' | 'add';
 export interface BoardOptions {
   port: number;
@@ -198,7 +198,7 @@ export function startBoard(opts: BoardOptions): Promise<BoardServer> {
 
     const intake = opts.intake;
     if (intake) {
-      const actions: IntakeRoute[] = ['list', 'new', 'yes', 'cancel'];
+      const actions: IntakeRoute[] = ['list', 'new', 'yes', 'cancel', 'retry'];
       for (const action of actions) {
         routes.set(`POST /intake/${action}`, guarded((body) => intake(action, body), action !== 'list'));
       }
