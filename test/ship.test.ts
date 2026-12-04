@@ -292,18 +292,36 @@ test('a push that fails leaves the merge, and the next call pushes it', () => wi
   assert.equal(git(f.bare, ['rev-parse', `refs/heads/${f.main}`]).trim(), mainHead(f));
 }));
 
-test('a conflict fails at merge, leaves the tree clean and main where it was', () => withRepo(async (f) => {
+test('conflict parks: main that conflicts with the branch parks before the suite', () => withRepo(async (f) => {
   makeBranch(f, { extra: { 'shared.txt': 'branch\n' } });
   write(f.root, 'shared.txt', 'main\n');
   git(f.root, ['add', '-A']);
   git(f.root, ['commit', '-q', '-m', 'main change']);
   const before = mainHead(f);
-  const r = await ship(opts(f));
-  assert.equal(r.state, 'failed');
-  if (r.state !== 'failed') return;
-  assert.equal(r.step, 'merge');
+  const marker = join(f.dir, 'suite-ran.txt');
+  const suite = [process.execPath, '-e', "require('node:fs').writeFileSync(process.argv[1], 'ran')", marker];
+  const r = await ship(opts(f, { config: cfg(suite) }));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.match(r.question, /shared\.txt/);
   assert.equal(git(f.root, ['status', '--porcelain']), '');
   assert.equal(mainHead(f), before);
+  assert.equal(existsSync(marker), false);
+}));
+
+test('behind main: the suite runs on the branch with main merged in', () => withRepo(async (f) => {
+  makeBranch(f);
+  write(f.root, 'main.txt', 'm\n');
+  git(f.root, ['add', '-A']);
+  git(f.root, ['commit', '-q', '-m', 'main change']);
+  const suite = [process.execPath, '-e', "process.exit(require('node:fs').existsSync('main.txt') ? 0 : 1)"];
+  const lines: string[] = [];
+  const r = await ship(opts(f, { config: cfg(suite), log: (l) => lines.push(l) }));
+  assert.equal(r.state, 'shipped');
+  if (r.state !== 'shipped') return;
+  const second = git(f.root, ['rev-parse', `${f.main}^2`]).trim();
+  assert.equal(r.tested, git(f.root, ['rev-parse', `${f.main}^{tree}`]).trim());
+  assert.ok(lines.includes(`ship p1 merged main ${second.slice(0, 7)}`));
 }));
 
 test('GitHub: pr create, then pr merge, then the pull; pushed is true', () => withRepo(async (f) => {
@@ -586,12 +604,16 @@ test('GitHub: a pr merge that merges nothing is failed at pull and main does not
 test('GitHub: a pull that cannot fast-forward is failed at pull', () => withRepo(async (f) => {
   makeBranch(f);
   githubRemote(f);
-  write(f.root, 'local.txt', 'local\n');
-  git(f.root, ['add', '-A']);
-  git(f.root, ['commit', '-q', '-m', 'local change']);
-  const before = mainHead(f);
+  let before = '';
+  // The local commit comes after the ship's merge of main, so the branch cannot hold it.
   const hub: Hub = (args) => {
-    if (args[1] === 'merge') playGitHubMerge(f);
+    if (args[1] === 'merge') {
+      playGitHubMerge(f);
+      write(f.root, 'local.txt', 'local\n');
+      git(f.root, ['add', '-A']);
+      git(f.root, ['commit', '-q', '-m', 'local change']);
+      before = mainHead(f);
+    }
     return { code: 0, output: '' };
   };
   const r = await ship(opts(f, { hub }));
