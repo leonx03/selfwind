@@ -14,7 +14,7 @@ import { branchName, ensureWork, git } from './tree.ts';
 export type Hub = (args: string[], cwd: string) => { code: number | null; output: string };
 export interface ShipOpts { root: string; planFile: string; config?: Config; approved?: string[]; hub?: Hub; now?: () => number; log?: (line: string) => void }
 export type ShipResult =
-  | { state: 'shipped'; main: string; commit: string; already: boolean; pushed: boolean }
+  | { state: 'shipped'; main: string; commit: string; already: boolean; pushed: boolean; tested?: string }
   | { state: 'not-ready'; detail: string }
   | { state: 'red'; output: string }
   | { state: 'parked'; question: string; recommendation: string }
@@ -142,6 +142,7 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
       recommendation: 'Add "suite" to selfwind.config.json, the command that runs the whole suite, and run the plan again.',
     };
   }
+  const tested = git(work, ['rev-parse', 'HEAD^{tree}']).trim();
   log(`ship ${planId} suite`);
   const suiteRun = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
   if (suiteRun.code !== 0) {
@@ -210,5 +211,5 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
   append(ledgerPath, { kind: 'shipped', at, plan: planId, started_at: startedAt });
 
   // 8. Done.
-  return { state: 'shipped', main, commit: gitOut(root, ['rev-parse', mainRef]) ?? '', already: false, pushed };
+  return { state: 'shipped', main, commit: gitOut(root, ['rev-parse', mainRef]) ?? '', already: false, pushed, tested };
 }
