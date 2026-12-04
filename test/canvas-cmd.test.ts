@@ -95,6 +95,14 @@ test('canvas publish session: a session that ends with 0 gets the link, the chan
   assert.equal(again.calls.length, 0);
 });
 
+test('canvas publish session: the session gets the prompt, cwd, model and effort and no other option', async () => {
+  const { root } = behind(SESSION_CONFIG);
+  const fake = fakeOpen(0);
+  assert.equal(await publishSession({ root, open: fake.open, log: () => {} }), 0);
+  assert.equal(fake.calls.length, 1);
+  assert.deepEqual(Object.keys(fake.calls[0]).sort(), ['cwd', 'effort', 'model', 'prompt']);
+});
+
 test('canvas publish failed: a session that ends with another code records nothing and returns that code', async () => {
   for (const code of [1, 3]) {
     const { root } = behind(SESSION_CONFIG);
@@ -132,6 +140,23 @@ test('canvas publish current: with nothing after the first commit, publish says 
   const r = spawnCanvas(root, ['publish']);
   assert.equal(r.status, 0);
   assert.equal(r.stdout, 'nothing to publish: the design canvas is current\n');
+  assert.equal(existsSync(canvasFile(root)), false);
+});
+
+test('canvas publish current: a current canvas returns 0 before the config is read, so an unreadable config opens nothing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'canvas-cmd-'));
+  made.push(root);
+  run(root, ['init', '-b', 'main']);
+  put(root, 'DESIGN.md', `Canvas: ${LINK}\n`);
+  put(root, 'design/project/Board.dc.html', 'v1');
+  commit(root, 'first');
+  put(root, 'selfwind.config.json', '{"x":1,"y":2}');
+
+  const fake = fakeOpen(0);
+  const lines: string[] = [];
+  assert.equal(await publishSession({ root, open: fake.open, log: (l) => lines.push(l) }), 0);
+  assert.deepEqual(lines, ['nothing to publish: the design canvas is current']);
+  assert.equal(fake.calls.length, 0);
   assert.equal(existsSync(canvasFile(root)), false);
 });
 
