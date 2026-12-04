@@ -28,7 +28,7 @@ const TWO_SEATS: Seat[] = [
 const SECRET = ['gh', 'p_', 'a'.repeat(36)].join('');
 
 interface Call { role: Role; task: string; cwd: string; prompt: string; model: string; effort: string; seat: string; attempt: number }
-interface Spec { cps: { id: string; status?: 'open' | 'done'; use?: string[] }[]; tasks: { id: string; cp: string; waits?: string[] }[] }
+interface Spec { cps: { id: string; status?: 'open' | 'done'; use?: string[] }[]; tasks: { id: string; cp: string; waits?: string[]; rules?: { rule: string; test: string }[] }[] }
 
 function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -48,6 +48,7 @@ function json(value: unknown): string {
 function planFor(spec: Spec): string {
   const tasks = spec.tasks.map((t) => ({
     id: t.id, checkpoint: t.cp, title: `Task ${t.id}`, owns: [`src/${t.id}.js`, `test/${t.id}.test.js`], waits: t.waits ?? [], why: 'test',
+    ...(t.rules ? { rules: t.rules } : {}),
   }));
   const cps = spec.cps.map((c) => ({
     id: c.id, title: `Checkpoint ${c.id}`, delivers: 'x', use: c.use ?? ['node', '-e', 'process.exit(0)'],
@@ -327,6 +328,52 @@ test('a failed proof steps the task up one level with the proof output as its no
     assert.ok(builds[1].prompt.includes('## Last attempt'));
     assert.ok(builds[1].prompt.includes('not proved: t1-run'));
     assert.ok(builds[1].prompt.includes('FAIL t1-run'));
+  });
+});
+
+const RULED: Spec = { ...ONE_CP, tasks: [{ id: 't1', cp: 'c1', rules: [{ rule: 't1 keeps its rule', test: 't1 holds its rule' }] }] };
+
+// A build whose test file also holds the named test of the rule.
+function holds(c: Call): SessionResult {
+  writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
+  writeFileSync(join(c.cwd, 'test', `${c.task}.test.js`), testSource(c.task) + `\ntest('t1 holds its rule', () => {});\n`);
+  return reply(pins(c.task));
+}
+
+test('rules run back: a build whose named test is missing goes back to the builder before any review, with the rule named in its note', async () => {
+  await withRepo({ [PLAN]: planFor(RULED) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'builder' && c.attempt === 1 ? holds(c) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const firstReview = calls.findIndex((c) => c.role === 'reviewer');
+    const secondBuild = calls.findIndex((c) => c.role === 'builder' && c.attempt === 1);
+    assert.ok(secondBuild >= 0 && (firstReview < 0 || secondBuild < firstReview));
+    assert.ok(calls[secondBuild].prompt.includes('rule not held: t1 keeps its rule (test "t1 holds its rule")'));
+  });
+});
+
+test('rules run both: a build that fails a criterion and misses a named test goes back once with both notes', async () => {
+  await withRepo({ [PLAN]: planFor(RULED) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) {
+        writeBuild(c.cwd, c.task, moduleSource(c.task, 2));
+        return reply(pins(c.task));
+      }
+      if (c.role === 'builder' && c.attempt === 1) return holds(c);
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const firstReview = calls.findIndex((c) => c.role === 'reviewer');
+    const secondBuild = calls.findIndex((c) => c.role === 'builder' && c.attempt === 1);
+    assert.ok(secondBuild >= 0 && (firstReview < 0 || secondBuild < firstReview));
+    const buildsBeforeReview = calls.slice(0, firstReview < 0 ? calls.length : firstReview).filter((c) => c.role === 'builder' && c.task === 't1');
+    assert.equal(buildsBeforeReview.length, 2);
+    const prompt = calls[secondBuild].prompt;
+    assert.ok(prompt.includes('not proved: t1-run'));
+    assert.ok(prompt.includes('rule not held: t1 keeps its rule (test "t1 holds its rule")'));
   });
 });
 
