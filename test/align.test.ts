@@ -658,3 +658,21 @@ test('questions stop field: a valid stop reads and is kept by addQuestions, a ba
   const r = readReply(JSON.stringify([{ id: 'q1', question: 'Q?', recommendation: 'R.', stop }]), false);
   assert.deepEqual(r, { kind: 'refused', errors: ['q1: unknown field stop'] });
 });
+
+// new plan use
+test('new plan use: checkNewPlan refuses a use under a test folder, and a use that starts with the suite it is given', () => {
+  const under = planText([TASK], [{ ...CP, use: ['node', '--test', 'test/x.test.ts'] }], [CRIT]);
+  assert.ok(checkNewPlan(under).some((e) => e.startsWith('c1: use names test/x.test.ts under a test folder')));
+  const suite = planText([TASK], [{ ...CP, use: ['npm', 'test', '--', 'x'] }], [CRIT]);
+  assert.ok(checkNewPlan(suite, ['npm', 'test']).some((e) => e.startsWith('c1: use runs the suite command')));
+  assert.deepEqual(checkNewPlan(suite), []);
+});
+
+// new plan use broken
+test('new plan use broken: checkNewPlan gives the load errors for a checkpoint without use and does not throw', () => {
+  const { use: _use, ...noUse } = CP;
+  const text = planText([TASK], [noUse], [CRIT]);
+  const errors = checkNewPlan(text, ['npm', 'test']);
+  assert.deepEqual(errors, loadPlan(text).errors);
+  assert.equal(errors.some((e) => e.includes('suite')), false);
+});

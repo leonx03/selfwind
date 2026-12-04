@@ -4,6 +4,7 @@ import { checkActions, planActions } from './actions.ts';
 import type { Action } from './actions.ts';
 import { loadPlan } from './plan.ts';
 import type { Plan } from './plan.ts';
+import { useErrors } from './usecheck.ts';
 import { checkStop } from './stop.ts';
 import type { Stop } from './stop.ts';
 
@@ -268,7 +269,7 @@ export function readReply(reply: string, answered: boolean): Reply {
 const MAX_CHECKPOINTS = 2;
 const MAX_TASKS = 5;
 
-export function checkNewPlan(text: string): string[] {
+export function checkNewPlan(text: string, suite: string[] | null = null): string[] {
   const { plan, errors: loadErrors } = loadPlan(text);
   if (plan === null) return loadErrors;
   const errors: string[] = [...loadErrors];
@@ -287,6 +288,7 @@ export function checkNewPlan(text: string): string[] {
   for (const t of plan.tasks) {
     if (!('rules' in t)) errors.push(`${t.id}: a new plan gives each task its rules`);
   }
+  if (loadErrors.length === 0) errors.push(...useErrors(plan, suite));
   const limitErrors: string[] = [];
   if (plan.checkpoints.length > MAX_CHECKPOINTS) {
     limitErrors.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);

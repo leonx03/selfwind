@@ -8,6 +8,7 @@ import type { SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
+import { checkNewPlan } from '../src/align.ts';
 import { buildBegun, reviewPlan } from '../src/planreview.ts';
 import type { ReviewOpts } from '../src/planreview.ts';
 import type { Start } from '../src/run.ts';
@@ -267,6 +268,22 @@ test('refused rewrite: a lead that is not ok, a reply that is no plan, a plan th
       'plan review: no rewrite, building as it is',
     ]);
     assert.deepEqual(h.calls.slice(1).map((c) => `${c.role} ${c.model}/${c.effort}`), ['lead haiku/low', 'lead sonnet/high', 'lead opus/high', 'lead opus/max']);
+    assert.equal(head(root), before);
+    assert.equal(planOf(root), planOne());
+    assert.equal(git(root, ['status', '--porcelain']), '');
+  });
+});
+
+test('rewrite use suite: a rewrite whose use is the suite is not taken', async () => {
+  await withRepo(async (root) => {
+    // The rewrite's use is the suite of the config, so the check refuses it on every level.
+    const suite = ['node', '-e', 'process.exit(0)'];
+    const config: Config = { ...CONFIG, suite };
+    assert.ok(checkNewPlan(planOne('Second goal.'), suite).some((e) => e.startsWith('c1:')));
+    assert.deepEqual(checkNewPlan(planOne('Second goal.'), null), []);
+    const h = harness([verdict(false, ['t1: a rule has no test.'])], [planOne('Second goal.'), planOne('Second goal.'), planOne('Second goal.'), planOne('Second goal.')]);
+    const before = head(root);
+    assert.equal(await reviewPlan(optsOf(root, h, [], { config })), 'failed');
     assert.equal(head(root), before);
     assert.equal(planOf(root), planOne());
     assert.equal(git(root, ['status', '--porcelain']), '');

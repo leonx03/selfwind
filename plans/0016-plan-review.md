@@ -1047,5 +1047,6 @@ Next plans, in order. Each is planned when its turn comes:
 
 ## Replaced
 
+- planreview-refused, replaced by 0067-each-checkpoint-used-through: A rewrite that the plan check rejects, run with the suite of the config, is not taken.
 - planreview-still-failing, replaced by 0018-read-once: A plan that fails its read is rewritten once, and no session reads the rewrite, as review-one-read holds.
 - readme-plan-review, replaced by 0018-read-once: A new plan is read once, and nobody reads the rewrite, as review-one-read of plan 0018 holds.

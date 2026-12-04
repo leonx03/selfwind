@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { checkNewPlan } from '../align.ts';
+import { readConfig } from '../config.ts';
 import { loadPlan } from '../plan.ts';
 import { git } from '../tree.ts';
 import { handOver, readyLine } from '../signal.ts';
@@ -34,7 +35,7 @@ export function addPlan(root: string, file: string): Added {
     }
     const text = raw.replace(/\r\n/g, '\n');
 
-    const errors = checkNewPlan(text);
+    const errors = checkNewPlan(text, readConfig(root).config?.suite ?? null);
     if (errors.length > 0) return { ok: false, errors };
     const { plan, errors: loadErrors } = loadPlan(text);
     if (plan === null) return { ok: false, errors: loadErrors };

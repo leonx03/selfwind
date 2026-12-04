@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { loadPlan } from '../plan.ts';
+import { readConfig } from '../config.ts';
+import { useErrors } from '../usecheck.ts';
 
 export const summary = 'check <plan>: validate a plan file';
 
@@ -17,9 +19,11 @@ export async function main(args: string[]): Promise<number> {
     return 2;
   }
   const { plan, errors } = loadPlan(text);
-  if (!plan || errors.length > 0) {
-    const lines = errors.length > 0 ? errors : ['the plan structure cannot be read'];
-    for (const line of lines) process.stderr.write(`${line}\n`);
+  const problems = plan && errors.length === 0
+    ? useErrors(plan, readConfig(process.cwd()).config?.suite ?? null)
+    : errors.length > 0 ? errors : ['the plan structure cannot be read'];
+  if (!plan || problems.length > 0) {
+    for (const line of problems) process.stderr.write(`${line}\n`);
     return 1;
   }
   const passed = plan.criteria.filter((c) => c.status === 'passed').length;

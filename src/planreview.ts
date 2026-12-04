@@ -103,7 +103,7 @@ async function rewrite(o: ReviewOpts, planFile: string, text: string, reasons: s
     const got = readReply(r.text, true);
     if (got.kind !== 'plan') continue;
     if (got.text === text) continue;
-    if (checkNewPlan(got.text).length > 0) continue;
+    if (checkNewPlan(got.text, o.config.suite).length > 0) continue;
     if (isBugPlan(text) && !isBugPlan(got.text)) continue;
     writeFileSync(join(o.root, planFile), got.text);
     git(o.root, ['add', '--', planFile]);

@@ -204,7 +204,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
       note = got.errors.join('\n');
       continue;
     }
-    const errors = checkNewPlan(got.text);
+    const errors = checkNewPlan(got.text, d.config.suite);
     errors.push(...bugGoalErrors(goal, got.text));
     if (errors.length > 0) {
       note = errors.join('\n');
