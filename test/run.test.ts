@@ -1671,3 +1671,30 @@ test('normal route start: a plan whose newest route line says normal, or with no
     assert.equal(lines.some((l) => l.startsWith('short route ')), false);
   }
 });
+
+test('short route stopped: with a short-stop line a short-route plan starts its builders on the first pair, its first review on the first reviewer pair, and logs level 0', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    append(ledgerFile(root), { kind: 'short-stop', at: 2, failed: 3, of: 10 });
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m0/low']);
+  assert.deepEqual(pairsOf(calls, 'reviewer'), ['m1/mid']);
+  assert.ok(lines.includes('short route c1: builders start on level 0'));
+});
+
+test('short route not stopped: failed regrade lines without a short-stop line still start a short-route plan on the second builder pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    for (let i = 0; i < 3; i++) append(ledgerFile(root), { kind: 'regrade', at: 2 + i, plan: 'p0', checkpoint: 'c0', passed_by: 'm1/mid', graded_by: 'm2/high', verdict: 'fail', reasons: 'x' });
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m1/mid']);
+  assert.ok(lines.includes('short route c1: builders start on level 1'));
+});
