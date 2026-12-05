@@ -162,6 +162,12 @@ test('unused twice: a plan shipped twice counts once', () => {
   const again: Entry = { kind: 'shipped', at: BORN + 9000, plan: 'p05', started_at: BORN + 6 };
   assert.deepEqual(unusedPrinciples([...plansRun(19, BORN + 1), again], [A], () => BORN), []);
   assert.equal(unusedPrinciples([...plansRun(20, BORN + 1), again], [A], () => BORN).length, 1);
+  // The newest shipped line decides the order: a second line of p00 that shipped last puts p00 first, once.
+  const late: Entry = { kind: 'shipped', at: BORN + 99_000, plan: 'p00', started_at: BORN + 1 };
+  const found = unusedPrinciples([...plansRun(25, BORN + 1), late], [A], () => BORN);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].plans[0], 'p00');
+  assert.equal(new Set(found[0].plans).size, UNUSED_PLANS);
 });
 
 test('unused again: a principle the owner kept is proposed again only after 20 more shipped plans', () => {
@@ -178,12 +184,16 @@ test('unused again: a principle the owner kept is proposed again only after 20 m
 
 test('unused goal text: the goal names the principle, its file, its when line, its plans and the yes of the owner', () => {
   const u = unusedPrinciples(plansRun(UNUSED_PLANS, BORN + 1), [A], () => BORN)[0];
-  const text = removalGoal(u);
-  const lines = text.split('\n');
-  assert.equal(lines[0], 'Remove the principle a: no reply named it in the last 20 shipped plans.');
-  assert.ok(text.includes('Its file is principles/a.md and its when line is: a rule a session reads'));
-  assert.ok(text.includes('The plans: p19, p18, p17'));
-  assert.ok(text.includes('Owner choice:') && text.includes('says yes at the merge'));
+  // The 20 plans, newest first: p19 down to p00.
+  const ids = Array.from({ length: UNUSED_PLANS }, (_, i) => `p${String(UNUSED_PLANS - 1 - i).padStart(2, '0')}`);
+  assert.deepEqual(u.plans, ids);
+  assert.equal(removalGoal(u), [
+    'Remove the principle a: no reply named it in the last 20 shipped plans.',
+    'Its file is principles/a.md and its when line is: a rule a session reads',
+    `The plans: ${ids.join(', ')}`,
+    'Delete the file, and change every test and every line that names the principle.',
+    'Owner choice: a principle is removed only when the owner says yes at the merge. Selfwind asks that question itself when the branch deletes the file.',
+  ].join('\n'));
 });
 
 test('unused one: a run starts one goal, for the first unused principle by name', async () => {
@@ -208,18 +218,23 @@ test('unused untracked: a principle file that no commit added stays', async () =
 });
 
 test('unused open goal: while a principle goal is open no removal goal starts', async () => {
-  await withRepo({ 'principles/a.md': PRINCIPLE_A }, async (root) => {
-    appendAll(root, [
-      ...plansRun(UNUSED_PLANS, T0 + 1),
-      { kind: 'candidate', at: T0 + 2, name: 'x', what: 'w', plans: 'p1; p2', verdict: 'stands', reason: '', goal: '0009-g' },
-    ]);
-    mkdirSync(join(root, 'plans'), { recursive: true });
-    writeFileSync(join(root, 'plans/0009-g.goal.txt'), 'Add the principle x\n');
-    const h = noStart();
-    await queueAll(opts(root, h.start));
-    assert.deepEqual(goalFiles(root), ['0009-g.goal.txt']);
-    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'unused').length, 0);
-  });
+  // Either line that a candidate or an unused run wrote names the open goal.
+  const openLines: Entry[][] = [
+    [{ kind: 'candidate', at: T0 + 2, name: 'x', what: 'w', plans: 'p1; p2', verdict: 'stands', reason: '', goal: '0009-g' }],
+    [{ kind: 'unused', at: T0 + 2, name: 'x', goal: '0009-g' }],
+  ];
+  for (const lines of openLines) {
+    await withRepo({ 'principles/a.md': PRINCIPLE_A }, async (root) => {
+      appendAll(root, [...plansRun(UNUSED_PLANS, T0 + 1), ...lines]);
+      mkdirSync(join(root, 'plans'), { recursive: true });
+      writeFileSync(join(root, 'plans/0009-g.goal.txt'), 'Add the principle x\n');
+      const h = noStart();
+      await queueAll(opts(root, h.start));
+      assert.deepEqual(goalFiles(root), ['0009-g.goal.txt']);
+      const unused = read(ledgerFile(root)).filter((e) => e.kind === 'unused').length;
+      assert.equal(unused, lines.filter((e) => e.kind === 'unused').length);
+    });
+  }
 });
 
 test('unused no folder: a repo without principles proposes nothing', async () => {
