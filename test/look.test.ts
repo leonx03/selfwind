@@ -9,7 +9,6 @@ import vm from 'node:vm';
 import { cleanEnv } from '../src/env.ts';
 import {
   BOARD_START_MS,
-  PHONE_WIDTH,
   artboardPage,
   findBrowser,
   fillTemplate,
@@ -101,7 +100,13 @@ async function captureOutput(fn: () => Promise<number>): Promise<{ code: number;
 test('look needs: a file under design/ or a board source needs a look, src/run.ts does not', () => {
   assert.equal(needsLook(['design/project/Board.dc.html']), true);
   assert.equal(needsLook(['src/board.ts']), true);
+  assert.equal(needsLook(['src/boardplan.ts']), true);
+  assert.equal(needsLook(['src/boardwords.ts']), true);
   assert.equal(needsLook(['src/run.ts']), false);
+  assert.equal(needsLook(['src/run.ts', 'design/project/Board.dc.html']), true);
+  assert.equal(needsLook(['src/run.ts', 'src/boardplan.ts']), true);
+  assert.equal(needsLook(['src/run.ts', 'src/cmd/look.ts']), false);
+  assert.equal(needsLook([]), false);
 });
 
 test('look browser: Edge is found before Chrome, and nothing found gives null', () => {
@@ -122,6 +127,10 @@ test('look browser env: SELFWIND_BROWSER none gives null and an existing path is
 test('look browser fallback: without the ProgramFiles variables Edge is found under the system drive', () => {
   const edge = 'D:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
   assert.equal(findBrowser({ SystemDrive: 'D:' }, 'win32', (p) => p === edge), edge);
+  const edge64 = 'D:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe';
+  assert.equal(findBrowser({ SystemDrive: 'D:' }, 'win32', (p) => p === edge64), edge64);
+  const chrome64 = 'D:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+  assert.equal(findBrowser({ SystemDrive: 'D:', ProgramFiles: 'E:\\PF' }, 'win32', (p) => p === chrome64), null);
 });
 
 test('look browser drive: without SystemDrive the Program Files folders are looked for on C:', () => {
@@ -136,6 +145,14 @@ test('look browser platforms: LOCALAPPDATA Chrome, the darwin apps and the PATH 
   const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   assert.equal(findBrowser({}, 'darwin', (p) => p === mac || p === macChrome), mac);
   assert.equal(findBrowser({ PATH: '/a:/b' }, 'linux', (p) => p === '/b/google-chrome' || p === '/b/chromium'), '/b/google-chrome');
+  const names = ['microsoft-edge', 'google-chrome', 'chromium', 'chromium-browser'];
+  for (const name of names) {
+    const found = `/b/${name}`;
+    assert.equal(findBrowser({ PATH: '/a:/b' }, 'linux', (p) => p === found), found, name);
+  }
+  assert.equal(findBrowser({ PATH: '/a' }, 'linux', (p) => p === '/a/chromium-browser' || p === '/a/microsoft-edge'), '/a/microsoft-edge');
+  assert.equal(findBrowser({ PATH: '/a' }, 'linux', (p) => p === '/a/chromium' || p === '/a/chromium-browser'), '/a/chromium');
+  assert.equal(findBrowser({ PATH: '/a' }, 'linux', () => false), null);
 });
 
 test('look template: paths, sc-for, sc-if and nesting are filled', () => {
@@ -209,8 +226,9 @@ test('look pictures: four pictures at desktop and phone width, and the board is 
   const result: LookResult = await takePictures(work, out, { browser: 'fake', shoot: fakeShoot(calls), boardCommand: BOARD_CMD });
   assert.ok('pictures' in result, 'pictures');
   assert.deepEqual(result.pictures.map((p) => basename(p.file)), ['board-desktop.png', 'board-phone.png', 'artboard-desktop.png', 'artboard-phone.png']);
-  assert.deepEqual(calls.map((c) => c.width), [1000, PHONE_WIDTH, 1000, PHONE_WIDTH]);
-  assert.equal(PHONE_WIDTH, 390);
+  assert.ok(result.pictures.every((p) => dirname(p.file) === out), 'the pictures are written into the out folder');
+  assert.ok(result.pictures.every((p) => existsSync(p.file) && readFileSync(p.file, 'utf8') === 'png'), 'each picture file exists');
+  assert.deepEqual(calls.map((c) => c.width), [1000, 390, 1000, 390]);
   assert.ok(calls.every((c) => c.height === 700 && c.deadlineMs === 60000));
   assert.match(calls[0].url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.equal(calls[1].url, calls[0].url);
@@ -231,16 +249,23 @@ test('look board fails: a board that does not start gives a failed result', asyn
 
 test('look board slow: a board without a url line in time gives a failed result and is killed', async () => {
   assert.equal(BOARD_START_MS, 30000);
+  const silent = [process.execPath, '-e', "require('node:fs').writeFileSync('board.pid', String(process.pid)); setInterval(() => {}, 1000);"];
   const work = workFolder();
-  const result = await takePictures(work, join(tempDir(), 'out'), {
-    browser: 'fake',
-    startMs: 500,
-    boardCommand: [process.execPath, '-e', "require('node:fs').writeFileSync('board.pid', String(process.pid)); setInterval(() => {}, 1000);"],
-  });
+  const result = await takePictures(work, join(tempDir(), 'out'), { browser: 'fake', startMs: 500, boardCommand: silent });
   assert.ok('failed' in result, 'failed');
   assert.ok(result.failed.startsWith('the board did not start'));
   const pid = Number(readFileSync(join(work, 'board.pid'), 'utf8'));
   assert.throws(() => process.kill(pid, 0));
+  // Without startMs the board gets BOARD_START_MS before it is given up.
+  const waiting = workFolder();
+  const began = Date.now();
+  const late = await takePictures(waiting, join(tempDir(), 'out'), { browser: 'fake', boardCommand: silent });
+  const waited = Date.now() - began;
+  assert.ok('failed' in late, 'failed by default');
+  assert.ok(late.failed.startsWith('the board did not start'));
+  assert.ok(waited >= 29500 && waited < 45000, `waited ${waited} ms`);
+  const latePid = Number(readFileSync(join(waiting, 'board.pid'), 'utf8'));
+  assert.throws(() => process.kill(latePid, 0));
 });
 
 test('look shot fails: a picture the browser does not make gives a skip', async () => {
@@ -316,13 +341,14 @@ test('look cmd usage: selfwind look without one folder exits 2', () => {
 
 test('look cmd lines: picture lines exit 0 and a failed look exits 1', async () => {
   let seen = '';
+  const names = ['board-desktop', 'board-phone', 'artboard-desktop', 'artboard-phone'];
   const pictures = await captureOutput(() => main(['out'], async (work, outDir) => {
     seen = outDir;
     assert.equal(work, process.cwd());
-    return { pictures: [{ name: 'board-desktop', file: join(outDir, 'board-desktop.png') }] };
+    return { pictures: names.map((name) => ({ name, file: join(outDir, `${name}.png`) })) };
   }));
   assert.equal(pictures.code, 0);
-  assert.equal(pictures.out, `picture: ${join(resolve('out'), 'board-desktop.png')}\n`);
+  assert.equal(pictures.out, names.map((name) => `picture: ${join(resolve('out'), `${name}.png`)}\n`).join(''));
   assert.equal(seen, resolve('out'));
   const failed = await captureOutput(() => main(['out'], async () => ({ failed: 'boom' })));
   assert.equal(failed.code, 1);

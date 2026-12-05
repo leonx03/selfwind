@@ -160,6 +160,15 @@ export interface Picture { name: string; file: string }
 export type Shoot = (o: { browser: string; url: string; width: number; height: number; file: string; deadlineMs: number }) => Promise<boolean>;
 export type Runner = (argv: string[], opts: { cwd: string; env?: Record<string, string>; timeoutMs?: number }) => Promise<{ code: number | null }>;
 
+// A folder the browser still holds stays behind in the temp folder; it must not replace the result of the look.
+function removeQuietly(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    // Left for the system to clear.
+  }
+}
+
 // Takes one picture in a headless browser, in a profile folder of its own that is removed afterwards.
 export function makeShoot(runner: Runner = run): Shoot {
   return async (o) => {
@@ -174,13 +183,13 @@ export function makeShoot(runner: Runner = run): Shoot {
         '--no-default-browser-check',
         `--user-data-dir=${profile}`,
         `--window-size=${o.width},${o.height}`,
-        '--virtual-time-budget=5000',
+        '--timeout=5000',
         `--screenshot=${o.file}`,
         o.url,
       ], { cwd: profile, env: cleanEnv(process.env), timeoutMs: o.deadlineMs });
       return r.code === 0 && existsSync(o.file) && statSync(o.file).size > 0;
     } finally {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      removeQuietly(profile);
     }
   };
 }
@@ -250,6 +259,6 @@ export async function takePictures(work: string, outDir: string, deps: LookDeps 
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await exited;
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeQuietly(tmp);
   }
 }
