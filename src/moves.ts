@@ -37,6 +37,7 @@ export function nextMove(state: State, now: number, cfg: MoveCfg): Move {
 
   if (failing.length > 0) {
     const ids = failing.map((t) => t.id);
+    if (state.use === 'failed' && state.replans === 0) return { kind: 're-plan', tasks: ids };
     if (failing.some((t) => t.level >= top)) {
       if (state.replans === 0) return { kind: 're-plan', tasks: ids };
       return {
