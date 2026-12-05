@@ -22,6 +22,7 @@ import { handOver, readyLine } from '../signal.ts';
 import { keepGoal, originalGoal } from '../requeue.ts';
 import { markRepliesUsed, readReplies, repliesFile, unusedReplies, writeReplies } from '../replies.ts';
 import { git } from '../tree.ts';
+import { catchUp } from '../catchup.ts';
 import { copyImages, withImages } from '../attachments.ts';
 import { shipPlan } from './ship.ts';
 import { regradePlan } from '../regrade.ts';
@@ -340,6 +341,17 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   askPlanActions(root, planId, d.now());
   const waiting = openQuestions(readQuestions(root, planId));
   if (waiting.length > 0) return parkedState(root, planId, d.log);
+  if (!heldByMain(root, planId)) {
+    const caught = await catchUp({
+      root, planId, checkpoint: '', start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep,
+      log: d.log,
+    });
+    if (caught.state === 'parked') {
+      const asked: Asked = { id: 'park-main', question: caught.question, recommendation: caught.recommendation };
+      writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [asked], d.now()));
+      return parkedState(root, planId, d.log);
+    }
+  }
   const shipped = await shipIt(root, planId, d, ledger);
   if (shipped.state === 'shipped') {
     try {
@@ -352,6 +364,22 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
     }
   }
   return shipped;
+}
+
+// True when there is no plan branch or main already holds it: then carry merges nothing into it before the ship.
+function heldByMain(root: string, planId: string): boolean {
+  const ref = `refs/heads/selfwind/${planId}`;
+  try {
+    git(root, ['rev-parse', '--verify', '--quiet', ref]);
+  } catch {
+    return true;
+  }
+  try {
+    git(root, ['merge-base', '--is-ancestor', ref, 'HEAD']);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Writes the goal down and starts nothing: the queue carries the plan on.

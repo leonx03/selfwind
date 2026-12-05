@@ -2199,3 +2199,78 @@ test('regrade stops the step up: the third failed regrade among the last 10 leav
     assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'short-stop').length, 1);
   });
 });
+
+// One checkpoint whose task t1 also owns shared.txt, so its build can change that file.
+const planShared = (): string => planOne().replace('"test/t1.test.js"', '"test/t1.test.js",\n        "shared.txt"');
+
+// A builder whose build changes shared.txt in its cwd and, once, commits another change of it to main in the root.
+function sharedBuilder(root: string, resolve: (c: Call) => SessionResult): (c: Call) => SessionResult {
+  let mainDone = false;
+  return (c) => {
+    if (c.prompt.includes('## Resolve the merge of main')) return resolve(c);
+    writeFileSync(join(c.cwd, 'shared.txt'), 'plan side\n');
+    if (!mainDone) {
+      mainDone = true;
+      writeFileSync(join(root, 'shared.txt'), 'main side\n');
+      git(root, ['add', '--', 'shared.txt']);
+      git(root, ['commit', '-q', '-m', 'main shared']);
+    }
+    return buildOk(c);
+  };
+}
+
+test('resolve before ship: a conflict with main becomes a resolve session before the ship, not a park', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'shared.txt': 'base\n' }, async (root) => {
+    const h = harness([planShared()], sharedBuilder(root, (c) => {
+      writeFileSync(join(c.cwd, 'shared.txt'), 'both sides\n');
+      return reply('resolved');
+    }));
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+    assert.equal(result.state, 'shipped');
+    assert.equal(h.calls.filter((c) => c.prompt.includes('## Resolve the merge of main')).length, 1);
+    assert.ok(git(root, ['log', '--format=%s', 'HEAD']).split('\n').includes(`selfwind: ${id} merge main`));
+  });
+});
+
+test('main park: a resolve that fails before the ship asks park-main and does not ship', async () => {
+  const s = settings({}, ONE_LEVEL);
+  await withRepo({ ...s.files, 'shared.txt': 'base\n' }, async (root) => {
+    const h = harness([planShared()], sharedBuilder(root, () => reply('', { ok: false })));
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines) });
+    assert.equal(result.state, 'parked');
+    const q = readQuestions(root, id).find((x) => x.id === 'park-main');
+    assert.ok(q, 'the plan asks park-main');
+    assert.ok(q.question.includes('shared.txt'));
+    assert.equal(git(root, ['log', '--format=%s', 'HEAD']).split('\n').includes(`selfwind: ship ${id}`), false);
+  });
+});
+
+test('shipped branch: carry merges nothing into a branch that main already holds', async () => {
+  const outDir = mkdtempSync(join(tmpdir(), 'selfwind-t25-out-'));
+  const target = join(outDir, 'released.txt');
+  try {
+    const release = [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(target)}, 'released')`];
+    const s = settings({ gates: ['release'], release }, ONE_LEVEL);
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()]);
+      const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+      assert.equal(result.state, 'parked');
+      if (result.state !== 'parked') return;
+      assert.equal(result.questions[0].id, 'ship-release');
+      writeFileSync(join(root, 'later.txt'), 'later\n');
+      git(root, ['add', '--', 'later.txt']);
+      git(root, ['commit', '-q', '-m', 'later on main']);
+      const lines: string[] = [];
+      const r = await answerAndCarry({ root, planId: id, questionId: 'ship-release', text: null, ...depsOf(h, s.config, lines) });
+      assert.deepEqual(r, { state: 'shipped' });
+      assert.equal(existsSync(target), true);
+      assert.equal(lines.some((l) => l.startsWith('merged main into')), false);
+      assert.equal(git(root, ['log', '--all', '--format=%s']).split('\n').includes(`selfwind: ${id} merge main`), false);
+    });
+  } finally {
+    rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
