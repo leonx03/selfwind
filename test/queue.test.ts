@@ -18,6 +18,7 @@ import { BUSY, holderLine, queueAll, summary as queueSummary } from '../src/cmd/
 import type { Deps } from '../src/cmd/start.ts';
 import { startGoal } from '../src/cmd/start.ts';
 import { claim, endpointName, knock } from '../src/endpoint.ts';
+import { append, ledgerFile } from '../src/ledger.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'bin', 'selfwind.ts');
@@ -858,5 +859,45 @@ test('stop log: the whole run keeps every logged entry, not only the last one', 
     const text = readFileSync(join(root, stopLogFile('a')), 'utf8');
     assert.ok(text.includes('red a: the suite fails on selfwind/a'), text);
     assert.ok(text.includes('passing one'), text);
+  });
+});
+
+test('budget from the queue line: the time the planner takes counts against the time budget, the plan parks before its first build, and the next plan ships', async () => {
+  const s = settings({ budget_ms: 60000 });
+  await withRepo({ ...s.files, 'plans/b.md': planFor('b1') }, async (root) => {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, goalFile('a')), 'Add a thing\n');
+    const h = harness([planFor('a1'), 'Split the goal into smaller plans.']);
+    let clock = 1700000000000;
+    const start: Start = async (o) => {
+      const r = await h.start(o);
+      if (o.role === 'lead') clock += 120000;
+      return r;
+    };
+    const lines: string[] = [];
+    const result = await queueAll({ root, ...depsOf(h, s.config, lines, { start, now: () => clock }) });
+    assert.deepEqual(result, [{ plan: 'a', state: 'parked' }, { plan: 'b', state: 'shipped' }]);
+    assert.equal(builderCalls(h).some((c) => c.task === 'a1'), false);
+    const open = readQuestions(root, 'a').filter((q) => q.answer === null);
+    assert.equal(open.length, 1);
+    assert.equal(open[0].id, 'park-c1');
+    assert.ok(open[0].question.includes('time budget'), open[0].question);
+  });
+});
+
+test('budget carry waits: time the carry waits for a free seat before the plan is written does not count against the time budget', async () => {
+  const s = settings({ budget_ms: 60000 });
+  await withRepo(s.files, async (root) => {
+    mkdirSync(join(root, 'plans'), { recursive: true });
+    writeFileSync(join(root, goalFile('a')), 'Add a thing\n');
+    let clock = 1700000000000;
+    const start0 = clock;
+    append(ledgerFile(root), { kind: 'limit', at: clock, seat: 'a', until: clock + 3600000 });
+    const h = harness([planFor('a1')]);
+    const sleep = async (ms: number): Promise<void> => { clock += ms; };
+    const lines: string[] = [];
+    const result = await queueAll({ root, ...depsOf(h, s.config, lines, { now: () => clock, sleep }) });
+    assert.deepEqual(result, [{ plan: 'a', state: 'shipped' }]);
+    assert.ok(clock - start0 >= 3600000, String(clock - start0));
   });
 });

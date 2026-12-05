@@ -307,6 +307,10 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   const { root, planId } = opts;
   if (!PLAN_ID.test(planId)) throw new Error(`invalid plan id: ${planId}`);
   const d = resolveDeps(root, opts);
+  const since = d.now();
+  let waited = 0;
+  const plain = d.sleep;
+  d.sleep = async (ms) => { const t = d.now(); await plain(ms); waited += d.now() - t; };
   const ledger = ledgerFile(root);
   const planFile = `plans/${planId}.md`;
 
@@ -355,7 +359,7 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   const parks = parkAnswers(readQuestions(root, planId));
   const last = parks[parks.length - 1];
   const answered = last === undefined ? undefined : { question: last.question, answer: last.answer as string };
-  const run = await runPlan({ root, planFile, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log, answered });
+  const run = await runPlan({ root, planFile, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log, answered, since, waited });
   if (parks.length > 0) writeQuestions(root, planId, markUsed(readQuestions(root, planId), parks.map((q) => q.id), d.now()));
   if (run.state === 'parked') {
     const asked: Asked = { id: `park-${run.checkpoint}`, question: run.question, recommendation: run.recommendation };
