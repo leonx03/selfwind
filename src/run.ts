@@ -10,6 +10,8 @@ import { builderBrief, fence, reviewerBrief } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
+import { failingTests } from './failing.ts';
+import { flakyGoals } from './flakygoal.ts';
 import { append, ledgerFile, modelTime, proveOutcome, read, regradeTally, stepOutcome, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
@@ -391,11 +393,28 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const r = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
     append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - at, outcome: stepOutcome(r) });
     if (r.code === 0) { st.use = 'passed'; return; }
+    const isSuite = config.suite !== null && config.suite.length === cp.use.length && config.suite.every((s, i) => s === cp.use[i]);
+    let output = r.output;
+    if (isSuite) {
+      // A red run is proof only when the same suite on the same work tree is red again.
+      const againAt = now();
+      const again = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
+      append(ledger, { kind: 'step', at: againAt, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - againAt, outcome: stepOutcome(again) });
+      if (again.code === 0) {
+        const names = failingTests(r.output).join('; ');
+        log(`${cp.id} use flaky: ${names}`);
+        append(ledger, { kind: 'flaky', at: now(), plan: planId, where: 'use', tests: names });
+        await flakyGoals(root, now(), log);
+        st.use = 'passed';
+        return;
+      }
+      output = `${r.output}\n${again.output}`;
+    }
     st.use = 'failed';
-    lastUse = r.output;
+    lastUse = output;
     st.blamed = [];
     for (const t of loadCurrent().tasks.filter((x) => x.checkpoint === cp.id)) {
-      addNote(t.id, `the use command failed\n${r.output}`);
+      addNote(t.id, `the use command failed\n${output}`);
     }
   };
 
