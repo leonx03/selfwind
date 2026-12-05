@@ -111,6 +111,17 @@ function goalIdOf(file: string): string {
   return file.slice(0, -'.goal.txt'.length);
 }
 
+// The body of one part of a prompt: the text inside its data fence, or else the part itself.
+function partOf(prompt: string, heading: string): string {
+  const at = prompt.indexOf(`## ${heading}\n`);
+  if (at < 0) throw new Error(`no part ${heading}`);
+  const rest = prompt.slice(at + heading.length + 4);
+  const end = rest.indexOf('\n## ');
+  const part = end < 0 ? rest : rest.slice(0, end);
+  const m = /BEGIN DATA \w+\n([\s\S]*?)\nEND DATA \w+/.exec(part);
+  return m === null ? part.trim() : m[1];
+}
+
 // The environment of a child that runs the real entry point with a home of its own.
 function envFor(home: string): NodeJS.ProcessEnv {
   return { ...process.env, HOME: home, USERPROFILE: home };
@@ -154,13 +165,15 @@ test('learn order: the oldest touch is learned first', async () => {
     touch(root, 'p1', 'approve old-gate', LEARN_FROM + 1);
     const h = fakeStart(() => verdictReply({ verdict: 'needed', cause: 'taste', prevention: '' }));
     await queueAll(opts(root, h.start));
+    assert.ok(h.calls[0].prompt.includes('What: approve old-gate'));
+    assert.ok(!h.calls[0].prompt.includes('approve new-gate'));
     assert.equal(learns(root)[0].touch_at, LEARN_FROM + 1);
     assert.equal(learns(root)[1].touch_at, LEARN_FROM + 2);
   });
 });
 
 test('learn avoidable: an uncovered avoidable touch starts one high priority bug goal', async () => {
-  await withRepo({}, async (root) => {
+  await withRepo({ 'plans/p1.md': '# Plan p1\n' }, async (root) => {
     touch(root, 'p1', 'approve ship-gate', LEARN_FROM + 1);
     const h = fakeStart(() => verdictReply({ verdict: 'avoidable', cause: 'the gate asked for a yes', prevention: 'let approve run without asking', covered: null }));
     await queueAll(opts(root, h.start));
@@ -170,6 +183,11 @@ test('learn avoidable: an uncovered avoidable touch starts one high priority bug
     const text = readFileSync(join(root, 'plans', files[0]), 'utf8');
     assert.match(text, /^Bug: the gate asked for a yes/);
     assert.match(text, /Priority: high\./);
+    assert.ok(text.trim().endsWith('Priority: high.'));
+    assert.ok(text.includes(`A human touch was avoidable: approve ship-gate on plan p1 at ${new Date(LEARN_FROM + 1).toISOString()}.`));
+    assert.ok(text.includes('Answer: approved'));
+    assert.ok(text.includes('Evidence: plans/p1.md'));
+    assert.ok(text.includes('Prevention: let approve run without asking'));
     assert.equal(readFileSync(join(root, 'plans', `${id}.priority`), 'utf8').trim(), 'high');
     assert.equal(learns(root)[0].goal, id);
     assert.equal(learns(root)[0].covered, '');
@@ -302,8 +320,9 @@ test('learn prompt approve: a gate touch shows the gate', () => {
   try {
     const touchLine: Touch = { kind: 'touch', at: LEARN_FROM + 1, plan: 'p1', what: 'approve ship-gate' };
     const prompt = learnPrompt(root, touchLine, [], NOW);
-    assert.ok(prompt.includes('approve the ship-gate gate'));
-    assert.ok(prompt.includes('approved'));
+    assert.equal(partOf(prompt, 'Question'), 'approve the ship-gate gate');
+    assert.equal(partOf(prompt, 'Recommendation'), 'none');
+    assert.equal(partOf(prompt, 'Answer'), 'approved');
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
@@ -316,9 +335,15 @@ test('learn prompt reply: a reply touch shows the reply it logged', () => {
     writeReplies(root, 'p1', replies);
     const touchLine: Touch = { kind: 'touch', at: LEARN_FROM + 5, plan: 'p1', what: 'reply' };
     const prompt = learnPrompt(root, touchLine, [], NOW);
-    assert.ok(prompt.includes('REPLY-LOGGED'));
     assert.ok(!prompt.includes('REPLY-LAST'));
-    assert.ok(prompt.includes('none: a reply on the plan'));
+    assert.equal(partOf(prompt, 'Question'), 'none: a reply on the plan');
+    assert.equal(partOf(prompt, 'Recommendation'), 'none');
+    assert.equal(partOf(prompt, 'Answer'), 'REPLY-LOGGED');
+    // A touch with no reply at its time gets the last reply; a plan with no replies gets not found.
+    const unmatched: Touch = { ...touchLine, at: LEARN_FROM + 7 };
+    assert.equal(partOf(learnPrompt(root, unmatched, [], NOW), 'Answer'), 'REPLY-LAST');
+    const noReplies: Touch = { ...touchLine, plan: 'p9' };
+    assert.equal(partOf(learnPrompt(root, noReplies, [], NOW), 'Answer'), 'not found');
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
@@ -329,7 +354,9 @@ test('learn prompt not found: a missing question shows not found', () => {
   try {
     const touchLine: Touch = { kind: 'touch', at: LEARN_FROM + 1, plan: 'p1', what: 'answer missing' };
     const prompt = learnPrompt(root, touchLine, [], NOW);
-    assert.ok(prompt.split('not found').length - 1 >= 3);
+    assert.equal(partOf(prompt, 'Question'), 'not found');
+    assert.equal(partOf(prompt, 'Recommendation'), 'not found');
+    assert.equal(partOf(prompt, 'Answer'), 'not found');
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
@@ -339,11 +366,14 @@ test('learn prompt stop log: only the tail of a long stop log is shown', () => {
   const root = makeRepo({});
   try {
     mkdirSync(join(root, '.selfwind', 'stops'), { recursive: true });
-    writeFileSync(join(root, stopLogFile('p1')), `HEAD-OF-LOG${'x'.repeat(20000)}TAIL-OF-LOG`);
+    // OUT-MARK lies past the last 8000 characters; IN-MARK lies inside them, so a shorter tail would drop it.
+    const log = `OUT-MARK${'a'.repeat(1000)}IN-MARK${'b'.repeat(7500)}END`;
+    writeFileSync(join(root, stopLogFile('p1')), log);
     const touchLine: Touch = { kind: 'touch', at: LEARN_FROM + 1, plan: 'p1', what: 'approve g' };
     const prompt = learnPrompt(root, touchLine, [], NOW);
-    assert.ok(prompt.includes('TAIL-OF-LOG'));
-    assert.ok(!prompt.includes('HEAD-OF-LOG'));
+    assert.equal(partOf(prompt, 'Stop log'), log.slice(-8000));
+    assert.ok(!prompt.includes('OUT-MARK'));
+    assert.ok(prompt.includes('IN-MARK'));
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
@@ -372,10 +402,19 @@ test('learn session: one read-only session on the planner model with a learner l
 test('learn log: each learned touch logs its verdict', async () => {
   await withRepo({}, async (root) => {
     touch(root, 'p1', 'approve g', LEARN_FROM + 1);
+    touch(root, 'p1', 'approve a', LEARN_FROM + 2);
+    touch(root, 'p1', 'approve b', LEARN_FROM + 3);
     const lines: string[] = [];
-    const h = fakeStart(() => verdictReply({ verdict: 'needed', cause: 'taste', prevention: '' }));
+    const h = fakeStart((n) => {
+      if (n === 1) return verdictReply({ verdict: 'needed', cause: 'taste', prevention: '' });
+      if (n === 2) return verdictReply({ verdict: 'avoidable', cause: 'the gate asked', prevention: 'skip it', covered: null });
+      return verdictReply({ verdict: 'avoidable', cause: 'the gate asked', prevention: 'skip it', covered: learns(root)[1].goal });
+    });
     await queueAll(opts(root, h.start, (line) => lines.push(line)));
+    const goal = learns(root)[1].goal;
     assert.ok(lines.includes('learn p1 approve g: needed'));
+    assert.ok(lines.includes(`learn p1 approve a: avoidable, goal ${goal}`));
+    assert.ok(lines.includes(`learn p1 approve b: avoidable, covered by ${goal}`));
   });
 });
 
@@ -422,13 +461,47 @@ test('learn main: selfwind queue --one learns new touches', async () => {
 });
 
 test('learn failed: an error while learning never stops the queue', async () => {
-  await withRepo({}, async (root) => {
+  await withRepo({ 'plans/p2.md': '# Plan p2\n' }, async (root) => {
     touch(root, 'p1', 'approve g', LEARN_FROM + 1);
     const lines: string[] = [];
-    const start: Start = async () => { throw new Error('the session broke'); };
-    const lines2 = await queueAll(opts(root, start, (line) => lines.push(line)));
-    assert.deepEqual(lines2, []);
+    const start: Start = async (o) => {
+      if (o.prompt.includes('# Learn brief')) throw new Error('the session broke');
+      return reply('');
+    };
+    const carried = await queueAll(opts(root, start, (line) => lines.push(line), { max: undefined }));
     assert.ok(lines.some((l) => l.startsWith('learn failed')));
+    assert.ok(carried.some((l) => l.plan === 'p2'), JSON.stringify(carried));
+    assert.equal(learns(root).length, 0);
+  });
+});
+
+test('learn first: the learn session runs before the queue carries a plan', async () => {
+  await withRepo({ 'plans/p2.md': '# Plan p2\n' }, async (root) => {
+    touch(root, 'p1', 'approve g', LEARN_FROM + 1);
+    const lines: string[] = [];
+    const h = fakeStart(() => verdictReply({ verdict: 'needed', cause: 'taste', prevention: '' }));
+    await queueAll(opts(root, h.start, (line) => lines.push(line), { max: undefined }));
+    const learned = lines.indexOf('learn p1 approve g: needed');
+    const carried = lines.indexOf('queue p2');
+    assert.ok(learned >= 0, lines.join('\n'));
+    assert.ok(carried > learned, lines.join('\n'));
+  });
+});
+
+test('learn limit: a limited session writes a limit line and picks again', async () => {
+  await withRepo({}, async (root) => {
+    touch(root, 'p1', 'approve g', LEARN_FROM + 1);
+    const h = fakeStart((n) => (n === 1
+      ? reply('', { ok: false, limited: true, limitModel: true })
+      : verdictReply({ verdict: 'needed', cause: 'taste', prevention: '' })));
+    await queueAll(opts(root, h.start));
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.calls[0].model, 'opus');
+    assert.equal(h.calls[1].model, 'fable');
+    const limits = read(ledgerFile(root)).filter((e) => e.kind === 'limit');
+    assert.equal(limits.length, 1);
+    assert.equal(limits[0].model, 'opus');
+    assert.equal(learns(root)[0].verdict, 'needed');
   });
 });
 
@@ -464,4 +537,19 @@ test('learn of: the learn line of a touch is found by plan, what and time', () =
   assert.equal(learnOf([line], { ...t, at: LEARN_FROM + 2 }), null);
   assert.equal(learnOf([line], { ...t, plan: 'p2' }), null);
   assert.equal(learnOf([], t), null);
+});
+
+test('learn of newest: the newest learn line of a touch is the one found', () => {
+  const t: Touch = { kind: 'touch', at: LEARN_FROM + 1, plan: 'p1', what: 'approve g' };
+  const base: Learn = { kind: 'learn', at: NOW, plan: 'p1', what: 'approve g', touch_at: LEARN_FROM + 1, verdict: 'unread', cause: 'c', prevention: '', covered: '', goal: '' };
+  const newer: Learn = { ...base, at: NOW + 1, verdict: 'needed', cause: 'the owner decides' };
+  assert.equal(learnOf([base, newer], t), newer);
+});
+
+test('learn ledger types: a learn line with a field of the wrong type is refused', () => {
+  const good = { kind: 'learn', at: 1, plan: 'p', what: 'w', touch_at: 2, verdict: 'needed', cause: 'c', prevention: '', covered: '', goal: '' };
+  assert.equal(valid(good), true);
+  for (const bad of [{ at: '1' }, { at: -1 }, { touch_at: '2' }, { cause: 3 }, { goal: null }, { covered: 7 }]) {
+    assert.equal(valid({ ...good, ...bad }), false, JSON.stringify(bad));
+  }
 });
