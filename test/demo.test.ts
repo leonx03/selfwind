@@ -31,6 +31,17 @@ test('demo --adapter fake runs every move in order and ends done', () => {
   assert.equal(lines.at(-1), 'done 0001-add');
 });
 
+test('demo route: the fake demo prints the short route of its one-task plan and the end of its use check before its first move', () => {
+  const r = demo(['--adapter', 'fake']);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trim().split('\n');
+  const first = lines.findIndex((l) => l.startsWith('c1 '));
+  assert.ok(first > 0, r.stdout);
+  const before = lines.slice(0, first);
+  assert.ok(before.includes('route 0001-add: short, 1 tasks'), r.stdout);
+  assert.ok(before.includes('use check 0001-add: every use command ended'), r.stdout);
+});
+
 test('demo --keep leaves a repo whose branch holds the built change and a done checkpoint', () => {
   const r = demo(['--adapter', 'fake', '--keep']);
   assert.equal(r.status, 0, r.stderr);
