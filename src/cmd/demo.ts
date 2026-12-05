@@ -6,6 +6,7 @@ import type { Role, SessionResult } from '../adapters/claude-code.ts';
 import { ledgerFile, read, summary as ledgerSummary } from '../ledger.ts';
 import { runPlan } from '../run.ts';
 import type { Start } from '../run.ts';
+import { setRoute } from '../route.ts';
 import type { Seat } from '../seats.ts';
 import { shipPlan } from './ship.ts';
 
@@ -138,6 +139,8 @@ export async function main(args: string[]): Promise<number> {
     if (ship) addRemote(dir, remote);
     const extra: { start?: Start; seats?: Seat[] } = fake ? { start: fakeStart(), seats: FAKE_SEATS } : {};
     const log = (line: string): void => { process.stdout.write(`${line}\n`); };
+    // The demo plan has one task, so it takes the short route. Its use command ends at once, so the demo has no hang path.
+    await setRoute({ root: dir, planId: PLAN_ID, ledger: ledgerFile(dir), now: () => Date.now(), log });
     const r = await runPlan({ root: dir, planFile: PLAN, log, ...extra });
 
     const s = ledgerSummary(read(ledgerFile(dir)), PLAN_ID);

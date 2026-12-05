@@ -15,9 +15,9 @@ export type Move =
   | { kind: 'park'; tasks: string[]; question: string; recommendation: string }
   | { kind: 'wait-until'; at: number };
 
-export function initialState(tasks: { id: string; waits: string[] }[], replans = 0): State {
+export function initialState(tasks: { id: string; waits: string[] }[], replans = 0, level = 0): State {
   return {
-    tasks: tasks.map((t) => ({ id: t.id, waits: [...t.waits], level: 0, phase: 'todo' })),
+    tasks: tasks.map((t) => ({ id: t.id, waits: [...t.waits], level, phase: 'todo' })),
     proof: 'todo',
     review: 'todo',
     use: 'todo',

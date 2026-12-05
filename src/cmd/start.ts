@@ -13,6 +13,7 @@ import { appendPrinciples } from '../principles.ts';
 import { isHighGoal, priorityFile } from '../priority.ts';
 import { loadPlan } from '../plan.ts';
 import { buildBegun, reviewPlan } from '../planreview.ts';
+import { setRoute } from '../route.ts';
 import { runPlan, skillBody } from '../run.ts';
 import type { Start } from '../run.ts';
 import { limitLine, loadSeats, pickModel, seatFile } from '../seats.ts';
@@ -49,7 +50,7 @@ export function outOfTime(tries: number, planMs: number): Asked {
   };
 }
 
-export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }
+export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void; useCheckMs?: number }
 export type CarryResult = { state: 'shipped' } | { state: 'parked'; questions: Question[] } | { state: 'stopped' } | { state: 'requeued' };
 
 interface Resolved { start: Start; seats: Seat[]; config: Config; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void }
@@ -288,18 +289,41 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
     writeFileSync(join(root, goalFile(planId)), `${originalGoal(root, planId, readFileSync(join(root, planFile), 'utf8'))}\n`);
     d.log(`replan ${planId}: replies`);
   }
-  if (!existsSync(join(root, planFile)) || (existsSync(join(root, goalFile(planId))) && !buildBegun(root, planId))) {
-    let got = await align(root, planId, d, ledger, { level: 0, note: null, everyTimeout: true });
-    while (typeof got === 'object') {
-      await d.sleep(Math.max(0, got.wait - d.now()));
-      if (opts.config === undefined) d.config = readCfg(root);
-      got = await align(root, planId, d, ledger, got.from);
+  let note: string | null = null;
+  let sentBack = false;
+  for (;;) {
+    if (!existsSync(join(root, planFile)) || (existsSync(join(root, goalFile(planId))) && !buildBegun(root, planId))) {
+      let got = await align(root, planId, d, ledger, { level: 0, note, everyTimeout: true });
+      while (typeof got === 'object') {
+        await d.sleep(Math.max(0, got.wait - d.now()));
+        if (opts.config === undefined) d.config = readCfg(root);
+        got = await align(root, planId, d, ledger, got.from);
+      }
+      if (got === 'parked') return parkedState(root, planId, d.log);
     }
-    if (got === 'parked') return parkedState(root, planId, d.log);
+    askPlanActions(root, planId, d.now());
+    if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
+    if (buildBegun(root, planId)) break;
+    const set = await setRoute({ root, planId, ledger, now: d.now, log: d.log, useCheckMs: opts.useCheckMs });
+    if (set.hung === null) {
+      if (set.route === 'normal') await reviewPlan({ root, planId, ledger, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log });
+      break;
+    }
+    writeFileSync(join(root, goalFile(planId)), `${originalGoal(root, planId, readFileSync(join(root, planFile), 'utf8'))}
+`);
+    if (sentBack) {
+      const asked: Asked = {
+        id: 'use-hangs',
+        question: `${set.hung} The planner had this fact once and its new plan has the same fault. What should change?`,
+        recommendation: 'Give each checkpoint a use command that ends on its own within a minute, for example with a timeout of its own, and answer this question: the planner then tries again.',
+      };
+      writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [asked], d.now()));
+      return parkedState(root, planId, d.log);
+    }
+    sentBack = true;
+    d.log(`replan ${planId}: use command still running`);
+    note = set.hung;
   }
-  askPlanActions(root, planId, d.now());
-  if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
-  if (!buildBegun(root, planId)) await reviewPlan({ root, planId, ledger, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log });
 
   const parks = parkAnswers(readQuestions(root, planId));
   const last = parks[parks.length - 1];
