@@ -1502,6 +1502,6 @@ Learned in checkpoint 7: every first proof was green a sixth time, 9 of 9 at hai
 
 ## Replaced
 
+- heal-revert, replaced by 0064-bug-when-main-is-red-heal-reverts-the: heal calls revertShip(root, detail, now(), sha) with the sha it ran the suite on, so the pinned line is const rv = revertShip(root, detail, now(), sha);
 - ship-parked-release, replaced by 0006-cut-off-ship: A merge that is in place ends the call only when the ledger says that the ship ran to its end, as ship-cut-off holds.
 - answer-gate, replaced by 0009-answers-on-disk: Only an answer that is the question's recommendation approves a gate, as approvals-accepted holds.
-- heal-revert, replaced by 0064: heal calls revertShip(root, detail, now(), sha) with the sha it ran the suite on, so the pinned line is const rv = revertShip(root, detail, now(), sha);
