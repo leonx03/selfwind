@@ -36,3 +36,11 @@ A session goes to the free seat whose login has the most room. Each build sessio
 To add a seat, run `selfwind seats add <name>` and then the login command it prints, for example `CLAUDE_CONFIG_DIR='<dir>' claude auth login` (on Windows, `$env:CLAUDE_CONFIG_DIR = '<dir>'; claude auth login`). Selfwind never reads or stores a login: it only points the harness at the directory.
 
 Check your own plan's terms first, before you run several seats, and keep what Anthropic told you.
+
+## The ledger
+
+`.selfwind/ledger.jsonl` holds one JSON line per event. The field `at` of every line is its start time, in milliseconds since 1970: when its session or step started, or the moment of an event that takes no time.
+
+A session line holds its wall clock in `wall_ms` and, when the harness reports it, its model time in `api_ms`; for Claude Code that is `duration_api_ms` of its result line. The tool time of a session is `wall_ms` minus `api_ms`.
+
+A step line holds a step outside the sessions: `prove`, `use`, `suite`, `merge` or `heal`, with its plan, its checkpoint, its wall clock in `wall_ms` and its outcome, `ok`, `failed` or `timeout`. The suite and the merge of a ship have an empty checkpoint, and a heal step names the plan of the last ship.

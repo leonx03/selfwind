@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { limitsOf, settingsFor, startSession, parseReset, toRulePath, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
+import { apiMsOf, limitsOf, settingsFor, startSession, parseReset, toRulePath, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
 import { PRINCIPLES_DIR } from '../src/principles.ts';
 import { removeDir } from './fixtures/rm.ts';
 
@@ -430,6 +430,39 @@ test('session turns: a session gives the turns of its result line, and null when
     assert.equal(await gone(rec.pid), true, 'the session is still alive');
     assert.equal(await gone(rec.child as number), true, 'the session child is still alive');
   });
+});
+
+test('model time: a session gives duration_api_ms of its result line as apiMs, and null when it has no result line', async () => {
+  for (const mode of ['ok', 'stream', 'error'] as const) {
+    await inDir(async (dir) => {
+      assert.equal((await startSession(opts(dir, mode))).apiMs, 3, mode);
+    });
+  }
+  await inDir(async (dir) => {
+    assert.equal((await startSession(opts(dir, 'garbage'))).apiMs, null);
+  });
+});
+
+test('model time failed: a session whose command cannot start or that times out gives apiMs null', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession({ ...opts(dir, 'ok'), bin: ['selfwind-no-such-command'] });
+    assert.equal(r.ok, false);
+    assert.equal(r.apiMs, null);
+  });
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 2000 }));
+    assert.equal(r.timedOut, true);
+    assert.equal(r.apiMs, null);
+  });
+});
+
+test('model time shapes: apiMsOf takes a number of 0 or more and gives null for anything else', () => {
+  assert.equal(apiMsOf({ duration_api_ms: 0 }), 0);
+  assert.equal(apiMsOf({ duration_api_ms: 2500 }), 2500);
+  for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, '3', null, undefined, [2]]) {
+    assert.equal(apiMsOf({ duration_api_ms: bad }), null, String(bad));
+  }
+  assert.equal(apiMsOf({}), null);
 });
 
 test('turn shapes: turnsOf takes a whole number of 0 or more and gives null for anything else', () => {
