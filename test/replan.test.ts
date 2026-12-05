@@ -231,3 +231,13 @@ test('use brief none: without the use output the brief is what it was', () => {
   assert.ok(!plain.includes("## The use command's output"));
   assert.ok(plain.endsWith('\n\nCheckpoint c2 failed at the top of the ladder. Reply with the whole corrected plan file.\n'));
 });
+
+test('advice brief: with advice the last line says the checkpoint failed at the top again after a re-plan, that the owner is asked next, and holds the advice', () => {
+  const plan = planWith();
+  const advice = 'Re-plan t2 with smaller slices.';
+  const last = `Checkpoint c2 failed at the top of the ladder again after a re-plan. This is the last re-plan before the owner is asked. ${advice} Reply with the whole corrected plan file.`;
+  assert.ok(replanBrief(plan, 'c2', 'Notes.', undefined, [], undefined, advice).endsWith(`\n\n${last}\n`));
+  const withUse = replanBrief(plan, 'c2', 'Notes.', undefined, [], 'use-out', advice);
+  assert.ok(withUse.includes("\n\n## The use command's output\n\n"));
+  assert.ok(withUse.endsWith(`\n\n${last}\n`));
+});
