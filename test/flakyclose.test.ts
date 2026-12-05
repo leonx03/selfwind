@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkClose } from '../src/flakyclose.ts';
@@ -33,6 +33,14 @@ function commit(dir: string, files: Record<string, string>, at = 0): void {
   for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
   git(dir, ['add', '-A'], at);
   git(dir, ['commit', '-q', '-m', 'files'], at);
+}
+
+// Everything a check could change: the ledger text, the refs, the working tree and the full hash of HEAD.
+function snapshot(dir: string): string {
+  const refs = spawnSync('git', ['for-each-ref', '--format=%(refname) %(objectname)'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout;
+  const status = spawnSync('git', ['status', '--porcelain', '--ignored'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout;
+  const ledger = existsSync(ledgerFile(dir)) ? readFileSync(ledgerFile(dir), 'utf8') : '';
+  return [refs, status, ledger, head(dir)].join('\n--\n');
 }
 
 // The full hash of HEAD.
@@ -206,5 +214,18 @@ test('flaky-closed line: the ledger reads back a flaky-closed line', async () =>
     const line: Entry = { kind: 'flaky-closed', at: 11000, plan: PLAN, test: TEST, newest: 9000, commit: 'abc1234', commit_at: 10000 };
     append(ledgerFile(dir), line);
     assert.deepEqual(read(ledgerFile(dir)), [line]);
+  });
+});
+
+test('close check reads only: a check writes no file and moves no ref', async () => {
+  await inRepo(async (dir) => {
+    standard(dir);
+    const hash = second(dir);
+    const before = snapshot(dir);
+    assert.equal(checkClose(dir, PLAN, hash).ok, true);
+    checkClose(dir, PLAN, hash.slice(0, 7));
+    checkClose(dir, '0002-other', hash);
+    checkClose(dir, PLAN, '0'.repeat(40));
+    assert.equal(snapshot(dir), before);
   });
 });
