@@ -10,7 +10,7 @@ import { builderBrief, fence, reviewerBrief } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
-import { append, ledgerFile, read, summary as ledgerSummary } from './ledger.ts';
+import { append, ledgerFile, modelTime, proveOutcome, read, stepOutcome, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
@@ -22,6 +22,7 @@ import { currentRoute } from './route.ts';
 import { filesSection, readFiles } from './planreview.ts';
 import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
+import type { Run } from './proof.ts';
 import { checkRules } from './rules.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
 import { markRepliesUsed, readReplies, unusedReplies, writeReplies } from './replies.ts';
@@ -159,6 +160,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       kind: 'session', at, plan: planId, checkpoint: cpId, task, role, seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+      ...modelTime(r),
       ...readingFields(r.limits),
     });
     if (r.ok) appendPrinciples(ledger, r.text, { at, plan: planId, role });
@@ -278,7 +280,18 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     }
   };
 
+  // The prove step: its wall clock covers the prove run and the rule check, and it writes its step line on every exit.
   const proveStep = async (deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
+    const at = now();
+    const last: { r: Run } = { r: { code: null, timedOut: false, ms: 0, output: '' } };
+    try {
+      await proveChecks(deadlineMs, st, cp, last);
+    } finally {
+      append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'prove', wall_ms: now() - at, outcome: proveOutcome(st.proof === 'passed', last.r) });
+    }
+  };
+
+  const proveChecks = async (deadlineMs: number, st: State, cp: Checkpoint, last: { r: Run }): Promise<void> => {
     const plan = loadCurrent();
     const ids = new Set(plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => t.id));
     const count = plan.criteria.filter((c) => ids.has(c.task)).length;
@@ -286,6 +299,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const r = await runProcess([process.execPath, bin, 'prove', planFile, cp.id], {
       cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs * 2 * count + PROVE_SLACK_MS,
     });
+    last.r = r;
     const failed = loadCurrent().criteria.filter((c) => ids.has(c.task) && c.status !== 'passed');
     const misses = await checkRules(work, plan.tasks.filter((t) => t.checkpoint === cp.id), { env: cleanEnv(process.env), timeoutMs: config.deadlines.test });
     if (misses.length > 0) {
@@ -373,7 +387,9 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   };
 
   const useStep = async (deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
+    const at = now();
     const r = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
+    append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - at, outcome: stepOutcome(r) });
     if (r.code === 0) { st.use = 'passed'; return; }
     st.use = 'failed';
     lastUse = r.output;

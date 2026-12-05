@@ -1100,6 +1100,76 @@ test('turns recorded: a session that gives its turns has them in its ledger line
   });
 });
 
+test('model time recorded: a session that gives its model time has api_ms in its ledger line, and one that gives none has no such field', async () => {
+  const sessionsOf = (root: string) => read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e] : []));
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart([], (c) => (c.role === 'builder' ? { ...normal(c), apiMs: 4200 } : { ...normal(c), apiMs: null }));
+    assert.deepEqual(await runPlan(runOpts(root, start, defaults())), { state: 'done' });
+    assert.deepEqual(sessionsOf(root).map((e) => `${e.role} ${'api_ms' in e ? e.api_ms : 'none'}`), ['builder 4200', 'reviewer none']);
+  });
+});
+
+const stepsOf = (root: string) => read(ledgerFile(root)).flatMap((e) => (e.kind === 'step' ? [e] : []));
+
+test('step lines: a checkpoint that passes writes a prove step line and a use step line with its plan, its checkpoint, a start time, a wall clock and outcome ok', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    assert.deepEqual(await runPlan(runOpts(root, fakeStart([], normal), defaults())), { state: 'done' });
+    const steps = stepsOf(root);
+    assert.deepEqual(steps.map((s) => s.step).sort(), ['prove', 'use']);
+    for (const s of steps) {
+      assert.equal(s.plan, 'p1');
+      assert.equal(s.checkpoint, 'c1');
+      assert.equal(typeof s.at, 'number');
+      assert.ok(typeof s.wall_ms === 'number' && s.wall_ms >= 0);
+      assert.equal(s.outcome, 'ok');
+    }
+  });
+});
+
+test('step lines failed: a use command that fails writes a use step line with outcome failed', async () => {
+  const spec: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
+  const kept = planFor(spec).replace('Test goal.', 'Test goal, re-planned.');
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const start = fakeStart([], (c) => (c.role === 'lead' ? reply(kept) : normal(c)));
+    await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    const uses = stepsOf(root).filter((s) => s.step === 'use');
+    assert.ok(uses.length > 0);
+    assert.ok(uses.every((s) => s.outcome === 'failed'));
+  });
+});
+
+test('step lines prove failed: a proof that fails writes a prove step line with outcome failed', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart([], (c) => {
+      if (c.role !== 'builder') return normal(c);
+      writeBuild(c.cwd, c.task, moduleSource(c.task, 2));
+      return reply(pins(c.task));
+    });
+    await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    const proves = stepsOf(root).filter((s) => s.step === 'prove');
+    assert.ok(proves.length > 0);
+    assert.ok(proves.every((s) => s.outcome === 'failed'));
+  });
+});
+
+test('step lines rule time: a rule test that waits 1500 ms gives the prove step line a wall clock of 1500 ms or more', async () => {
+  const spec: Spec = { ...ONE_CP, tasks: [{ id: 't1', cp: 'c1', rules: [{ rule: 't1 waits', test: 't1 slow rule' }] }] };
+  // The task owns a second test file, which holds the rule's test; the criterion's test stays in its own file.
+  const plan = planFor(spec).replace('"test/t1.test.js"', '"test/t1.test.js",\n      "test/rule.test.js"');
+  await withRepo({ [PLAN]: plan }, async (root) => {
+    const start = fakeStart([], (c) => {
+      if (c.role !== 'builder') return normal(c);
+      writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
+      writeFileSync(join(c.cwd, 'test', 'rule.test.js'), `import { test } from 'node:test';\ntest('t1 slow rule', async () => {\n  await new Promise((r) => setTimeout(r, 1500));\n});\n`);
+      return reply(pins(c.task));
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, defaults())), { state: 'done' });
+    const prove = stepsOf(root).find((s) => s.step === 'prove');
+    assert.equal(prove?.outcome, 'ok');
+    assert.ok((prove?.wall_ms ?? 0) >= 1500, String(prove?.wall_ms));
+  });
+});
+
 // A builder that builds its task and replies with the record of its pins and of what it skipped.
 function buildSaying(c: Call, skipped: string[]): SessionResult {
   writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
