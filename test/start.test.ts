@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { approvals, bugGoalErrors, checkNewPlan, goalFile, parkAnswers, questionsFile, readQuestions } from '../src/align.ts';
@@ -1034,6 +1034,256 @@ test('stopped: a red suite stops the line and writes no questions', async () => 
     assert.deepEqual(result, { state: 'stopped' });
     assert.equal(existsSync(join(root, questionsFile(id))), false);
     assert.ok(lines.includes(`red ${id}: the suite fails on selfwind/${id}`));
+  });
+});
+
+// A suite that is red while `cond` holds in its working directory: it prints a failing line and exits 1.
+function redWhile(cond: string): string[] {
+  return [process.execPath, '-e', `const fs = require('node:fs'); if (${cond}) { console.log('✖ old test breaks (1ms)'); process.exit(1); }`];
+}
+
+// Red until the fix writes fix.txt, while src/t1.js exists.
+const RED_UNTIL_FIX = redWhile("fs.existsSync('src/t1.js') && !fs.existsSync('fix.txt')");
+const GOAL = 'Add a thing';
+const isFix = (c: Call): boolean => c.prompt.includes('# Ship fix brief');
+const fixCalls = (h: Harness): Call[] => h.calls.filter((c) => c.role === 'builder' && isFix(c));
+const lastAttempt = (c: Call): string => {
+  const i = c.prompt.indexOf('## Last attempt');
+  return i < 0 ? '' : c.prompt.slice(i);
+};
+const subjectsOf = (root: string, ref = 'HEAD'): string[] => git(root, ['log', '--format=%s', ref]).split('\n');
+// Fix sessions run `fix`; every other build runs buildOk.
+function fixing(fix: (c: Call) => SessionResult): (c: Call) => SessionResult {
+  return (c) => (isFix(c) ? fix(c) : buildOk(c));
+}
+
+test('ship fix green: a plan whose branch breaks an existing test gets one builder task at the ship and ships once the suite is green', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing((c) => {
+      writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+      return reply('');
+    }));
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 1);
+    assert.equal(resolve(fixes[0].cwd), resolve(root, '.selfwind', 'work', id));
+    assert.ok(fixes[0].prompt.includes('old test breaks'));
+    inOrder(lines, [`red ${id}: the suite fails on selfwind/${id}`, `ship fix ${id}: green`, `shipped ${id} `]);
+    assert.ok(subjectsOf(root).includes(`selfwind: ${id} ship fix`));
+    assert.equal(existsSync(join(root, questionsFile(id))), false);
+    const session = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.task === 'ship-fix');
+    assert.ok(session?.kind === 'session');
+    assert.equal(session.role, 'builder');
+    assert.equal(session.outcome, 'ok');
+  });
+});
+
+test('ship fix fails: a fix that leaves the suite red climbs the builder ladder and the plan stops after the top level', async () => {
+  const s = settings({ suite: redWhile('true') }, TWO_LEVELS);
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing((c) => {
+      writeFileSync(join(c.cwd, 'half.txt'), 'half\n');
+      return reply('');
+    }));
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.deepEqual(fixes.map((c) => c.model), ['haiku', 'sonnet']);
+    assert.ok(lines.includes(`ship fix ${id}: failed on every level`));
+    assert.equal(subject(root), `selfwind: plan ${id}`);
+    assert.equal(subjectsOf(root, `selfwind/${id}`).some((x) => x.includes('ship fix')), false);
+    assert.equal(git(join(root, '.selfwind', 'work', id), ['status', '--porcelain']), '');
+  });
+});
+
+test('ship fix protected: a fix that changes a protected path is not taken', async () => {
+  // The marker is joined at run time: the suite is stored in selfwind.config.json, which must not hold the marker itself.
+  const s = settings({ suite: redWhile("!fs.readFileSync('selfwind.config.json', 'utf8').includes('pat' + 'ched')") });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) {
+        const file = join(c.cwd, 'selfwind.config.json');
+        writeFileSync(file, `${readFileSync(file, 'utf8')} patched`);
+      }
+      return reply('');
+    }));
+    const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+    assert.ok(lastAttempt(fixCalls(h)[1]).includes('changed a protected path: selfwind.config.json'), id);
+  });
+});
+
+test("ship fix plan file: a fix that changes the plan's own file is not taken", async () => {
+  const s = settings({ suite: redWhile(`!fs.readdirSync('plans').some((f) => f.endsWith('.md') && fs.readFileSync('plans/' + f, 'utf8').includes('patched'))`) });
+  await withRepo(s.files, async (root) => {
+    const id = planIdFor(root, GOAL);
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) {
+        const file = join(c.cwd, 'plans', `${id}.md`);
+        writeFileSync(file, `${readFileSync(file, 'utf8')} patched`);
+      }
+      return reply('');
+    }));
+    const { plan: planned, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.equal(planned, id);
+    assert.deepEqual(result, { state: 'stopped' });
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+    assert.equal(readFileSync(join(root, 'plans', `${id}.md`), 'utf8').includes('patched'), false);
+  });
+});
+
+test("ship fix note: the next level's brief holds why the level before failed", async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing(() => reply('')));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.ok(fixes[1].prompt.includes('## Last attempt'));
+    assert.ok(lastAttempt(fixes[1]).includes('the fix session changed nothing'));
+  });
+});
+
+test("ship fix not ok: a fix session that ends with an error is reset and the next level's brief names that outcome", async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) {
+        writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+        return reply('', { ok: false });
+      }
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.ok(lastAttempt(fixes[1]).includes('the fix session ended with error'));
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+  });
+});
+
+test('ship fix findings: a green fix whose staged change holds a secret-shaped line is not taken', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  const key = `AKIA${'ABCDEFGHIJKLMNOP'}`;
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) writeFileSync(join(c.cwd, 'fix.txt'), `key = ${key}\n`);
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    assert.ok(lastAttempt(fixCalls(h)[1]).includes('fix.txt:1 aws-access-key-id'));
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+  });
+});
+
+test('ship fix limit: a limited fix session writes a limit line and the same level runs again', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) return reply('', { ok: false, limited: true });
+      writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, [], { seats: TWO_SEATS, now: () => 1000000 }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.deepEqual(fixes.map((c) => c.model), ['haiku', 'haiku']);
+    assert.deepEqual(fixes.map((c) => c.seat), ['a', 'b']);
+    assert.ok(read(ledgerFile(root)).some((e) => e.kind === 'limit' && e.seat === 'a'));
+  });
+});
+
+test('ship fix wait: while no seat is free the fix sleeps until a seat frees and then runs', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let clock = 1000000;
+    const slept: number[] = [];
+    const sleep = async (ms: number): Promise<void> => { slept.push(ms); clock += ms; };
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) return reply('', { ok: false, limited: true, resetAt: clock + 5000 });
+      writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, [], { now: () => clock, sleep }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.ok(slept.includes(5000));
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.equal(fixes[1].model, 'haiku');
+  });
+});
+
+test("ship fix red note: after a red fix the next level's brief says the suite is still red and names the failing tests", async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) writeFileSync(join(c.cwd, 'half.txt'), 'half\n');
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.ok(lastAttempt(fixes[1]).includes('the suite is still red'));
+    assert.ok(lastAttempt(fixes[1]).includes('old test breaks'));
+  });
+});
+
+test('ship fix quiet log: no line the fix logs holds suite output', async () => {
+  const suite = [process.execPath, '-e', "console.log('✖ old test breaks (1ms)'); console.log('suite-marker-output'); process.exit(1)"];
+  const s = settings({ suite });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing((c) => {
+      writeFileSync(join(c.cwd, 'half.txt'), 'half\n');
+      return reply('');
+    }));
+    const lines: string[] = [];
+    const { plan: id } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines) });
+    assert.ok(lines.includes(`ship fix ${id} level 0: red`));
+    assert.equal(lines.filter((l) => l.includes('suite-marker-output')).length, 1);
+  });
+});
+
+test('ship fix once: a second red ship after a green fix stops the plan without another fix', async () => {
+  await withDir(async (dir) => {
+    const flag = join(dir, 'flag').replace(/\\/g, '/');
+    const suite = [process.execPath, '-e', `const fs = require('node:fs'); if (fs.existsSync('fix.txt') && !fs.existsSync('${flag}')) { fs.writeFileSync('${flag}', 'x'); process.exit(0); } console.log('✖ old test breaks (1ms)'); process.exit(1);`];
+    const s = settings({ suite });
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()], fixing((c) => {
+        writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+        return reply('');
+      }));
+      const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+      assert.deepEqual(result, { state: 'stopped' });
+      assert.equal(fixCalls(h).length, 1);
+      assert.ok(subjectsOf(root, `selfwind/${id}`).some((x) => x.includes('ship fix')));
+      assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+    });
   });
 });
 
