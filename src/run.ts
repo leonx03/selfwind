@@ -14,7 +14,7 @@ import { append, ledgerFile, read, summary as ledgerSummary } from './ledger.ts'
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
-import { principlesIndex } from './principles.ts';
+import { appendPrinciples, principlesIndex } from './principles.ts';
 import { safePath } from './paths.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import type { Checkpoint, Plan } from './plan.ts';
@@ -160,6 +160,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
       ...readingFields(r.limits),
     });
+    if (r.ok) appendPrinciples(ledger, r.text, { at, plan: planId, role });
     if (r.limited) append(ledger, limitLine(seat.name, model, r, now()));
   };
 

@@ -112,7 +112,7 @@ function fakeStart(): Start {
         + "import { add } from '../src/add.ts';\n\ntest('adds two numbers', () => {\n  assert.equal(add(2, 3), 5);\n});\n");
       return session(json([{ id: 'add-sum', find: 'return a + b;', replace: 'return a - b;' }]), true);
     }
-    if (o.role === 'reviewer') return session(json({ verdict: 'pass', reasons: [] }), true);
+    if (o.role === 'reviewer') return session(json({ verdict: 'pass', reasons: [], principles: [{ name: 'prove-it-works', change: 'Checked that the test of add-sum fails when add subtracts.' }] }), true);
     return session('no plan here', false);
   };
 }

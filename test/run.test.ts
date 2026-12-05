@@ -474,6 +474,74 @@ test('a re-plan that the lead gives is accepted, and the checkpoint starts again
   });
 });
 
+function principleLines(root: string): { at: number; plan: string; role: string; name: string; change: string }[] {
+  return read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
+    ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : []));
+}
+
+test('principles run: the reply of a builder and the verdict of a reviewer that name principles each write one principle line per name under their role', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder') {
+        writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
+        return reply(json({
+          pins: [{ id: `${c.task}-run`, find: 'return 1;', replace: 'return 2;' }], skipped: [],
+          principles: [{ name: 'fix-root-causes', change: 'Fixed the return value at its source.' }],
+        }));
+      }
+      if (c.role === 'reviewer') {
+        return reply(json({
+          verdict: 'pass', reasons: [], principles: [{ name: 'prove-it-works', change: 'Ran the test of t1.' }],
+        }));
+      }
+      return reply('no plan here');
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL))), { state: 'done' });
+    const entries = read(ledgerFile(root));
+    const builderAt = entries.find((e) => e.kind === 'session' && e.role === 'builder')?.at;
+    const reviewerAt = entries.find((e) => e.kind === 'session' && e.role === 'reviewer')?.at;
+    assert.deepEqual(principleLines(root), [
+      { at: builderAt, plan: 'p1', role: 'builder', name: 'fix-root-causes', change: 'Fixed the return value at its source.' },
+      { at: reviewerAt, plan: 'p1', role: 'reviewer', name: 'prove-it-works', change: 'Ran the test of t1.' },
+    ]);
+  });
+});
+
+test('principles run lead: a re-plan whose reply ends with a principles block writes one principle line per name under the role lead', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const newPlan = planFor(ONE_CP).replace('Test goal.', 'Test goal, re-planned.');
+    const block = `${FENCE}principles\n${JSON.stringify([{ name: 'subtract-before-you-add', change: 'Dropped the extra task.' }])}\n${FENCE}`;
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) return reply('boom', { ok: false });
+      if (c.role === 'lead') return reply(`${newPlan}\n${block}`);
+      return normal(c);
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL))), { state: 'done' });
+    const lead = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'lead');
+    assert.deepEqual(principleLines(root), [
+      { at: lead?.at, plan: 'p1', role: 'lead', name: 'subtract-before-you-add', change: 'Dropped the extra task.' },
+    ]);
+    assert.ok(!git(root, ['show', `selfwind/p1:${PLAN}`]).includes(`${FENCE}principles`));
+  });
+});
+
+test('principles not ok: a session that is not ok writes no principle line, whatever its text holds', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) {
+        return reply(json({ pins: [], skipped: [], principles: [{ name: 'never-weaken-a-test', change: 'Did not finish.' }] }), { ok: false });
+      }
+      if (c.role === 'lead') return reply(planFor(ONE_CP).replace('Test goal.', 'Test goal, re-planned.'));
+      return normal(c);
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL))), { state: 'done' });
+    assert.deepEqual(principleLines(root), []);
+  });
+});
+
 test('every seat limited: the driver sleeps until the reset and builds again on that seat', async () => {
   await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
     const calls: Call[] = [];

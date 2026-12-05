@@ -257,6 +257,24 @@ test('plan rewrite: the plan a lead rewrites is committed, with nothing else in 
   });
 });
 
+test('principles review ledger: the plan reviewer and the lead that rewrites the plan each write the principles their reply names under their role', async () => {
+  await withRepo(async (root) => {
+    const failed = `${FENCE}json\n${JSON.stringify({
+      verdict: 'fail', reasons: ['t1: a rule has no test.'], principles: [{ name: 'prove-it-works', change: 'Read the rule of t1 against its test.' }],
+    })}\n${FENCE}`;
+    const block = `${FENCE}principles\n${JSON.stringify([{ name: 'fix-root-causes', change: 'Named the missing test of t1.' }])}\n${FENCE}`;
+    const h = harness([failed], [`${planOne('Second goal.')}\n${block}`]);
+    assert.equal(await reviewPlan(optsOf(root, h, [])), 'rewritten');
+    const principles = read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
+      ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : []));
+    assert.deepEqual(principles, [
+      { at: NOW, plan: 'p1', role: 'plan-reviewer', name: 'prove-it-works', change: 'Read the rule of t1 against its test.' },
+      { at: NOW, plan: 'p1', role: 'lead', name: 'fix-root-causes', change: 'Named the missing test of t1.' },
+    ]);
+    assert.equal(planOf(root), planOne('Second goal.'));
+  });
+});
+
 test('refused rewrite: a lead that is not ok, a reply that is no plan, a plan the check rejects and the plan as it stands each go up one level', async () => {
   await withRepo(async (root) => {
     const rejected = planOne('Rejected goal.').replace('"status": "failed"', '"status": "passed"');

@@ -12,7 +12,7 @@ import { modelsOf } from './config.ts';
 import type { Config } from './config.ts';
 import { append, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
-import { principlesIndex } from './principles.ts';
+import { appendPrinciples, principlesIndex } from './principles.ts';
 import { skillBody } from './run.ts';
 import type { Start } from './run.ts';
 import { limitLine, pickModel } from './seats.ts';
@@ -85,6 +85,7 @@ async function attempt(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
     });
+    if (r.ok) appendPrinciples(o.ledger, r.text, { at, plan: o.planId, role: as });
     if (!r.limited) return r;
     append(o.ledger, limitLine(seat.name, model, r, o.now()));
   }
