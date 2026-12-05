@@ -179,6 +179,8 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   const skipped = new Map<string, string[]>();
   const replansBy = new Map<string, number>();
   let reviewLevel = 0;
+  // The output of the last use command that failed, which the lead of a re-plan reads.
+  let lastUse = '';
   let answerUsed = false;
   let currentCp = '';
 
@@ -374,6 +376,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const r = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
     if (r.code === 0) { st.use = 'passed'; return; }
     st.use = 'failed';
+    lastUse = r.output;
     st.blamed = [];
     for (const t of loadCurrent().tasks.filter((x) => x.checkpoint === cp.id)) {
       addNote(t.id, `the use command failed\n${r.output}`);
@@ -429,7 +432,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
   const replan = async (
     st: State, cp: Checkpoint, answered?: { question: string; answer: string },
-    replies: { text: string; at: number }[] = [],
+    replies: { text: string; at: number }[] = [], use?: string,
   ): Promise<'restart' | void> => {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
@@ -446,7 +449,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         const [model, effort] = leads[picked.level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
           read: attachmentsRead(root, planId),
@@ -487,7 +490,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       case 'use': await useStep(move.deadlineMs, st, cp); return 'continue';
       case 'commit': commitCheckpoint(st, cp); return 'restart';
       case 'step-up': stepUp(move.tasks, st); return 'continue';
-      case 're-plan': return (await replan(st, cp)) ?? 'continue';
+      case 're-plan': return (await replan(st, cp, undefined, [], st.use === 'failed' ? lastUse : undefined)) ?? 'continue';
       case 'park':
         dropAllScratch();
         return { state: 'parked', checkpoint: cp.id, tasks: move.tasks, question: move.question, recommendation: move.recommendation };

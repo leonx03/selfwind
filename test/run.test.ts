@@ -474,6 +474,46 @@ test('a re-plan that the lead gives is accepted, and the checkpoint starts again
   });
 });
 
+const USE_FAILS = ['node', '-e', 'console.log("use-out-7"); process.exit(1)'];
+const USE_PASSES = ['node', '-e', 'process.exit(0)'];
+
+test("use replan run: a checkpoint whose use command fails gets one lead session and no builder session before its next build, and the lead's prompt holds the use output", async () => {
+  const failing: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
+  const fixed = planFor({ ...failing, cps: [{ id: 'c1', use: USE_PASSES }] });
+  await withRepo({ [PLAN]: planFor(failing) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(fixed) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const roles = calls.map((c) => c.role);
+    assert.deepEqual(roles.slice(0, 3), ['builder', 'reviewer', 'lead']);
+    assert.equal(roles.filter((x) => x === 'lead').length, 1);
+    assert.equal(roles[3], 'builder');
+    const lead = calls.find((c) => c.role === 'lead');
+    assert.ok(lead !== undefined);
+    const at = lead.prompt.indexOf("## The use command's output");
+    assert.ok(at >= 0);
+    assert.ok(lead.prompt.slice(at).includes('use-out-7'));
+  });
+});
+
+test('use climbs run: after a re-plan a failing use command steps the task up the builder ladder and parks at the top with no second lead session', async () => {
+  const spec: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
+  const kept = planFor(spec).replace('Test goal.', 'Test goal, re-planned.');
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(kept) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.deepEqual(r.tasks, ['t1']);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    const lead = calls.findIndex((c) => c.role === 'lead');
+    const after = calls.slice(lead + 1).filter((c) => c.role === 'builder').map((c) => c.model);
+    assert.deepEqual(after, ['haiku', 'sonnet']);
+  });
+});
+
 function principleLines(root: string): { at: number; plan: string; role: string; name: string; change: string }[] {
   return read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
     ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : []));
