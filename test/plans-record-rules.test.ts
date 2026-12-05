@@ -77,8 +77,9 @@ test('record check short id', () => {
   });
 });
 
+// 0002-new-more.md starts with 0002-new- and does not own a.txt, so only the exact file 0002-new.md passes.
 test('record check exact id', () => {
-  withDir(['- a, replaced by 0002-new: one is gone.'], [['0002-new-more.md', replacer('a.txt')]], (dir) => {
+  withDir(['- a, replaced by 0002-new: one is gone.'], [['0002-new-more.md', replacer('b.txt')]], (dir) => {
     assert.deepEqual(recordErrors(dir), []);
   });
 });
