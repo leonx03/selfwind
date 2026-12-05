@@ -88,7 +88,8 @@ test('record check no plan', () => {
   withDir(['- a, replaced by 0009: one is gone.'], [], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md') && errors[0].includes('a'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
+    assert.ok(errors[0].includes('which names no plan file'), errors[0]);
   });
 });
 
@@ -96,7 +97,8 @@ test('record check two plans', () => {
   withDir(['- a, replaced by 0002: one is gone.'], [['0002-other.md', replacer('a.txt')]], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md') && errors[0].includes('a'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
+    assert.ok(errors[0].includes('which names more than one plan file'), errors[0]);
   });
 });
 
@@ -124,7 +126,7 @@ test('record check unknown criterion', () => {
   withDir(['- z, replaced by 0002-new: z is gone.'], [], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md') && errors[0].includes('z'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: z '), errors[0]);
   });
 });
 
@@ -141,7 +143,7 @@ test('record check unreadable replacer', () => {
   withDir(['- a, replaced by 0006-bad: one is gone.'], [['0006-bad.md', '# not a plan']], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md') && errors[0].includes('a'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
   });
 });
 
@@ -149,7 +151,7 @@ test('record check owner', () => {
   withDir(['- a, replaced by 0004-other: one is gone.'], [['0004-other.md', replacer('b.txt')]], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md') && errors[0].includes('a'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
   });
 });
 
