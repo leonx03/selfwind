@@ -31,7 +31,7 @@ These stay as they are:
   - `src/replies.ts:82` writes `reply`, with the same `at` as the reply it logs.
 - `src/flakygoal.ts`: the pattern to follow for a goal that Selfwind starts itself and for code that never throws.
 - `src/planreview.ts`: the functions `session`/`attempt` show the pattern for one session. It picks a seat with `pickModel`, sleeps while no seat is free, writes a session line, and on a limit writes `limitLine` and picks again.
-- `src/cmd/start.ts`: `Deps`, `startGoal`, the private `readSeats`/`readCfg`. Also `src/align.ts` (`readQuestions`, `goalFile`), `src/requeue.ts` (`originalGoal`), `src/stop.ts` (`stopLogFile`), `src/status.ts` (`statusOf`), `src/brief.ts` (`fence`), `src/config.ts` (`modelsOf`), `src/seats.ts` (`pickModel`, `limitLine`, `loadSeats`, `seatFile`).
+- `src/cmd/start.ts`: `Deps`, `startGoal`, and the private `readSeats`/`readCfg`/`resolveDeps`. Also `src/align.ts` (`readQuestions`, `goalFile`), `src/requeue.ts` (`originalGoal`), `src/stop.ts` (`stopLogFile`), `src/status.ts` (`statusOf`), `src/brief.ts` (`fence`), `src/config.ts` (`modelsOf`, `readConfig`), `src/seats.ts` (`pickModel`, `limitLine`, `loadSeats`, `seatFile`).
 - `src/adapters/claude-code.ts`: any role other than `builder` gets only `Read,Grep,Glob`. `SessionResult` is the reply shape.
 - `test/queue.test.ts`: how a test drives `queueAll` with a fake `start`, one seat and a config.
 - `test/status.test.ts:334`: how a test runs the real entry point with a home of its own (`HOME` and `USERPROFILE`).
@@ -59,23 +59,39 @@ Pinned lines. No line below may change; this plan replaces no older criterion:
     {"rule":"queueAll with learn true runs exactly one learn session for each touch line at or after LEARN_FROM that has no learn line, before it carries a plan, and a second run runs none.","test":"learn one session: a queue run learns a new touch once and the next run learns nothing"},
     {"rule":"queueAll without learn runs no learn session and writes no learn line.","test":"learn off: a queue run without learn leaves touch lines alone"},
     {"rule":"A touch line before LEARN_FROM gets no session and no learn line.","test":"learn old: a touch before LEARN_FROM is not learned"},
+    {"rule":"Touches are learned oldest first, whatever their order in the ledger.","test":"learn order: the oldest touch is learned first"},
     {"rule":"An avoidable verdict whose covered is null starts one goal through startGoal that starts with Bug:, names the touch, the evidence and the prevention, and ends with Priority: high., and its learn line holds that plan id in goal.","test":"learn avoidable: an uncovered avoidable touch starts one high priority bug goal"},
+    {"rule":"The goal text holds the Question, Recommendation and Answer lines of the touch, each squeezed to one line.","test":"learn goal text: the goal names the question, recommendation and answer on one line each"},
     {"rule":"An avoidable verdict whose covered names an open goal shown in its prompt starts no goal, and its learn line holds that id in covered.","test":"learn covered: a second touch with the same cause starts no goal"},
     {"rule":"An avoidable verdict whose covered names no open goal shown in its prompt starts a goal as if covered were null.","test":"learn covered unknown: an id that is no open goal starts a goal"},
-    {"rule":"A needed verdict starts no goal and writes a learn line with verdict needed and its cause.","test":"learn needed: a needed verdict is written and starts nothing"},
-    {"rule":"A session that is not ok, or whose reply holds no valid verdict, writes a learn line with verdict unread and starts no goal.","test":"learn unread: a session without a verdict writes unread and starts nothing"},
+    {"rule":"A needed verdict starts no goal and writes a learn line with verdict needed, its cause and prevention, and empty covered and goal.","test":"learn needed: a needed verdict is written and starts nothing"},
+    {"rule":"A session that is not ok writes an unread learn line with cause the learn session ended with <outcome>, a reply without a valid verdict writes one with cause the reply held no verdict, and both have empty prevention, covered and goal and start no goal.","test":"learn unread: a session without a verdict writes unread and starts nothing"},
+    {"rule":"parseLearn reads the last fenced json block of the reply, else the whole trimmed reply, and gives null covered when covered is missing.","test":"learn parse block: the last json block is the verdict"},
+    {"rule":"parseLearn gives null for a verdict other than needed or avoidable, a blank cause, a prevention that is not a string or is blank for avoidable, and a covered that is neither null nor a string.","test":"learn parse refuses: a malformed verdict gives null"},
     {"rule":"The prompt holds the question, its recommendation, the answer, the stop log, the plan file, the goal text of each open goal and the learn lines of the last 30 days, and no older learn line.","test":"learn prompt: the prompt holds the evidence of the touch"},
+    {"rule":"For an approve touch the prompt's question, recommendation and answer are approve the <gate> gate, none and approved.","test":"learn prompt approve: a gate touch shows the gate"},
+    {"rule":"For a reply touch the prompt's question is none: a reply on the plan, its recommendation none, and its answer the text of the reply whose at equals the touch's at, else the last reply, else not found.","test":"learn prompt reply: a reply touch shows the reply it logged"},
+    {"rule":"An answer touch whose question cannot be read or found shows not found as its question, recommendation and answer.","test":"learn prompt not found: a missing question shows not found"},
+    {"rule":"The stop log part of the prompt holds only the last 8000 characters of the stop log.","test":"learn prompt stop log: only the tail of a long stop log is shown"},
     {"rule":"The learn session runs on the first planner model with role reviewer and the review deadline, and writes a session line with role learner and the plan of the touch.","test":"learn session: one read-only session on the planner model with a learner line"},
+    {"rule":"Each learned touch logs learn <plan> <what>: <verdict>, followed by , goal <id> or , covered by <id> when there is one.","test":"learn log: each learned touch logs its verdict"},
+    {"rule":"When no touch needs learning, learnTouches returns before it reads seats or config, so a config that does not load logs nothing.","test":"learn quiet: no new touch reads no seats and no config"},
+    {"rule":"Without a config dep, learnTouches reads selfwind.config.json of the root, and a config that does not load is logged as learn failed and writes no learn line.","test":"learn config: a bad config is logged as learn failed"},
+    {"rule":"selfwind queue --one learns: with a new touch and a seat file in its home that is not valid JSON, it logs learn failed: seat file: not valid JSON and exits 0.","test":"learn main: selfwind queue --one learns new touches"},
     {"rule":"An error while learning is logged as learn failed and queueAll goes on to carry its plan.","test":"learn failed: an error while learning never stops the queue"},
-    {"rule":"valid refuses a learn line whose verdict is not needed, avoidable or unread, and read keeps a valid learn line.","test":"learn ledger: a learn line with an unknown verdict is refused"},
+    {"rule":"valid refuses a learn line whose verdict is not needed, avoidable or unread.","test":"learn ledger: a learn line with an unknown verdict is refused"},
+    {"rule":"read keeps a valid learn line with each of the verdicts needed, avoidable and unread.","test":"learn ledger keeps: read keeps a valid learn line"},
     {"rule":"learnOf gives the newest learn line with the plan, what and at of the touch, and null when there is none.","test":"learn of: the learn line of a touch is found by plan, what and time"}
   ]},
   {"id":"t2","checkpoint":"c1","title":"selfwind status shows the touches of the last seven days with their verdicts","owns":["src/touches.ts","src/cmd/status.ts","test/touches.test.ts"],"waits":["t1"],"why":"It reads the learn lines, LEARN_FROM and learnOf that t1 adds to src/ledger.ts.","rules":[
     {"rule":"touchLines gives no line when no touch line lies in the last seven days.","test":"touches none: no touch in seven days gives no line"},
     {"rule":"touchLines gives the header line and one line for each touch of the last seven days, oldest first, with its date, plan, what, verdict, cause and goal or covered id.","test":"touches list: each touch of the last seven days shows its verdict"},
+    {"rule":"A needed touch whose cause is empty shows needed and nothing after it.","test":"touches needed: a needed touch without a cause shows needed"},
     {"rule":"A touch without a learn line shows not learned yet, and a touch before LEARN_FROM shows before learning began.","test":"touches unlearned: a touch without a learn line says so"},
     {"rule":"selfwind status prints a blank line and the touch lines after the plans, and after no plans when there are none.","test":"touches status: selfwind status prints the touches of the repo"},
-    {"rule":"selfwind status --all prints, after the overview, the path and the indented touch lines of each repo on the list that has touches.","test":"touches status all: each repo on the list shows its touches"}
+    {"rule":"With no touch in the last seven days, selfwind status in a repo without plans prints exactly no plans and a line break.","test":"touches status quiet: no recent touch leaves status as it was"},
+    {"rule":"selfwind status --all prints, after the overview, the path and the indented touch lines of each repo on the list that has touches.","test":"touches status all: each repo on the list shows its touches"},
+    {"rule":"Under the path of a repo whose ledger does not read, selfwind status --all prints touches do not read: <message>.","test":"touches unreadable: a ledger that does not read is named under its repo"}
   ]}
 ]
 ```
@@ -130,10 +146,9 @@ A missing `covered` is null.
    - `covered`: the id of the open goal listed below whose text already covers this cause, else null.
 2. `## Touch`: the plan, the `what` and the ISO time of the touch.
 3. `## Question`, `## Recommendation`, `## Answer`, filled by the kind of touch:
-   - `answer <id>`: from the question with that id in `readQuestions(root, plan)`.
+   - `answer <id>`: from the question with that id in `readQuestions(root, plan)`. A read that fails or finds no such question gives `not found` for all three.
    - `approve <gate>`: `approve the <gate> gate`, `none`, `approved`.
-   - `reply`: `none: a reply on the plan`, `none`, and the text of the reply whose `at` equals the touch's `at` (else the last reply).
-   - A read that fails or finds nothing gives `not found`.
+   - `reply`: `none: a reply on the plan`, `none`, and the text of the reply whose `at` equals the touch's `at`, else the last reply, else `not found`.
 4. `## Stop log`: the last 8000 characters of `stopLogFile(plan)` under `root`, or `none`.
 5. `## Plan`: `plans/<plan>.md`, else the goal file, else `none`.
 6. `## Open goals`: for each plan of `statusOf(root)` whose state is not `Shipped`, a `### <id>` heading and its goal text. The goal text is the goal file when it exists, else `originalGoal(root, id, planText)`.
@@ -141,25 +156,21 @@ A missing `covered` is null.
 
 `learnTouches` never throws. It catches any error, logs `learn failed: <message>` and returns. Its steps:
 
-1. Read the ledger. Take the touches with `at >= LEARN_FROM` and no `learnOf`, oldest first. If there are none, return before it reads seats or config.
-2. Resolve the deps:
-   - `start` defaults to `startSession`.
-   - `seats` defaults to `loadSeats` of `seatFile()`, throwing on errors.
-   - `config` defaults to `readConfig(root)`, throwing on errors.
-   - `now`, `sleep` and `log` default as in `src/cmd/start.ts`.
+1. Read the ledger. Take the touches with `at >= LEARN_FROM` and no `learnOf`, oldest first by `at`. If there are none, return before it reads seats or config.
+2. Resolve the deps the way `resolveDeps` in `src/cmd/start.ts` does, seats first and then config: `start`, `now`, `sleep` and `log` default as there; `seats` defaults to `loadSeats` of `seatFile()` and throws on its errors; `config` defaults to `readConfig(root)` and throws on its errors.
 3. For each touch in turn, build the prompt with a fresh read of the ledger and `statusOf`, so a goal started for an earlier touch is an open goal for the next one. Then run one session as `planreview.ts` does:
    - Models are `modelsOf(config, 'planner')`, from level 0.
    - `role: 'reviewer'`, `deadlineMs: config.deadlines.review`, `cwd: root`.
    - Write a session line with `role: 'learner'`, `plan` set to the touch's plan, and `checkpoint` and `task` set to `''`.
    - On a limit, write `limitLine` and pick again.
 4. Write the verdict:
-   - **No verdict**: the result is not ok, or `parseLearn` gives null. Append a learn line with verdict `unread`. Its cause is `the learn session ended with <outcome>` or `the reply held no verdict`; `prevention`, `covered` and `goal` are `''`.
-   - **`needed`**: append the learn line with its cause, its prevention, and `covered` and `goal` set to `''`.
+   - **No verdict**: the result is not ok, or `parseLearn` gives null. Append a learn line with verdict `unread`. Its cause is `the learn session ended with <outcome>` for a result that is not ok, or `the reply held no verdict`; `prevention`, `covered` and `goal` are `''`.
+   - **`needed`**: append the learn line with its cause and its prevention, and `covered` and `goal` set to `''`.
    - **`avoidable`, covered**: when `covered` is the id of an open goal that the prompt showed, start nothing and append the learn line with `covered` set to that id.
    - **`avoidable`, not covered**: otherwise, call `startGoal({ root, goal })` and append the learn line with `goal` set to the new plan id and `covered` set to `''`.
 5. Log the result: `learn <plan> <what>: <verdict>`, adding `, goal <id>` or `, covered by <id>` when there is one.
 
-The goal text has these lines, each squeezed to one line:
+The goal text has these lines, each squeezed to one line (every run of white space becomes one space):
 
 ```
 Bug: <cause>
@@ -183,6 +194,9 @@ Priority: high.
 - Use a fake `start` that records each call and replies with a scripted text. Pass one seat and a config whose `models.planner` is `[['opus','high'],['fable','xhigh']]`. Touch times are `LEARN_FROM + n`, with a fixed `now`.
 - `learn one session` and the covered tests go through `queueAll({ root, learn: true, ... })`.
 - `learn covered` runs two touches. The first reply is avoidable with `covered: null` and starts goal G. The second reply is avoidable with `covered: G`. Exactly one goal file exists, and the second prompt holds G's goal text.
+- `learn order` writes the newer touch line first in the ledger and checks that the first prompt names the older touch.
+- `learn quiet` puts a `selfwind.config.json` that is not valid JSON in the root, passes seats but no config, and has only learned touches: the log holds no `learn failed` and `start` is never called. `learn config` uses the same root with one new touch: the log holds `learn failed` and the ledger holds no learn line.
+- `learn main` runs `bin/selfwind.ts queue --one` with a home of its own, as `test/status.test.ts:334` does. The home holds `.selfwind/seats.json` with the text `not json`; the repo's ledger holds one touch at `LEARN_FROM + 1`. The exit code is 0, the output holds `learn failed: seat file: not valid JSON`, and the ledger holds no learn line.
 - `learn failed` uses a `start` that throws. `queueAll` resolves, and the log holds `learn failed`.
 
 ### t2
@@ -203,15 +217,15 @@ export function touchLines(entries: Entry[], now: number): string[];
 
 **`src/cmd/status.ts`**
 
-- Plain `status`: after the plan lines, or after `no plans`, when `touchLines(read(ledgerFile(cwd)), Date.now())` is not empty, print a blank line and those lines.
-- `--all`: keep `const lines = overviewLines(await gather());` as it is. Then, for each repo of `readRepos(os.homedir())` whose touch lines are not empty, push `''`, the repo path, and each touch line prefixed with two spaces. A ledger that does not read gives `  touches do not read: <message>` under its path.
-- With no touch line, the output is exactly what it is today, so the existing status tests stay as they are.
+- Plain `status`: after the plan lines, or after `no plans`, when `touchLines(read(ledgerFile(cwd)), Date.now())` is not empty, print a blank line and those lines. When it is empty, print exactly what is printed today.
+- `--all`: keep `const lines = overviewLines(await gather());` as it is. Then, for each repo of `readRepos(os.homedir())` whose touch lines are not empty, push `''`, the repo path, and each touch line prefixed with two spaces. A ledger that does not read gives `''`, the repo path and `  touches do not read: <message>`.
 
 **`test/touches.test.ts`**
 
 - Build ledger entries in memory for the `touchLines` tests.
-- The two `touches status` tests run `bin/selfwind.ts` with a home of their own, as `test/status.test.ts:334` does.
-- For `--all`, write the repo list with `writeRepos` from `src/repos.ts`.
+- The `touches status`, `touches status quiet`, `touches status all` and `touches unreadable` tests run `bin/selfwind.ts` with a home of their own, as `test/status.test.ts:334` does.
+- `touches status quiet` uses a repo without plans whose ledger holds one touch eight days old; stdout is exactly `no plans\n`.
+- For `--all`, write the repo list with `writeRepos` from `src/repos.ts`. `touches unreadable` makes `.selfwind/ledger.jsonl` of a listed repo a directory, so reading it throws.
 
 ## Checkpoints
 
