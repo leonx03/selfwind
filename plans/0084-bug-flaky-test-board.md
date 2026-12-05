@@ -62,7 +62,7 @@ Decisions:
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"removeDir removes a repo folder that a process holds for 8 s once that process ends.","test":["node","--test","--test-name-pattern","remove dir held","test/daemon-cmd.test.ts"],"mutation":{"file":"test/fixtures/rm.ts","intent":"Set the default wait of removeDir back to 5000 ms.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"removeDir removes a repo folder that a process holds for 8 s once that process ends.","test":["node","--test","--test-name-pattern","remove dir held","test/daemon-cmd.test.ts"],"mutation":{"file":"test/fixtures/rm.ts","intent":"Set the default wait of removeDir back to 5000 ms.","find":"waitMs: number = 30000","replace":"waitMs: number = 5000"},"status":"failed","evidence":null}
 ]
 ```
 
