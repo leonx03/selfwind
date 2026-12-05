@@ -1567,6 +1567,8 @@ test('plan review skipped: a plan whose branch exists and a plan with a park que
     assert.equal(planReviews(h).length, 0);
     assert.equal(lines.some((l) => l.startsWith('plan review')), false);
     assert.equal(h.calls[0].role, 'builder');
+    assert.deepEqual(routeLines(root, '0001-manual'), []);
+    assert.equal(lines.some((l) => l.startsWith('route ') || l.startsWith('use check')), false);
   });
   const spent = { id: 'park-c1', question: 'Which?', recommendation: 'A', answer: 'split t1', asked_at: 1, answered_at: 2, used_at: 3 };
   await withRepo({ ...s.files, 'plans/p1.md': planOne(), 'plans/p1.questions.json': JSON.stringify([spent]) }, async (root) => {
@@ -1577,6 +1579,8 @@ test('plan review skipped: a plan whose branch exists and a plan with a park que
     assert.equal(planReviews(h).length, 0);
     assert.equal(lines.some((l) => l.startsWith('plan review')), false);
     assert.equal(h.calls[0].role, 'builder');
+    assert.deepEqual(routeLines(root, 'p1'), []);
+    assert.equal(lines.some((l) => l.startsWith('route ') || l.startsWith('use check')), false);
   });
 });
 
