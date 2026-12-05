@@ -10,6 +10,8 @@ import { builderBrief, fence, reviewerBrief } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
+import { failingTests } from './failing.ts';
+import { flakyGoals } from './flakygoal.ts';
 import { append, ledgerFile, modelTime, proveOutcome, read, regradeTally, stepOutcome, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
@@ -390,11 +392,28 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const r = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
     append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - at, outcome: stepOutcome(r) });
     if (r.code === 0) { st.use = 'passed'; return; }
+    const isSuite = config.suite !== null && config.suite.length === cp.use.length && config.suite.every((s, i) => s === cp.use[i]);
+    let output = r.output;
+    if (isSuite) {
+      // A red run is proof only when the same suite on the same work tree is red again.
+      const againAt = now();
+      const again = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
+      append(ledger, { kind: 'step', at: againAt, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - againAt, outcome: stepOutcome(again) });
+      if (again.code === 0) {
+        const names = failingTests(r.output).join('; ');
+        log(`${cp.id} use flaky: ${names}`);
+        append(ledger, { kind: 'flaky', at: now(), plan: planId, where: 'use', tests: names });
+        await flakyGoals(root, now(), log);
+        st.use = 'passed';
+        return;
+      }
+      output = `${r.output}\n${again.output}`;
+    }
     st.use = 'failed';
-    lastUse = r.output;
+    lastUse = output;
     st.blamed = [];
     for (const t of loadCurrent().tasks.filter((x) => x.checkpoint === cp.id)) {
-      addNote(t.id, `the use command failed\n${r.output}`);
+      addNote(t.id, `the use command failed\n${output}`);
     }
   };
 
@@ -447,7 +466,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
   const replan = async (
     st: State, cp: Checkpoint, answered?: { question: string; answer: string },
-    replies: { text: string; at: number }[] = [], use?: string,
+    replies: { text: string; at: number }[] = [], use?: string, advice?: string,
   ): Promise<'restart' | void> => {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
@@ -464,7 +483,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         const [model, effort] = leads[picked.level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use, advice)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
           read: attachmentsRead(root, planId),
@@ -505,7 +524,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       case 'use': await useStep(move.deadlineMs, st, cp); return 'continue';
       case 'commit': commitCheckpoint(st, cp); return 'restart';
       case 'step-up': stepUp(move.tasks, st); return 'continue';
-      case 're-plan': return (await replan(st, cp, undefined, [], st.use === 'failed' ? lastUse : undefined)) ?? 'continue';
+      case 're-plan': return (await replan(st, cp, undefined, [], st.use === 'failed' ? lastUse : undefined, move.advice)) ?? 'continue';
       case 'park':
         dropAllScratch();
         return { state: 'parked', checkpoint: cp.id, tasks: move.tasks, question: move.question, recommendation: move.recommendation };

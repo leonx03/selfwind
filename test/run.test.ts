@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -498,7 +498,7 @@ test("use replan run: a checkpoint whose use command fails gets one lead session
   });
 });
 
-test('use climbs run: after a re-plan a failing use command steps the task up the builder ladder and parks at the top with no second lead session', async () => {
+test('use climbs run: after a re-plan a failing use command climbs the builder ladder, gets one more re-plan at the top, and parks after that with no third lead session', async () => {
   const spec: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
   const kept = planFor(spec).replace('Test goal.', 'Test goal, re-planned.');
   await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
@@ -508,10 +508,31 @@ test('use climbs run: after a re-plan a failing use command steps the task up th
     assert.equal(r.state, 'parked');
     if (r.state !== 'parked') return;
     assert.deepEqual(r.tasks, ['t1']);
-    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 2);
     const lead = calls.findIndex((c) => c.role === 'lead');
     const after = calls.slice(lead + 1).filter((c) => c.role === 'builder').map((c) => c.model);
-    assert.deepEqual(after, ['haiku', 'sonnet']);
+    assert.deepEqual(after, ['haiku', 'sonnet', 'haiku', 'sonnet']);
+  });
+});
+
+test('second re-plan run: after an accepted re-plan a task that fails at the top again gets a second lead session with the advice in its prompt, and the checkpoint is done when that re-plan works', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'lead') {
+        const n = calls.filter((x) => x.role === 'lead').length;
+        return reply(planFor(ONE_CP).replace('Test goal.', `Test goal, re-planned ${n}.`));
+      }
+      if (c.role === 'builder' && c.attempt < 2) return reply('boom', { ok: false });
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    const leads = calls.filter((c) => c.role === 'lead');
+    assert.equal(leads.length, 2);
+    assert.ok(!leads[0].prompt.includes('again after a re-plan'));
+    assert.ok(leads[1].prompt.includes('failed at the top of the ladder again after a re-plan'));
+    assert.ok(leads[1].prompt.includes('Re-plan t1 with smaller slices, or correct the criterion if the proof is wrong.'));
   });
 });
 
@@ -1026,13 +1047,13 @@ test('answer once: a second checkpoint gets no re-plan', async () => {
   });
 });
 
-test('answer spent: tasks that fail at the top after the answer\'s re-plan park', async () => {
+test('answer spent: tasks that fail at the top after the re-plan of the answer get one more re-plan and then park', async () => {
   await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
     const calls: Call[] = [];
     const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : reply('boom', { ok: false })));
     const r = await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER });
     assert.equal(r.state, 'parked');
-    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 2);
   });
 });
 
@@ -1408,7 +1429,7 @@ test('own list lead: a task that fails on the last pair of the builder list is r
     assert.equal(r.state, 'parked');
   });
   assert.deepEqual(pairsOf(calls, 'builder'), ['b0/low', 'b1/high']);
-  assert.deepEqual(pairsOf(calls, 'lead'), ['l0/low', 'l1/xhigh']);
+  assert.deepEqual(pairsOf(calls, 'lead'), ['l0/low', 'l1/xhigh', 'l0/low', 'l1/xhigh']);
   assert.deepEqual(pairsOf(calls, 'reviewer'), []);
 });
 
@@ -1811,5 +1832,114 @@ test('re-plan restore after catch-up: a re-plan for an answer right after main w
     const sha = line.split(' ')[0];
     assert.equal(git(root, ['show', `${sha}:src/t1.js`]), moduleSource('t1', 0));
     assert.equal(git(root, ['show', `${sha}:main.txt`]), 'main\n');
+  });
+});
+
+// A suite red on its first run only: it leaves a file in the counter's directory and fails once.
+function flakySuite(counter: string): string[] {
+  const code = "const fs=require('node:fs');const c=process.argv[1];if(fs.existsSync(c))process.exit(0);fs.writeFileSync(c,'1');console.log('not ok 1 - the flaky one');process.exit(1)";
+  return [process.execPath, '-e', code, counter];
+}
+
+// A suite that is always red and prints its run number, taken from the counter file.
+function countingSuite(counter: string): string[] {
+  const code = "const fs=require('node:fs');const c=process.argv[1];const n=Number(fs.readFileSync(c,'utf8'))+1;fs.writeFileSync(c,String(n));console.log('run-'+n);process.exit(1)";
+  return [process.execPath, '-e', code, counter];
+}
+
+test('use flaky done: a checkpoint whose use is the suite, red on one run and green on the next, is done with one build and no lead session', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-use-'));
+  try {
+    const suite = flakySuite(join(dir, 'counter'));
+    const spec: Spec = { cps: [{ id: 'c1', use: suite }], tasks: [{ id: 't1', cp: 'c1' }] };
+    await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+      const calls: Call[] = [];
+      const r = await runPlan(runOpts(root, fakeStart(calls, normal), { ...ladderCfg(TWO_LEVELS), suite }));
+      assert.deepEqual(r, { state: 'done' });
+      assert.deepEqual(calls.map((c) => c.role), ['builder', 'reviewer']);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('use flaky ledger: the two runs write a failed and an ok use step line, one flaky line with the plan, the word use and the failing test, and the log line', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-use-'));
+  try {
+    const suite = flakySuite(join(dir, 'counter'));
+    const spec: Spec = { cps: [{ id: 'c1', use: suite }], tasks: [{ id: 't1', cp: 'c1' }] };
+    await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+      const lines: string[] = [];
+      const opts = { ...runOpts(root, fakeStart([], normal), { ...ladderCfg(TWO_LEVELS), suite }), log: (line: string) => { lines.push(line); } };
+      assert.deepEqual(await runPlan(opts), { state: 'done' });
+      assert.deepEqual(stepsOf(root).filter((s) => s.step === 'use').map((s) => s.outcome), ['failed', 'ok']);
+      const flakies = read(ledgerFile(root)).flatMap((e) => (e.kind === 'flaky' ? [e] : []));
+      assert.equal(flakies.length, 1);
+      assert.equal(flakies[0].plan, 'p1');
+      assert.equal(flakies[0].where, 'use');
+      assert.equal(flakies[0].tests, 'the flaky one');
+      assert.ok(lines.includes('c1 use flaky: the flaky one'));
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('use flaky goal: a flaky use run of a test that the ledger already holds a flaky line for starts one high bug goal', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-use-'));
+  try {
+    const suite = flakySuite(join(dir, 'counter'));
+    const spec: Spec = { cps: [{ id: 'c1', use: suite }], tasks: [{ id: 't1', cp: 'c1' }] };
+    await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+      append(ledgerFile(root), { kind: 'flaky', at: 1, plan: '', where: 'ship', tests: 'the flaky one' });
+      assert.deepEqual(await runPlan(runOpts(root, fakeStart([], normal), { ...ladderCfg(TWO_LEVELS), suite })), { state: 'done' });
+      const goals = readdirSync(join(root, 'plans')).filter((f) => f.endsWith('.goal.txt'));
+      assert.equal(goals.length, 1);
+      assert.ok(readFileSync(join(root, 'plans', goals[0]), 'utf8').includes('the flaky one'));
+      const goalPlan = goals[0].slice(0, -'.goal.txt'.length);
+      assert.equal(readFileSync(join(root, 'plans', `${goalPlan}.priority`), 'utf8').trim(), 'high');
+      const starts = read(ledgerFile(root)).flatMap((e) => (e.kind === 'flaky-goal' ? [e] : []));
+      assert.equal(starts.length, 1);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('use red twice: a suite use that is red on both runs goes to the lead with the output of both runs and writes no flaky line', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-use-'));
+  try {
+    const counter = join(dir, 'counter');
+    writeFileSync(counter, '0');
+    const suite = countingSuite(counter);
+    const spec: Spec = { cps: [{ id: 'c1', use: suite }], tasks: [{ id: 't1', cp: 'c1' }] };
+    const fixed = planFor({ ...spec, cps: [{ id: 'c1', use: USE_PASSES }] });
+    await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+      const calls: Call[] = [];
+      const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(fixed) : normal(c)));
+      assert.deepEqual(await runPlan(runOpts(root, start, { ...ladderCfg(TWO_LEVELS), suite })), { state: 'done' });
+      const leads = calls.filter((c) => c.role === 'lead');
+      assert.equal(leads.length, 1);
+      const at = leads[0].prompt.indexOf("## The use command's output");
+      assert.ok(at >= 0);
+      const out = leads[0].prompt.slice(at);
+      assert.ok(out.includes('run-1') && out.includes('run-2'));
+      assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'flaky').length, 0);
+      assert.deepEqual(stepsOf(root).filter((s) => s.step === 'use').map((s) => s.outcome), ['failed', 'failed', 'ok']);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('use other once: a failing use command that is not the suite runs once before the re-plan', async () => {
+  const spec: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
+  const fixed = planFor({ ...spec, cps: [{ id: 'c1', use: USE_PASSES }] });
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(fixed) : normal(c)));
+    assert.deepEqual(await runPlan(runOpts(root, start, { ...ladderCfg(TWO_LEVELS), suite: USE_PASSES })), { state: 'done' });
+    assert.deepEqual(stepsOf(root).filter((s) => s.step === 'use').map((s) => s.outcome), ['failed', 'ok']);
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'flaky').length, 0);
   });
 });

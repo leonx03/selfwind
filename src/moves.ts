@@ -11,7 +11,7 @@ export type Move =
   | { kind: 'use'; deadlineMs: number }
   | { kind: 'commit' }
   | { kind: 'step-up'; tasks: { id: string; level: number }[] }
-  | { kind: 're-plan'; tasks: string[] }
+  | { kind: 're-plan'; tasks: string[]; advice?: string }
   | { kind: 'park'; tasks: string[]; question: string; recommendation: string }
   | { kind: 'wait-until'; at: number };
 
@@ -40,11 +40,13 @@ export function nextMove(state: State, now: number, cfg: MoveCfg): Move {
     if (state.use === 'failed' && state.replans === 0) return { kind: 're-plan', tasks: ids };
     if (failing.some((t) => t.level >= top)) {
       if (state.replans === 0) return { kind: 're-plan', tasks: ids };
+      const recommendation = `Re-plan ${ids.join(', ')} with smaller slices, or correct the criterion if the proof is wrong.`;
+      if (state.replans === 1) return { kind: 're-plan', tasks: ids, advice: recommendation };
       return {
         kind: 'park',
         tasks: ids,
         question: `Tasks ${ids.join(', ')} failed at the top of the ladder after a re-plan. Should the goal, the plan or the proof change?`,
-        recommendation: `Re-plan ${ids.join(', ')} with smaller slices, or correct the criterion if the proof is wrong.`,
+        recommendation,
       };
     }
     return { kind: 'step-up', tasks: failing.map((t) => ({ id: t.id, level: t.level + 1 })) };

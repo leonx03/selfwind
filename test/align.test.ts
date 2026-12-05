@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import {
   addQuestions, answerQuestion, approvals, checkNewPlan, goalFile, loadQuestions, markUsed, openQuestions,
   parkAnswers, parkedPlans, questionsFile, readQuestions, readReply, writeQuestions,
-  bugGoalErrors, isBugGoal, isBugPlan,
+  bugGoalErrors, isBugGoal, isBugPlan, CLOSE_ERROR,
 } from '../src/align.ts';
 import type { Question } from '../src/align.ts';
 import type { Stop } from '../src/stop.ts';
@@ -675,4 +675,37 @@ test('new plan use broken: checkNewPlan gives the load errors for a checkpoint w
   const errors = checkNewPlan(text, ['npm', 'test']);
   assert.deepEqual(errors, loadPlan(text).errors);
   assert.equal(errors.some((e) => e.includes('suite')), false);
+});
+
+const CLOSE_HASH = '0123abc';
+const LONG_HASH = CLOSE_HASH + '0'.repeat(33);
+const LONG_BAD = CLOSE_HASH + '0'.repeat(34);
+
+test('close reply read: an object with the hash of a commit is a close, bare and in a fence', () => {
+  const want = { kind: 'close', commit: CLOSE_HASH };
+  assert.deepEqual(readReply(`{"close": "${CLOSE_HASH}"}`, false), want);
+  assert.deepEqual(readReply(`\`\`\`json\n{"close": "${CLOSE_HASH}"}\n\`\`\``, false), want);
+  assert.deepEqual(readReply(`\`\`\`\n{"close": "${CLOSE_HASH}"}\n\`\`\``, false), want);
+  assert.deepEqual(readReply(`{"close": "${LONG_HASH}"}`, false), { kind: 'close', commit: LONG_HASH });
+});
+
+test('close reply answered: a close is read when the one round of questions is used', () => {
+  assert.deepEqual(readReply(`{"close": "${CLOSE_HASH}"}`, true), { kind: 'close', commit: CLOSE_HASH });
+});
+
+test('close reply bad: a close without a hash or with another field is refused with the one error', () => {
+  const refused = { kind: 'refused', errors: [CLOSE_ERROR] };
+  for (const value of ['"main"', '7', '"012345"', '"0123abg"', `"${LONG_BAD}"`]) {
+    assert.deepEqual(readReply(`{"close": ${value}}`, false), refused, `close ${value}`);
+  }
+  assert.deepEqual(readReply(`{"close": "${CLOSE_HASH}", "why": "x"}`, false), refused);
+});
+
+test('close reply other: a value that is no close is read as before', () => {
+  const neither = { kind: 'refused', errors: ['neither questions nor a plan'] };
+  assert.deepEqual(readReply('{"why": "x"}', false), neither);
+  assert.deepEqual(readReply(`"${CLOSE_HASH}"`, false), neither);
+  assert.deepEqual(readReply('null', false), neither);
+  const q = { id: 'q1', question: 'Keep it?', recommendation: 'Keep.' };
+  assert.deepEqual(readReply(JSON.stringify([q]), false), { kind: 'questions', questions: [q] });
 });

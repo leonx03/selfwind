@@ -14,7 +14,7 @@ import { append, ledgerFile, read } from '../src/ledger.ts';
 import type { Entry, Regrade, Session } from '../src/ledger.ts';
 import { openQuestions } from '../src/align.ts';
 import { writeRepos } from '../src/repos.ts';
-import { readReplies, writeReplies } from '../src/replies.ts';
+import { readReplies, repliesFile, writeReplies } from '../src/replies.ts';
 import { loadPlan } from '../src/plan.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
@@ -2273,4 +2273,90 @@ test('shipped branch: carry merges nothing into a branch that main already holds
   } finally {
     rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
+});
+
+const FLAKY_TEST = 'the flaky one';
+
+// Fixes the flaky test in one commit, files its goal and logs two flaky runs: the second is at `second`. Returns the plan and the fixing commit.
+async function fixedFlakyGoal(root: string, second: number): Promise<{ plan: string; fix: string }> {
+  writeFileSync(join(root, 'test/x.test.ts'), `// fixed\ntest('${FLAKY_TEST}', () => {});\n`);
+  git(root, ['add', '-A']);
+  git(root, ['commit', '-q', '-m', 'fix the flaky one']);
+  const fix = head(root);
+  const { plan } = await startGoal({ root, goal: `Bug: flaky test ${FLAKY_TEST}.\nTest: ${FLAKY_TEST}\nPriority: high.` });
+  append(ledgerFile(root), { kind: 'flaky', at: 5000, plan, where: 'test', tests: FLAKY_TEST });
+  append(ledgerFile(root), { kind: 'flaky', at: second, plan, where: 'test', tests: FLAKY_TEST });
+  append(ledgerFile(root), { kind: 'flaky-goal', at: 7000, plan, test: FLAKY_TEST });
+  return { plan, fix };
+}
+
+test('close goal closed: a close that names the fixing commit closes the goal with no question and no plan', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'test/x.test.ts': `test('${FLAKY_TEST}', () => {});\n` }, async (root) => {
+    const { plan, fix } = await fixedFlakyGoal(root, 6000);
+    const h = harness([json({ close: fix })]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: plan, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.equal(existsSync(join(root, goalFile(plan))), false);
+    assert.equal(existsSync(join(root, `plans/${plan}.md`)), false);
+    const closed = JSON.parse(readFileSync(join(root, `plans/${plan}.closed.json`), 'utf8'));
+    assert.equal(closed.commit, fix);
+    assert.equal(closed.test, FLAKY_TEST);
+    assert.deepEqual(readQuestions(root, plan), []);
+    assert.equal(leadCalls(h).length, 1);
+    assert.equal(builderCalls(h).length, 0);
+    assert.ok(lines.includes(`closed ${plan}: ${FLAKY_TEST}, fixed by ${fix.slice(0, 7)}`), lines.join('\n'));
+  });
+});
+
+test('close goal ledger: the close writes one flaky-closed line with the plan, the test, the newest flaky run and the commit with its time', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'test/x.test.ts': `test('${FLAKY_TEST}', () => {});\n` }, async (root) => {
+    const { plan, fix } = await fixedFlakyGoal(root, 6000);
+    const h = harness([json({ close: fix })]);
+    await carry({ root, planId: plan, ...depsOf(h, s.config, []) });
+    const closes = read(ledgerFile(root)).filter((e) => e.kind === 'flaky-closed');
+    assert.equal(closes.length, 1);
+    const { at, ...rest } = closes[0] as Extract<Entry, { kind: 'flaky-closed' }>;
+    assert.equal(typeof at, 'number');
+    const seconds = Number(git(root, ['show', '-s', '--format=%ct', fix]).trim());
+    assert.deepEqual(rest, { kind: 'flaky-closed', plan, test: FLAKY_TEST, newest: 6000, commit: fix, commit_at: 1000 * seconds });
+  });
+});
+
+test('close goal commit: the closed file and the priority file are committed as selfwind: close and the plan id', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'test/x.test.ts': `test('${FLAKY_TEST}', () => {});\n` }, async (root) => {
+    const { plan, fix } = await fixedFlakyGoal(root, 6000);
+    const answered = { id: 'q0', question: 'Which?', recommendation: 'A', answer: 'A', asked_at: 1, answered_at: 2 };
+    writeFileSync(join(root, questionsFile(plan)), JSON.stringify([answered]));
+    writeReplies(root, plan, [{ text: 'a note', at: 3 }]);
+    const h = harness([json({ close: fix })]);
+    await carry({ root, planId: plan, ...depsOf(h, s.config, []) });
+    assert.equal(subject(root), `selfwind: close ${plan}`);
+    const files = git(root, ['show', '--name-only', '--format=', 'HEAD']).split('\n').map((p) => p.trim());
+    assert.ok(files.includes(`plans/${plan}.closed.json`), files.join('\n'));
+    assert.ok(files.includes(`plans/${plan}.priority`), files.join('\n'));
+    assert.ok(files.includes(questionsFile(plan)), files.join('\n'));
+    assert.ok(files.includes(repliesFile(plan)), files.join('\n'));
+  });
+});
+
+test('close goal refused: a flaky run newer than the commit sends the reason to the lead and the goal ends in its question', async () => {
+  const s = settings();
+  await withRepo({ ...s.files, 'test/x.test.ts': `test('${FLAKY_TEST}', () => {});\n` }, async (root) => {
+    const { plan, fix } = await fixedFlakyGoal(root, Date.now() + 3600000);
+    const h = harness([json({ close: fix }), questionJson('q1')]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: plan, ...depsOf(h, s.config, lines) });
+    assert.equal(result.state, 'parked');
+    assert.deepEqual(openQuestions(readQuestions(root, plan)).map((q) => q.id), ['q1']);
+    assert.equal(existsSync(join(root, goalFile(plan))), true);
+    assert.equal(existsSync(join(root, `plans/${plan}.closed.json`)), false);
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'flaky-closed').length, 0);
+    assert.equal(leadCalls(h).length, 2);
+    assert.ok(leadCalls(h)[1].prompt.includes('the close is refused: '), leadCalls(h)[1].prompt);
+    assert.ok(leadCalls(h)[1].prompt.includes('is newer than commit'), leadCalls(h)[1].prompt);
+  });
 });

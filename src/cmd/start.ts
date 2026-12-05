@@ -9,6 +9,8 @@ import { fence, leadBrief } from '../brief.ts';
 import { modelsOf, readConfig } from '../config.ts';
 import type { Config } from '../config.ts';
 import { append, ledgerFile, modelTime, read, summary as ledgerSummary } from '../ledger.ts';
+import { checkClose } from '../flakyclose.ts';
+import type { CloseCheck } from '../flakyclose.ts';
 import { appendPrinciples } from '../principles.ts';
 import { isHighGoal, priorityFile } from '../priority.ts';
 import { loadPlan } from '../plan.ts';
@@ -155,9 +157,22 @@ function accept(root: string, planId: string, text: string, log: (line: string) 
   log(`planned ${planId}: ${plan.checkpoints.length} checkpoints, ${plan.tasks.length} tasks, ${plan.criteria.length} criteria`);
 }
 
+// Closes a flaky goal whose fix the check has passed: the record goes to the ledger and to a closed file, and the goal is committed as closed.
+function closeGoal(root: string, planId: string, check: Extract<CloseCheck, { ok: true }>, now: number, ledger: string, log: (line: string) => void): void {
+  const record = { at: now, plan: planId, test: check.test, newest: check.newest, commit: check.commit, commit_at: check.commit_at };
+  append(ledger, { kind: 'flaky-closed', ...record });
+  const closed = `plans/${planId}.closed.json`;
+  writeFileSync(join(root, closed), `${JSON.stringify(record, null, 2)}\n`);
+  rmSync(join(root, goalFile(planId)), { force: true });
+  const paths = [closed, ...[questionsFile(planId), priorityFile(planId), repliesFile(planId)].filter((p) => existsSync(join(root, p)))];
+  git(root, ['add', '--', ...paths]);
+  git(root, ['commit', '-q', '-m', `selfwind: close ${planId}`, '--', ...paths]);
+  log(`closed ${planId}: ${check.test}, fixed by ${check.commit.slice(0, 7)}`);
+}
+
 // Where a wait leaves the align loop: the try to run next, the note of the last attempt and whether every try so far timed out.
 interface From { level: number; note: string | null; everyTimeout: boolean }
-type AlignState = 'planned' | 'parked' | { wait: number; from: From };
+type AlignState = 'planned' | 'parked' | 'closed' | { wait: number; from: From };
 
 async function align(root: string, planId: string, d: Resolved, ledger: string, from: From): Promise<AlignState> {
   const goalPath = join(root, goalFile(planId));
@@ -210,6 +225,15 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
     if (got.kind === 'refused') {
       note = got.errors.join('\n');
       continue;
+    }
+    if (got.kind === 'close') {
+      const check = checkClose(root, planId, got.commit);
+      if (!check.ok) {
+        note = `the close is refused: ${check.reason}`;
+        continue;
+      }
+      closeGoal(root, planId, check, d.now(), ledger, d.log);
+      return 'closed';
     }
     const errors = checkNewPlan(got.text, d.config.suite);
     errors.push(...bugGoalErrors(goal, got.text));
@@ -303,6 +327,7 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
         got = await align(root, planId, d, ledger, got.from);
       }
       if (got === 'parked') return parkedState(root, planId, d.log);
+      if (got === 'closed') return { state: 'shipped' };
     }
     askPlanActions(root, planId, d.now());
     if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
