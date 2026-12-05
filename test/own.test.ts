@@ -30,6 +30,7 @@ test("own paths: ownDiff names each own file once, never the plan file or main's
     const r = ownDiff(dir, base, 'plan.md');
     assert.deepEqual(r.names, ['a.txt']);
     assert.ok(r.diff.includes('a.txt'));
+    assert.ok(r.diff.includes('+a2'), 'the diff runs from the base to the tip of the own commits');
     assert.ok(!r.diff.includes('m.txt'));
     assert.ok(!r.diff.includes('plan.md'));
     const tip = git(dir, ['rev-parse', 'HEAD']).trim();
