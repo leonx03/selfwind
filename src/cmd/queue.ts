@@ -3,6 +3,7 @@ import os from 'node:os';
 import { dirname, join } from 'node:path';
 import { addQuestions, readQuestions, writeQuestions } from '../align.ts';
 import type { Asked } from '../align.ts';
+import { learnMisses } from '../candidates.ts';
 import { claim, endpointName, knock } from '../endpoint.ts';
 import type { Held } from '../endpoint.ts';
 import { learnTouches } from '../learn.ts';
@@ -39,6 +40,7 @@ export async function queueAll(opts: { root: string; max?: number; learn?: boole
   const seen = new Set<string>();
   const lines: QueueLine[] = [];
   if (opts.learn === true) await learnTouches({ ...opts, log: out });
+  if (opts.learn === true) await learnMisses({ ...opts, log: out });
   for (;;) {
     if (opts.max !== undefined && lines.length >= opts.max) break;
     const next = statusOf(root).find((p) => (p.state === 'Ready' || p.state === 'Building') && !seen.has(p.id));
