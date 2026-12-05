@@ -44,12 +44,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id":"t1","checkpoint":"c1","title":"Count only flaky lines after the last change to the test's file or its own fixtures","owns":["src/flakygoal.ts","test/flakygoal.test.ts"],"waits":[],"why":"One change in one module and its test file.","rules":[
-    {"rule":"Flaky lines at or before the last commit that changed the test's file do not count, so two such lines start no goal.","test":"flaky goal changed: lines before the last change to the test file start no goal"},
-    {"rule":"Flaky lines at or before the last commit that changed a file the test file imports by a path starting with ./ do not count.","test":"flaky goal fixture: lines before the last change to a file the test imports from its folder start no goal"},
-    {"rule":"A commit that changes only a file the test file imports by a path starting with ../ does not move the cut.","test":"flaky goal source: a change to a file the test imports from outside its folder does not move the cut"},
-    {"rule":"A goal counts and lists only the flaky lines after the last change to the test's file.","test":"flaky goal after: only lines after the last change to the test file are counted and listed"}
-  ]}
+  {"id":"t1","checkpoint":"c1","title":"Count only flaky lines after the last change to the test's file or its own fixtures","owns":["src/flakygoal.ts","test/flakygoal.test.ts"],"waits":[],"why":"One change in one module and its test file.","rules":[{"rule":"Flaky lines at or before the last commit that changed the test's file do not count, so two such lines start no goal.","test":"flaky goal changed: lines before the last change to the test file start no goal"},{"rule":"Flaky lines at or before the last commit that changed a file the test file imports by a path starting with ./ do not count.","test":"flaky goal fixture: lines before the last change to a file the test imports from its folder start no goal"},{"rule":"A commit that changes only a file the test file imports by a path starting with ../ does not move the cut.","test":"flaky goal source: a change to a file the test imports from outside its folder does not move the cut"},{"rule":"A goal counts and lists only the flaky lines after the last change to the test's file.","test":"flaky goal after: only lines after the last change to the test file are counted and listed"}]}
 ]
 ```
 
@@ -105,9 +100,9 @@ Decisions:
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"Two flaky lines older than the last commit that changed the test's file start no goal.","test":["node","--test","--test-name-pattern","flaky goal changed","test/flakygoal.test.ts"],"mutation":{"file":"src/flakygoal.ts","intent":"Drop the line that raises the cut to the last change of the test's files.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"flaky-goal-fixture","task":"t1","claim":"Two flaky lines older than the last commit that changed a file the test imports from its own folder start no goal.","test":["node","--test","--test-name-pattern","flaky goal fixture","test/flakygoal.test.ts"],"mutation":{"file":"src/flakygoal.ts","intent":"Make the ./ check in fixturesOf drop every import, so only the test file's own commits move the cut.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"flaky-goal-source","task":"t1","claim":"A commit to a file the test imports from outside its folder does not stop two later-counted flaky lines from starting a goal.","test":["node","--test","--test-name-pattern","flaky goal source","test/flakygoal.test.ts"],"mutation":{"file":"src/flakygoal.ts","intent":"Make the ./ check in fixturesOf keep imports that start with ../ as well.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"Two flaky lines older than the last commit that changed the test's file start no goal.","test":["node","--test","--test-name-pattern","flaky goal changed","test/flakygoal.test.ts"],"mutation":{"file":"src/flakygoal.ts","intent":"Drop the line that raises the cut to the last change of the test's files.","find":"cut = Math.max(cut, lastChange(root, test));","replace":"cut = Math.max(cut, 0);"},"status":"failed","evidence":null},
+  {"id":"flaky-goal-fixture","task":"t1","claim":"Two flaky lines older than the last commit that changed a file the test imports from its own folder start no goal.","test":["node","--test","--test-name-pattern","flaky goal fixture","test/flakygoal.test.ts"],"mutation":{"file":"src/flakygoal.ts","intent":"Make the ./ check in fixturesOf drop every import, so only the test file's own commits move the cut.","find":"if (!spec.startsWith('./')) continue;","replace":"if (true) continue;"},"status":"failed","evidence":null},
+  {"id":"flaky-goal-source","task":"t1","claim":"A commit to a file the test imports from outside its folder does not stop two later-counted flaky lines from starting a goal.","test":["node","--test","--test-name-pattern","flaky goal source","test/flakygoal.test.ts"],"mutation":{"file":"src/flakygoal.ts","intent":"Make the ./ check in fixturesOf keep imports that start with ../ as well.","find":"if (!spec.startsWith('./')) continue;","replace":"if (!spec.startsWith('./') && !spec.startsWith('../')) continue;"},"status":"failed","evidence":null}
 ]
 ```
 

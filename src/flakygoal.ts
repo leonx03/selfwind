@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { startGoal } from './cmd/start.ts';
 import { append, ledgerFile, read } from './ledger.ts';
 import type { Entry, Flaky, FlakyGoal } from './ledger.ts';
@@ -9,16 +9,54 @@ const COUNT_TO_START = 2;
 const NOT_FOUND = 'not found in the tracked files';
 const FIX = 'The fix: make the test wait on the event it needs instead of a fixed time or a race, or delete the test when it holds nothing the rest of the suite does not.';
 
-// The files of the test name in the tracked files: not under plans/, not a .md file.
-function filesOf(root: string, test: string): string {
+// The tracked files that hold the test name: not under plans/, not a .md file. It returns [] when git fails.
+function trackedFiles(root: string, test: string): string[] {
   let out: string;
   try {
     out = git(root, ['grep', '-l', '-F', '-e', test]);
   } catch {
-    return NOT_FOUND;
+    return [];
   }
   const keep = out.split('\n').map((p) => p.trim()).filter((p) => p !== '' && !p.startsWith('plans/') && !p.endsWith('.md'));
+  return keep;
+}
+
+// The files of the test name in the tracked files: not under plans/, not a .md file.
+function filesOf(root: string, test: string): string {
+  const keep = trackedFiles(root, test);
   return keep.length === 0 ? NOT_FOUND : keep.join(', ');
+}
+
+// The repo-relative files that a file imports by a path starting with ./ (its fixtures). It returns [] when the file cannot be read.
+function fixturesOf(root: string, file: string): string[] {
+  let text: string;
+  try {
+    text = readFileSync(join(root, file), 'utf8');
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const m of text.matchAll(/\b(?:from|import)\s+(['"])([^'"\n]+)\1/g)) {
+    const spec = m[2];
+    if (!spec.startsWith('./')) continue;
+    out.push(posix.join(posix.dirname(file), spec));
+  }
+  return out;
+}
+
+// The time in ms of the last commit on HEAD that changed the test's file or one of its fixtures. It returns 0 when there is none.
+function lastChange(root: string, test: string): number {
+  const paths: string[] = [];
+  for (const file of trackedFiles(root, test)) {
+    for (const p of [file, ...fixturesOf(root, file)]) if (!paths.includes(p)) paths.push(p);
+  }
+  if (paths.length === 0) return 0;
+  try {
+    const out = git(root, ['log', '-1', '--format=%ct', '--', ...paths]).trim();
+    return out === '' ? 0 : Number(out) * 1000;
+  } catch {
+    return 0;
+  }
 }
 
 function goalText(root: string, test: string, counted: Flaky[]): string {
@@ -67,6 +105,7 @@ export async function flakyGoals(root: string, now: number, log: (line: string) 
         if (shippedAt === null && planOpen) continue;
         cut = shippedAt === null ? goal.at : Math.max(goal.at, shippedAt);
       }
+      cut = Math.max(cut, lastChange(root, test));
 
       const counted = flakies.filter((f) => f.at > cut && f.tests.split('; ').includes(test));
       if (counted.length < COUNT_TO_START) continue;
