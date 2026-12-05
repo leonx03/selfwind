@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,6 +122,23 @@ test('touches status: selfwind status prints the touches of the repo', () => {
   }
 });
 
+test('touches status plans: the touch lines come after the plan lines', () => {
+  const dir = scratch('touches-plans-');
+  const home = scratch('touches-home-');
+  try {
+    mkdirSync(join(dir, 'plans'));
+    writeFileSync(join(dir, 'plans', '0080-a.md'), '# Plan\n');
+    const at = Math.max(Date.now() - 1000, LEARN_FROM);
+    append(ledgerFile(dir), touch(at, '0080-a', 'answer q1'));
+    const r = runSync(['status'], dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^Ready +0080-a[^\n]*\n\ntouches, last 7 days: 1\n {2}\d{4}-\d{2}-\d{2} 0080-a answer q1: not learned yet\n$/);
+  } finally {
+    drop(dir);
+    drop(home);
+  }
+});
+
 test('touches status quiet: no recent touch leaves status as it was', () => {
   const dir = scratch('touches-quiet-');
   const home = scratch('touches-home-');
@@ -148,6 +165,7 @@ test('touches status all: each repo on the list shows its touches', () => {
     const r = runSync(['status', '--all'], other, home);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.includes(`\n${withTouch}\n  touches, last 7 days: 1\n    ${day(at)} 0080-a answer q1: not learned yet\n`), r.stdout);
+    assert.ok(r.stdout.indexOf(`${withTouch}  main`) < r.stdout.indexOf(`\n${withTouch}\n  touches`), r.stdout);
     assert.equal(r.stdout.includes(`
 ${without}
   touches`), false);
