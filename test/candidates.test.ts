@@ -288,7 +288,7 @@ test('candidate unread: a disprove session without a verdict starts nothing', as
     assert.equal(h.disproveCalls().length, 1);
     assert.equal(goalFiles(root).length, 0);
     assert.equal(candidates(root)[0].verdict, 'unread');
-    assert.equal(candidates(root)[0].reason, 'the reply held no verdict');
+    assert.equal(candidates(root)[0].reason, 'a reply held no verdict');
   });
 });
 

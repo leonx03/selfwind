@@ -17,7 +17,7 @@ import type { Principle } from './principles.ts';
 export const DISPROVERS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EVIDENCE_MAX = 600;
-const UNREAD_NO_VERDICT = 'the reply held no verdict';
+const UNREAD_NO_VERDICT = 'a reply held no verdict';
 const JSON_BLOCK = /```json[ \t]*\n([\s\S]*?)```/g;
 
 export interface Due { name: string; what: string; plans: string[]; misses: Miss[] }
