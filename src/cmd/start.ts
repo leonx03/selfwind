@@ -343,7 +343,10 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   const shipped = await shipIt(root, planId, d, ledger);
   if (shipped.state === 'shipped') {
     try {
-      await regradePlan({ root, planId, start: d.start, seats: d.seats, config: d.config, now: d.now, log: d.log });
+      await regradePlan({
+        root, planId, start: d.start, seats: d.seats, config: d.config, now: d.now,
+        log: d.log,
+      });
     } catch (e) {
       d.log(`regrade ${planId}: ${(e as Error).message}`);
     }
