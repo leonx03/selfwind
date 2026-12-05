@@ -12,7 +12,7 @@ export const STATES: readonly BoardState[] = ['Ready', 'Building', 'Needs answer
 export interface PlanStatus { id: string; state: BoardState; note: string; questions: Question[] }
 
 const ID = /^[a-z0-9][a-z0-9.-]*$/;
-const ENDINGS = ['.questions.json', '.goal.txt', '.md'];
+const ENDINGS = ['.questions.json', '.goal.txt', '.md', '.closed.json'];
 const HASH = /^[0-9a-f]{4,64}$/i;
 
 function planIds(root: string): string[] {
@@ -75,11 +75,25 @@ function inHistory(facts: GitFacts, commit: string | null): boolean {
   return n === 1;
 }
 
+// The note of a closed goal: the commit that fixed it, or the bare word when the closed file does not read.
+function closedNoteOf(path: string): string {
+  try {
+    const rec: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (rec !== null && typeof rec === 'object' && typeof (rec as { commit?: unknown }).commit === 'string') {
+      return `closed: fixed by ${((rec as { commit: string }).commit).slice(0, 7)}`;
+    }
+  } catch { /* the closed file does not read */ }
+  return 'closed';
+}
+
 function statusWith(root: string, id: string, facts: GitFacts): PlanStatus {
   const qRel = questionsFile(id);
   const qPath = join(root, qRel);
   const qRead = loadQuestions(existsSync(qPath) ? readFileSync(qPath, 'utf8') : null);
   const open = qRead.errors.length === 0 ? openQuestions(qRead.questions) : [];
+
+  const closed = existsSync(join(root, 'plans', `${id}.closed.json`));
+  const closedNote = closed ? closedNoteOf(join(root, 'plans', `${id}.closed.json`)) : '';
 
   const planPath = join(root, 'plans', `${id}.md`);
   const hasPlanFile = existsSync(planPath);
@@ -97,12 +111,15 @@ function statusWith(root: string, id: string, facts: GitFacts): PlanStatus {
 
   let note = '';
   if (qRead.errors.length > 0) note = `cannot read the questions: ${qRead.errors[0]}`;
+  else if (closed) note = closedNote;
   else if (!hasPlanFile) note = 'no plan yet';
   else if (plan === null || planErrors.length > 0) note = `check fails: ${planErrors[0] ?? 'the plan cannot be read'}`;
 
   let state: BoardState;
   if (qRead.errors.length > 0 || open.length > 0) {
     state = 'Needs answer';
+  } else if (closed) {
+    state = 'Shipped';
   } else if (
     plan !== null &&
     planErrors.length === 0 &&

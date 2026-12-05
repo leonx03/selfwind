@@ -72,6 +72,11 @@ export interface FlakyGoal {
   test: string;
 }
 
+// A close of a flaky goal: the plan, the test, the time of its newest flaky run, and the commit on main that fixed it with its time in ms.
+export interface FlakyClosed {
+  kind: 'flaky-closed'; at: number; plan: string; test: string; newest: number; commit: string; commit_at: number;
+}
+
 // What a session said about a human touch: its verdict, the cause, the prevention, and the open goal that covers it or the goal Selfwind started.
 export interface Learn {
   kind: 'learn'; at: number; plan: string; what: string; touch_at: number;
@@ -103,7 +108,7 @@ export interface Regrade { kind: 'regrade'; at: number; plan: string; checkpoint
 // The short route stopped: more than 2 of the last regrade lines failed. `failed` and `of` are the failed lines and the lines in that window.
 export interface ShortStop { kind: 'short-stop'; at: number; failed: number; of: number }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed | Miss | Candidate | Unused | RouteLine | Step | Regrade | ShortStop;
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | FlakyClosed | Learn | PrincipleUsed | Miss | Candidate | Unused | RouteLine | Step | Regrade | ShortStop;
 
 // The regrade lines the tally looks back over.
 export const REGRADE_WINDOW = 10;
@@ -131,6 +136,7 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   released: { at: 'num', plan: 'str' },
   flaky: { at: 'num', plan: 'str', where: 'str', tests: 'str' },
   'flaky-goal': { at: 'num', plan: 'str', test: 'str' },
+  'flaky-closed': { at: 'num', plan: 'str', test: 'str', newest: 'num', commit: 'str', commit_at: 'num' },
   principle: { at: 'num', plan: 'str', role: 'str', name: 'str', change: 'str' },
   learn: {
     at: 'num', plan: 'str', what: 'str', touch_at: 'num', verdict: 'str',
@@ -194,6 +200,7 @@ export function valid(value: unknown): value is Entry {
   if (kind === 'step') return fieldsHold(rec, SCHEMA.step) && STEPS.includes(rec.step as string) && STEP_OUTCOMES.includes(rec.outcome as string);
   if (kind === 'regrade') return fieldsHold(rec, SCHEMA.regrade) && (rec.verdict === 'pass' || rec.verdict === 'fail');
   if (kind === 'short-stop') return fieldsHold(rec, SCHEMA['short-stop']);
+  if (kind === 'flaky-closed') return fieldsHold(rec, SCHEMA['flaky-closed']);
   if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'principle' && kind !== 'miss' && kind !== 'candidate' && kind !== 'unused' && kind !== 'released') return false;
   if (!fieldsHold(rec, SCHEMA[kind])) return false;
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
