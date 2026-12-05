@@ -275,6 +275,13 @@ test('main merged in: a branch behind main gets one merge commit with main as se
   assert.equal(git(work, ['rev-parse', 'HEAD^2']).trim(), git(root, ['rev-parse', 'HEAD']).trim());
   assert.equal(readFileSync(join(work, 'c.txt'), 'utf8'), 'three\n');
   assert.equal(git(work, ['status', '--porcelain']), '');
+  const behind = ensureWork(root, 'p2');
+  const before = git(behind, ['rev-parse', 'HEAD']).trim();
+  addCommit(root, 'd.txt', 'four\n');
+  const again = mergeMain(root, 'p2');
+  assert.ok(again.state === 'merged');
+  assert.equal(git(behind, ['rev-parse', 'HEAD^1']).trim(), before);
+  assert.equal(git(behind, ['rev-parse', 'HEAD^2']).trim(), git(root, ['rev-parse', 'HEAD']).trim());
 }));
 
 test('no empty merge: a branch already up to date gets no commit', () => repo((root) => {
@@ -308,7 +315,7 @@ test('main conflict: a conflict is aborted and names the files', () => repo((roo
   assert.match(readFileSync(join(work, 'shared.txt'), 'utf8'), /<<<<<<</);
 }));
 
-test(`merge refused: a merge git refuses without a conflict throws git's message`, () => repo((root) => {
+test("merge refused: a merge git refuses without a conflict throws git's message", () => repo((root) => {
   const work = ensureWork(root, 'p1');
   addCommit(root, 'new.txt', 'main\n');
   writeFileSync(join(work, 'new.txt'), 'other\n');
