@@ -185,20 +185,20 @@ function goalText(root: string, touch: Touch, cause: string, prevention: string)
   ].map(oneLine).join('\n');
 }
 
-function readSeats(): Seat[] {
+export function readSeats(): Seat[] {
   const file = seatFile();
   const { seats, errors } = loadSeats(existsSync(file) ? readFileSync(file, 'utf8') : null);
   if (errors.length > 0) throw new Error(errors.join('; '));
   return seats;
 }
 
-function readCfg(root: string): Config {
+export function readCfg(root: string): Config {
   const { config, errors } = readConfig(root);
   if (config === null || errors.length > 0) throw new Error(errors.join('; ') || 'the config cannot be read');
   return config;
 }
 
-function outcomeOf(r: SessionResult): 'ok' | 'error' | 'timeout' | 'limited' {
+export function outcomeOf(r: SessionResult): 'ok' | 'error' | 'timeout' | 'limited' {
   return r.limited ? 'limited' : r.timedOut ? 'timeout' : r.ok ? 'ok' : 'error';
 }
 
