@@ -288,3 +288,49 @@ test('builder list: the last level of the builder list is the top, whatever the 
   // One builder level and two reviewer levels: level 0 is the top.
   assert.deepEqual(nextMove(failed(0), 0, { ...cfg, builder: ['only'] }), { kind: 're-plan', tasks: ['a'] });
 });
+
+test('moves look state: initialState sets look to todo only when the checkpoint needs a look', () => {
+  assert.equal(initialState([]).look, 'passed');
+  assert.equal(initialState([], 0, false).look, 'passed');
+  assert.equal(initialState([], 0, true).look, 'todo');
+});
+
+test('moves look: after the use step a look comes before the commit', () => {
+  const s = withTasks([{ id: 'a', waits: [], level: 1, phase: 'promoted' }], {
+    proof: 'passed',
+    review: 'passed',
+    use: 'passed',
+    look: 'todo',
+  });
+  assert.deepEqual(nextMove(s, 0, cfg), { kind: 'look', level: 1, deadlineMs: cfg.deadlines.review });
+  assert.deepEqual(nextMove({ ...s, look: 'passed' }, 0, cfg), { kind: 'commit' });
+  const top = withTasks([{ id: 'a', waits: [], level: 5, phase: 'promoted' }], { proof: 'passed', review: 'passed', use: 'passed', look: 'todo' });
+  assert.deepEqual(nextMove(top, 0, cfg), { kind: 'look', level: 1, deadlineMs: cfg.deadlines.review });
+});
+
+test('moves look failed: a failed look steps up the tasks it blames', () => {
+  const tasks: TaskState[] = [
+    { id: 'a', waits: [], level: 0, phase: 'promoted' },
+    { id: 'b', waits: [], level: 0, phase: 'promoted' },
+  ];
+  const blamed = withTasks(tasks, { proof: 'passed', review: 'passed', use: 'passed', look: 'failed', blamed: ['b'] });
+  assert.deepEqual(nextMove(blamed, 0, cfg), { kind: 'step-up', tasks: [{ id: 'b', level: 1 }] });
+
+  const none = withTasks(tasks, { proof: 'passed', review: 'passed', use: 'passed', look: 'failed', blamed: [] });
+  assert.deepEqual(nextMove(none, 0, cfg), {
+    kind: 'step-up',
+    tasks: [{ id: 'a', level: 1 }, { id: 'b', level: 1 }],
+  });
+});
+
+test('moves look wait: a look waits until a seat is free', () => {
+  const s = withTasks([{ id: 'a', waits: [], level: 0, phase: 'promoted' }], {
+    proof: 'passed',
+    review: 'passed',
+    use: 'passed',
+    look: 'todo',
+    seatsFreeAt: 5000,
+  });
+  assert.deepEqual(nextMove(s, 1000, cfg), { kind: 'wait-until', at: 5000 });
+  assert.deepEqual(nextMove({ ...s, seatsFreeAt: 500 }, 1000, cfg), { kind: 'look', level: 0, deadlineMs: cfg.deadlines.review });
+});

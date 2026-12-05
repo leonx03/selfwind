@@ -1,7 +1,7 @@
 export type Phase = 'todo' | 'built' | 'promoted' | 'failed';
 export type Step = 'todo' | 'passed' | 'failed';
 export interface TaskState { id: string; waits: string[]; level: number; phase: Phase }
-export interface State { tasks: TaskState[]; proof: Step; review: Step; use: Step; blamed: string[]; replans: number; seatsFreeAt: number | null }
+export interface State { tasks: TaskState[]; proof: Step; review: Step; use: Step; look: Step; blamed: string[]; replans: number; seatsFreeAt: number | null }
 export interface MoveCfg { builder: readonly unknown[]; reviewer: readonly unknown[]; deadlines: { build: number; test: number; review: number; use: number } }
 export type Move =
   | { kind: 'start-tasks'; tasks: { id: string; level: number }[]; deadlineMs: number }
@@ -9,18 +9,20 @@ export type Move =
   | { kind: 'prove'; deadlineMs: number }
   | { kind: 'review'; level: number; deadlineMs: number }
   | { kind: 'use'; deadlineMs: number }
+  | { kind: 'look'; level: number; deadlineMs: number }
   | { kind: 'commit' }
   | { kind: 'step-up'; tasks: { id: string; level: number }[] }
   | { kind: 're-plan'; tasks: string[] }
   | { kind: 'park'; tasks: string[]; question: string; recommendation: string }
   | { kind: 'wait-until'; at: number };
 
-export function initialState(tasks: { id: string; waits: string[] }[], replans = 0): State {
+export function initialState(tasks: { id: string; waits: string[] }[], replans = 0, look = false): State {
   return {
     tasks: tasks.map((t) => ({ id: t.id, waits: [...t.waits], level: 0, phase: 'todo' })),
     proof: 'todo',
     review: 'todo',
     use: 'todo',
+    look: look ? 'todo' : 'passed',
     blamed: [],
     replans,
     seatsFreeAt: null,
@@ -29,7 +31,7 @@ export function initialState(tasks: { id: string; waits: string[] }[], replans =
 
 export function nextMove(state: State, now: number, cfg: MoveCfg): Move {
   const top = cfg.builder.length - 1;
-  const stepFailed = state.proof === 'failed' || state.review === 'failed' || state.use === 'failed';
+  const stepFailed = state.proof === 'failed' || state.review === 'failed' || state.use === 'failed' || state.look === 'failed';
   const known = new Set(state.tasks.map((t) => t.id));
   const blamedIds = state.blamed.filter((id) => known.has(id));
   const named = (t: TaskState): boolean => blamedIds.length === 0 || blamedIds.includes(t.id);
@@ -74,6 +76,13 @@ export function nextMove(state: State, now: number, cfg: MoveCfg): Move {
   }
 
   if (state.use === 'todo') return { kind: 'use', deadlineMs: cfg.deadlines.use };
+
+  if (state.look === 'todo') {
+    const freeAt = state.seatsFreeAt;
+    if (freeAt !== null && freeAt > now) return { kind: 'wait-until', at: freeAt };
+    const highest = state.tasks.reduce((m, t) => Math.max(m, t.level), 0);
+    return { kind: 'look', level: Math.min(highest, cfg.reviewer.length - 1), deadlineMs: cfg.deadlines.review };
+  }
 
   return { kind: 'commit' };
 }
