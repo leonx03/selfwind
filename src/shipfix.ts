@@ -6,7 +6,7 @@ import { modelsOf } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
-import { append, ledgerFile, read } from './ledger.ts';
+import { append, ledgerFile, modelTime, read } from './ledger.ts';
 import { scanDiff } from './scan.ts';
 import { limitLine, pickModel, readingFields } from './seats.ts';
 import type { Seat } from './seats.ts';
@@ -112,6 +112,7 @@ export async function fixSuite(opts: FixOpts): Promise<FixResult> {
         kind: 'session', at, plan: planId, checkpoint: '', task: FIX_TASK, role: 'builder', seat: seat.name, model, effort,
         in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
         ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+        ...modelTime(r),
         ...readingFields(r.limits),
       });
       if (!r.limited) break;

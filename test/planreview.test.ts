@@ -538,3 +538,21 @@ test('principles plan review: the prompt of the plan reviewer holds the index af
     assert.ok(prompt.includes(`\n\n${principlesIndex()}\n\n# Plan review brief\n`));
   });
 });
+
+test('plan review model time: the plan review session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRepo(async (root) => {
+      const h = harness([verdict(true, [])]);
+      const lines: string[] = [];
+      const start: Start = async (o) => {
+        const r = await h.start(o);
+        return ms === null ? r : { ...r, apiMs: ms };
+      };
+      assert.equal(await reviewPlan(optsOf(root, h, lines, { start })), 'passed');
+      const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'plan-reviewer');
+      assert.ok(line?.kind === 'session');
+      assert.equal(line.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in line, false);
+    });
+  }
+});

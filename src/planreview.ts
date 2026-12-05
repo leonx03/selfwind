@@ -10,7 +10,7 @@ import { fence, planFixBrief, planReviewBrief } from './brief.ts';
 import { bodyOf } from './cmd/plan.ts';
 import { modelsOf } from './config.ts';
 import type { Config } from './config.ts';
-import { append, read } from './ledger.ts';
+import { append, modelTime, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
 import { appendPrinciples, principlesIndex } from './principles.ts';
 import { skillBody } from './run.ts';
@@ -84,6 +84,7 @@ async function attempt(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
       kind: 'session', at, plan: o.planId, checkpoint: '', task: '', role: as, seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+      ...modelTime(r),
     });
     if (r.ok) appendPrinciples(o.ledger, r.text, { at, plan: o.planId, role: as });
     if (!r.limited) return r;

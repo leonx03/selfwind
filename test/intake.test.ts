@@ -962,3 +962,21 @@ test('intake no cap: retryPrompt keeps a reply of 100000 characters whole', () =
   assert.equal(lines[at + 1], big);
   assert.ok(lines[at + 2].startsWith('END DATA '));
 });
+
+test('intake model time: the intake session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withHome(async (home, root) => {
+      const s = scripted([reply(VALID)]);
+      const start: IntakeStart = async (o) => {
+        const r = await s.start(o);
+        return ms === null ? r : { ...r, apiMs: ms };
+      };
+      const { d } = rig(start);
+      await newIdea(home, root, d);
+      const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'intake');
+      assert.ok(line?.kind === 'session');
+      assert.equal(line.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in line, false);
+    });
+  }
+});

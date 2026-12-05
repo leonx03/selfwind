@@ -553,3 +553,21 @@ test('learn ledger types: a learn line with a field of the wrong type is refused
     assert.equal(valid({ ...good, ...bad }), false, JSON.stringify(bad));
   }
 });
+
+test('learner model time: the learner session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRepo({}, async (root) => {
+      touch(root, 'p1', 'approve g', LEARN_FROM + 1);
+      const h = fakeStart(() => verdictReply({ verdict: 'needed', cause: 'taste', prevention: '' }));
+      const start: Start = async (o) => {
+        const r = await h.start(o);
+        return ms === null ? r : { ...r, apiMs: ms };
+      };
+      await queueAll(opts(root, start));
+      const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'learner');
+      assert.ok(line?.kind === 'session');
+      assert.equal(line.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in line, false);
+    });
+  }
+});

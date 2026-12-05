@@ -16,7 +16,7 @@ import { choicesOf, directionOf, DIRECTION_SHAPE } from './direction.ts';
 import type { Choice } from './direction.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
-import { append, ledgerFile, read } from './ledger.ts';
+import { append, ledgerFile, modelTime, read } from './ledger.ts';
 import type { Start } from './run.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { limitLine, loadSeats, pickModel, seatFile } from './seats.ts';
@@ -275,6 +275,7 @@ async function runSession(root: string, id: string, prompt: string, d: IntakeRes
     append(ledger, {
       kind: 'session', at, plan: '', checkpoint: '', task: id, role: 'intake', seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
+      ...modelTime(r),
     });
     if (!r.limited) return r;
     append(ledger, limitLine(seat.name, model, r, d.now()));
