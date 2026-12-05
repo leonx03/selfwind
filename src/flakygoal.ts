@@ -10,7 +10,7 @@ const NOT_FOUND = 'not found in the tracked files';
 const FIX = 'The fix: make the test wait on the event it needs instead of a fixed time or a race, or delete the test when it holds nothing the rest of the suite does not.';
 
 // The tracked files that hold the test name: not under plans/, not a .md file. It returns [] when git fails.
-function trackedFiles(root: string, test: string): string[] {
+export function trackedFiles(root: string, test: string): string[] {
   let out: string;
   try {
     out = git(root, ['grep', '-l', '-F', '-e', test]);
@@ -57,6 +57,13 @@ function lastChange(root: string, test: string): number {
   } catch {
     return 0;
   }
+}
+
+// The commit time in ms of the newest flaky-closed line of the test, or 0 when there is none.
+function closedAt(entries: Entry[], test: string): number {
+  let at = 0;
+  for (const e of entries) if (e.kind === 'flaky-closed' && e.test === test && e.commit_at > at) at = e.commit_at;
+  return at;
 }
 
 function goalText(root: string, test: string, counted: Flaky[]): string {
@@ -106,6 +113,7 @@ export async function flakyGoals(root: string, now: number, log: (line: string) 
         cut = shippedAt === null ? goal.at : Math.max(goal.at, shippedAt);
       }
       cut = Math.max(cut, lastChange(root, test));
+      cut = Math.max(cut, closedAt(entries, test));
 
       const counted = flakies.filter((f) => f.at > cut && f.tests.split('; ').includes(test));
       if (counted.length < COUNT_TO_START) continue;

@@ -300,3 +300,35 @@ test('flaky goal after: only lines after the last change to the test file are co
     assert.equal(lines.includes(`- ${new Date(5000).toISOString()}, ship, plan none`), false);
   });
 });
+
+test('flaky closed cut: flaky runs no newer than the commit of a close start no goal, and two newer runs do', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'flaky-goal-'));
+  try {
+    git(dir, ['init', '-q']);
+    git(dir, ['config', 'user.email', 'builder@example.com']);
+    git(dir, ['config', 'user.name', 'builder']);
+    commit(dir, {
+      '.gitignore': '.selfwind/\n',
+      'test/x.test.ts': "import { a } from '../src/a.ts';\ntest('the flaky one', () => {});\n",
+      'src/a.ts': 'export const a = 1;\n',
+    });
+    put(dir, [
+      flaky(5000, 'the flaky one'),
+      flaky(6000, 'the flaky one'),
+      { kind: 'flaky-goal', at: 7000, plan: '0001-bug-flaky-one', test: 'the flaky one' },
+      flaky(8000, 'the flaky one'),
+      flaky(9000, 'the flaky one'),
+    ]);
+    commit(dir, { 'src/a.ts': 'export const a = 2;\n' }, 10);
+    const hash = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+    put(dir, [{ kind: 'flaky-closed', at: 11000, plan: '0001-bug-flaky-one', test: 'the flaky one', newest: 9000, commit: hash, commit_at: 10000 }]);
+
+    assert.deepEqual(await flakyGoals(dir, 20000, noop), []);
+
+    put(dir, [flaky(12000, 'the flaky one'), flaky(13000, 'the flaky one')]);
+    const ids = await flakyGoals(dir, 20000, noop);
+    assert.equal(ids.length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
