@@ -16,13 +16,14 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
   - `notes`, lines 172–177, and `dropAllScratch`, lines 191–196.
   - `replan`, lines 468–516. Its seat wait is line 481. Line 475 builds `noteText`.
   - `carry`, lines 518–534. The `wait-until` case is line 532.
-  - The loop over checkpoints and moves, lines 536–584.
+  - The loop over checkpoints and moves, lines 536–584. Each move is logged as `<checkpoint> <kind>` before it is carried. The `use` move comes right before the `commit` move, and a `commit` returns `restart`, so a run with no open checkpoint left returns `done` at line 539.
 - `src/ledger.ts`: `Session` lines 4–22, `ReviewFailed` lines 46–52 (kind `review`, one line per failed review), `Step` line 103, `Entry` line 111, `summary` lines 286–305. The tokens of a session are `in + out + cache_read + cache_write`.
-- `src/config.ts`: the whole file, 178 lines. `window_ms` is the pattern for a key in milliseconds.
+- `src/config.ts`: the whole file, 178 lines. `window_ms` is the pattern for a key in milliseconds. `MAX_MS` is 2147483647.
 - `src/cmd/start.ts`: `resolveDeps`, lines 74–83, and `carry`, lines 306–380. The align seat wait is line 324, and the `runPlan` call is line 358. `carry` writes a parked run as the question `park-<checkpoint>`. The next run gets the owner's answer through `answered` and re-plans with it.
 - `src/moves.ts` lines 38–51: the re-plan cap that already holds. A failed use step is re-planned while `replans` is 0, a failure at the top of the ladder is re-planned while `replans` is 0 or 1, and from 2 on the checkpoint parks. `replans` counts every re-plan of the checkpoint in this run, including a re-plan after an answer or a reply from the owner. The tests `re-plan then park: a failure at the top re-plans twice, then parks with a question and a recommendation` in `test/moves.test.ts`, and `use climbs run: ...` in `test/run.test.ts`, hold it. This plan changes neither file's rules.
 - `src/principles.ts`: `withoutPrinciples(text)` removes the `principles` block from a reply. `src/brief.ts`: `fence(text)` fences data.
 - `test/run.test.ts` is long. Read lines 1–165 for the helpers: `withRepo`, `planFor`, `ladderCfg`, `TWO_LEVELS`, `ONE_LEVEL`, `reply`, `normal`, `fakeStart`, `runOpts`, `ONE_CP`. A `reply` uses 18 tokens.
+- `test/budget.test.ts` is a new file for the pure functions of `src/budget.ts`.
 - `test/queue.test.ts`: helpers lines 89–167 (`settings`, `harness`, `depsOf`, `builderCalls`), `park and go on` lines 182–194, and `a goal without a plan is planned and carried` lines 302–313.
 - `test/config.test.ts` lines 1–23 and 75–89.
 - Work rules:
@@ -56,9 +57,9 @@ Criteria of older plans pin the texts below. This plan replaces none of them. Ea
 
 ```json
 [
-  {"id":"t1","checkpoint":"c1","title":"Give each run a budget in time and tokens, and park at the next step boundary when it is spent","owns":["src/run.ts","test/run.test.ts","src/budget.ts","src/config.ts","test/config.test.ts"],"waits":[],"why":"","rules":[{"rule":"A run that has used its token budget parks at the next step boundary, before any further session starts.","test":"budget tokens park: a run that has used its token budget parks at the next step boundary with one builder session"},{"rule":"A run past its time budget parks at the next step boundary, after the session that ran has ended.","test":"budget time park: a run past its time budget parks at the next step boundary after the running session ends"},{"rule":"The park question of a budget names the budget spent, the minutes and tokens against both budgets, the tokens and sessions per role and each failed step with its count, and the fixed recommendation names the failed steps.","test":"budget question: the park question names the budget, the use by role and each failed step with its count, and the fixed recommendation names the failed steps"},{"rule":"Time a run waits for a free seat does not count against its time budget.","test":"budget waits: time waited for a free seat does not count against the time budget"},{"rule":"A run under both budgets is carried as today, with no park.","test":"budget within: a run under both budgets is done as today with no park"},{"rule":"Without budget_ms and budget_tokens the config gives 9000000 and 16000000.","test":"budget defaults: without the two keys the config gives 9000000 ms and 16000000 tokens"},{"rule":"budget_ms and budget_tokens read from the config file, and a value that is not a whole number from 1 up is refused with a line that names its key.","test":"budget keys: budget_ms and budget_tokens read from the file, and a value that is not a whole number from 1 up is refused"}]},
+  {"id":"t1","checkpoint":"c1","title":"Give each run a budget in time and tokens, and park at the next step boundary when it is spent","owns":["src/run.ts","test/run.test.ts","src/budget.ts","test/budget.test.ts","src/config.ts","test/config.test.ts"],"waits":[],"why":"","rules":[{"rule":"A run that has used its token budget parks at the next step boundary, before any further session starts.","test":"budget tokens park: a run that has used its token budget parks at the next step boundary with one builder session"},{"rule":"A run past its time budget parks at the next step boundary, after the session that ran has ended.","test":"budget time park: a run past its time budget parks at the next step boundary after the running session ends"},{"rule":"The park question of a budget names the budget spent, the minutes and tokens against both budgets, the tokens and sessions per role and each failed step with its count, and the fixed recommendation names the failed steps.","test":"budget question: the park question names the budget, the use by role and each failed step with its count, and the fixed recommendation names the failed steps"},{"rule":"Time a run waits for a free seat before a move does not count against its time budget.","test":"budget waits: time waited for a free seat does not count against the time budget"},{"rule":"Time a re-plan waits for a free lead seat does not count against the time budget.","test":"budget replan waits: time a re-plan waits for a free seat does not count against the time budget"},{"rule":"A run under both budgets is carried as today, with no park.","test":"budget within: a run under both budgets is done as today with no park"},{"rule":"A budget spent during the commit move of the last checkpoint leaves the run done, because the check runs before each move and never after a commit.","test":"budget last commit: a budget spent during the commit of the last checkpoint leaves the run done"},{"rule":"A budget spent before the commit move parks that checkpoint before it commits.","test":"budget before commit: a budget spent before the commit move parks the checkpoint before it commits"},{"rule":"runSpend gives a failed builder session the label checkpoint build task, a failed lead session with a checkpoint the label checkpoint re-plan, a review line the label checkpoint review and a failed or timed out step line the label checkpoint step, counting outcomes error and timeout as failed, with one record per label in the order first seen and its count.","test":"budget labels: runSpend labels failed builders, re-plan leads, reviews and steps, counts error and timeout, and keeps the order first seen"},{"rule":"runSpend reads only the lines of its plan from since on, sums the tokens of their sessions per role, and counts as time the span from since to now less the time waited, never below zero.","test":"budget filter: runSpend reads only the lines of its plan from since on and leaves the time waited out"},{"rule":"failedText writes a step that failed once as 1 time and gives none with no failed step, and the park question writes no session for a run with no session.","test":"budget wording: one failure reads 1 time, no failed step reads none, and no session reads no session"},{"rule":"With no failed step the fixed recommendation says that the work is larger than the budget and names splitting the goal or raising budget_ms or budget_tokens.","test":"budget advice none: with no failed step the fixed recommendation says to split the goal or raise the budget"},{"rule":"spentBudget gives time when both budgets are spent, token when only the tokens are, and null when neither is.","test":"budget order: spentBudget names time when both budgets are spent, token when only tokens are, and null under both"},{"rule":"Without budget_ms and budget_tokens the config gives 9000000 and 16000000.","test":"budget defaults: without the two keys the config gives 9000000 ms and 16000000 tokens"},{"rule":"budget_ms and budget_tokens read from the config file, and a value that is not a whole number from 1 up to 2147483647 for budget_ms or up to 9007199254740991 for budget_tokens is refused with a line that names its key.","test":"budget keys: the two budget keys read from the file, and a value that is not a whole number from 1 up to its bound is refused"}]},
   {"id":"t2","checkpoint":"c1","title":"Count the budget from the start of the carry, and leave out the carry's seat waits","owns":["src/cmd/start.ts","test/queue.test.ts"],"waits":["t1"],"why":"Its queue test needs the budget park of t1 in runPlan and the since and waited options of RunOpts.","rules":[{"rule":"The budget of a run counts from the start of its carry, so the time the planner of a goal takes counts too, and the queue then carries the next plan.","test":"budget from the queue line: the time the planner takes counts against the time budget, the plan parks before its first build, and the next plan ships"},{"rule":"Time the carry waits for a free seat does not count against the time budget.","test":"budget carry waits: time the carry waits for a free seat before the plan is written does not count against the time budget"}]},
-  {"id":"t3","checkpoint":"c2","title":"Let one lead session write the recommendation of a budget park","owns":["src/run.ts","test/run.test.ts","src/budget.ts"],"waits":[],"why":"","rules":[{"rule":"At a budget park one lead session gets a brief with the plan, the park question and the notes of what failed as fenced data, and its reply, without its principles block and with its white space made single spaces, is the recommendation.","test":"budget lead: at a budget park one lead writes the recommendation from the question and the failed steps"},{"rule":"When that lead session ends not ok, limited or with an empty reply, the recommendation is the fixed text that names the failed steps, and no second lead session starts.","test":"budget lead fails: a lead that fails, is limited or replies empty leaves the fixed recommendation and is not started again"},{"rule":"When no seat is free for the lead, the park waits for none: no lead session starts and the recommendation is the fixed text.","test":"budget lead no seat: with no free seat the park starts no lead and does not wait"}]}
+  {"id":"t3","checkpoint":"c2","title":"Let one lead session write the recommendation of a budget park","owns":["src/run.ts","test/run.test.ts","src/budget.ts","test/budget.test.ts"],"waits":[],"why":"","rules":[{"rule":"At a budget park one lead session gets the budget brief, and its reply, without its principles block and with every run of white space made one space, is the recommendation.","test":"budget lead: at a budget park one lead writes the recommendation from the question and the failed steps"},{"rule":"The budget brief holds the plan, the park question and the notes of what failed, each fenced as data under its own heading, and names the checkpoint in its closing instruction.","test":"budget brief: the brief holds the plan, the park question and the notes each fenced as data and names the checkpoint"},{"rule":"When that lead session ends not ok, limited or with an empty reply, the recommendation is the fixed text that names the failed steps, and no second lead session starts.","test":"budget lead fails: a lead that fails, is limited or replies empty leaves the fixed recommendation and is not started again"},{"rule":"When no seat is free for the lead, the park waits for none: no lead session starts and the recommendation is the fixed text.","test":"budget lead no seat: with no free seat the park starts no lead and does not wait"}]}
 ]
 ```
 
@@ -110,7 +111,29 @@ New `src/budget.ts`. It is pure and imports only types from `./ledger.ts`:
     - `step = await budgetPark(cp, tasks.map((t) => t.id), spend, over);`
     - `break;`
   - The existing `if (step !== 'restart') return step;` then returns the park.
-- A checkpoint that commits and leaves no open checkpoint still returns `done`, because the check runs before each move, not after the last.
+- The check runs before each move and never after one. A `commit` move returns `restart`, so when it was the last open checkpoint the run returns `done` with no check in between: a budget spent during that commit leaves the run `done`. A budget spent at any point before the `commit` move, the `use` move included, is seen by the check before `commit`, so that checkpoint parks, uncommitted, like any other park.
+
+Tests in `test/budget.test.ts`, a new file, with the exact names from `rules`. They call the functions of `src/budget.ts` on entry lists built in the test, typed as `Entry` from `../src/ledger.ts`. Sessions of a test use `in: 10, out: 5, cache_read: 2, cache_write: 1`, so each counts 18 tokens.
+
+- `budget labels`: plan `p`, `since` 0. The entries, in this order:
+  - a builder session of `c1` task `t1` with outcome `error`, and one with outcome `timeout`;
+  - a lead session of `c1` with outcome `error`, and a lead session with checkpoint `''` and outcome `error`;
+  - a `review` line of `c1`;
+  - a `step` line of `c1` step `use` with outcome `failed`, one of step `prove` with outcome `timeout`, and one of step `use` with outcome `ok`;
+  - a reviewer session of `c1` with outcome `ok`.
+  - `failed` is exactly `[{ step: 'c1 build t1', count: 2 }, { step: 'c1 re-plan', count: 1 }, { step: 'c1 review', count: 1 }, { step: 'c1 use', count: 1 }, { step: 'c1 prove', count: 1 }]`.
+  - `roles` is exactly `[{ role: 'builder', tokens: 36, sessions: 2 }, { role: 'lead', tokens: 36, sessions: 2 }, { role: 'reviewer', tokens: 18, sessions: 1 }]`, and `tokens` is 90.
+- `budget filter`: plan `p`, `since` 1000. A builder session of plan `p` at 999, one of plan `q` at 2000, and one of plan `p` at 1000, each with outcome `error`.
+  - With `now` 5000 and `waited` 1000, `ms` is 3000, `tokens` is 18, and `failed` has one record with count 1.
+  - With `now` 1500 and `waited` 1000, `ms` is 0.
+- `budget wording`:
+  - `failedText` of a spend with one record `{ step: 'c1 use', count: 1 }` is `c1 use 1 time`, and with no record it is `none`.
+  - `budgetQuestion('p', 'c1', spend, { budget_ms: 60000, budget_tokens: 10 }, 'time')` of a spend with `ms` 60000, `tokens` 0, no role and no failed step is exactly `Plan p used its time budget at checkpoint c1: 1 of 1 minutes and 0 of 10 tokens since its queue line. Used by: no session. Failed steps: none. What should change?`.
+- `budget advice none`: `fixedAdvice('c1', spend)` of a spend with no failed step is exactly the `No step failed, ...` text above.
+- `budget order`: with limits `{ budget_ms: 100, budget_tokens: 10 }`:
+  - `ms` 100 and `tokens` 10 give `'time'`;
+  - `ms` 99 and `tokens` 10 give `'token'`;
+  - `ms` 99 and `tokens` 9 give `null`.
 
 Tests at the end of `test/run.test.ts`, with the exact names from `rules`. In every one of them the fake `start` answers a lead with `reply('lead down', { ok: false })`, so that they still hold after c2.
 
@@ -130,7 +153,16 @@ Tests at the end of `test/run.test.ts`, with the exact names from `rules`. In ev
 - `budget waits`: `ONE_CP`, `ONE_LEVEL`, every session `normal`, and a fake clock as above with `sleep: async (ms) => { clock += ms; }`. Config `{ ...ladderCfg(ONE_LEVEL), budget_ms: 1800000 }`.
   - Before the run, append `{ kind: 'limit', at: clock, seat: 'a', until: clock + 3600000 }` to `ledgerFile(root)`.
   - The result is `{ state: 'done' }`, and `clock` moved on by at least 3600000.
+- `budget replan waits`: `ONE_CP`, config `{ ...ladderCfg(ONE_LEVEL), budget_ms: 1800000 }`, and a fake clock with `now` and `sleep` as in `budget waits`.
+  - The builder's first call appends `{ kind: 'limit', at: clock, seat: 'a', until: clock + 3600000 }` to `ledgerFile(root)` and returns `reply('boom', { ok: false })`. Every later builder call returns `reply('boom', { ok: false })`.
+  - The failure at the top of the ladder starts a re-plan, whose lead seat is at its limit, so the wait happens in `replan`. The lead that follows fails, and a second re-plan comes, then the park of the re-plan cap.
+  - The result is `parked`, its question does not hold `budget`, there are exactly two lead calls, and `clock` moved on by at least 3600000.
+  - When the seat wait of `replan` counted, the check before the second re-plan would park with a question that holds `time budget`.
 - `budget within`: `ONE_CP`, every session `normal`, config `{ ...ladderCfg(TWO_LEVELS), budget_tokens: 100000, budget_ms: 3600000 }`, and a `log` that collects its lines. The result is `{ state: 'done' }`, and no log line holds `budget`.
+- `budget last commit`: `ONE_CP`, every session `normal`, config `{ ...ladderCfg(TWO_LEVELS), budget_ms: 1800000 }`, a fake clock with `now: () => clock`, and a `log` that collects its lines and adds 3600000 to `clock` on the line that starts with `c1 commit`.
+  - The result is `{ state: 'done' }`, and no log line holds `budget`.
+- `budget before commit`: the same, but the `log` adds 3600000 to `clock` on the line that starts with `c1 use`.
+  - The result is `parked` with checkpoint `c1`, its question holds `time budget`, and no log line starts with `c1 commit`.
 
 Tests in `test/config.test.ts`, with the exact names from `rules`:
 
@@ -138,6 +170,7 @@ Tests in `test/config.test.ts`, with the exact names from `rules`:
 - `budget keys`:
   - `{"budget_ms": 60000, "budget_tokens": 5}` gives those values and no error.
   - `0`, `1.5` and `"x"` for each key give a null config and an error that starts with the key's name.
+  - `2147483648` for `budget_ms` and `9007199254740992` for `budget_tokens` each give a null config and an error that starts with the key's name.
 
 Change no other test, except as the work rules above allow.
 
@@ -195,11 +228,18 @@ Cause: after c1, a budget park carries a fixed recommendation. The goal asks for
 - When the outcome is `ok`, `const text = withoutPrinciples(r.text).replace(/\s+/g, ' ').trim();`. Import `withoutPrinciples` from `./principles.ts`. The recommendation is `text` when it is not empty. The criteria `budget-lead` and `budget-lead-fails` change that choice.
 - In every other case the recommendation is `fixed`. No second lead session starts, also after `limited`.
 
+Test at the end of `test/budget.test.ts`, with the exact name from `rules`:
+
+- `budget brief`: `budgetBrief('PLAN TEXT', 'THE QUESTION', 't1:\nTHE NOTE', 'c7')`, with `fence` imported from `../src/brief.ts`.
+  - It starts with `# Budget brief\n\n` and ends with exactly one line break.
+  - It holds `## Plan\n\n${fence('PLAN TEXT')}`, `## The park question\n\n${fence('THE QUESTION')}` and `## What failed\n\n${fence('t1:\nTHE NOTE')}`, in that order.
+  - It holds `parks at checkpoint c7` and `re-plans checkpoint c7`.
+
 Tests at the end of `test/run.test.ts`, with the exact names from `rules`. Use the setup of `budget question` from t1: `ONE_CP`, `budget_tokens: 36`, and a builder that always fails.
 
 - `budget lead`:
-  - The lead replies `reply('Split t1 into two tasks.\n\n```principles\n[{"name":"prove-it-works","change":"x"}]\n```')`. Build the fence from `FENCE`.
-  - The result is `parked`, and its recommendation is `Split t1 into two tasks.`.
+  - The lead replies `reply('Split t1\ninto   two\ttasks.\n\n```principles\n[{"name":"prove-it-works","change":"x"}]\n```')`. Build the fence from `FENCE`.
+  - The result is `parked`, and its recommendation is exactly `Split t1 into two tasks.`.
   - There is one lead call. Its prompt holds `# Budget brief` and `c1 build t1 2 times`, and does not start with the lead skill's text.
 - `budget lead fails`: three runs, one each with a lead that returns `reply('', { ok: false })`, `reply('', { limited: true })` and `reply('   ')`. In each:
   - The result is `parked`.
@@ -210,7 +250,7 @@ Tests at the end of `test/run.test.ts`, with the exact names from `rules`. Use t
   - The builder's first call appends `{ kind: 'limit', at: Date.now(), seat: 'a', until: Date.now() + 3600000 }` to `ledgerFile(root)` and returns `reply('boom', { ok: false })`.
   - The result is `parked`, there is no lead call and no `sleep` call, and the recommendation starts with `Re-plan checkpoint c1 so that these steps pass:`.
 
-Leave the tests that t1 added unchanged. Change no other test, except as the work rules above allow.
+Leave the tests that t1 added unchanged, in `test/run.test.ts` and in `test/budget.test.ts`. Change no other test, except as the work rules above allow.
 
 ## Checkpoints
 
@@ -224,9 +264,9 @@ Leave the tests that t1 added unchanged. Change no other test, except as the wor
 ## How it runs
 
 1. c1 has two tasks:
-   - t1 builds the budget: the config keys, `src/budget.ts` and the check in `runPlan`.
+   - t1 builds the budget: the config keys, `src/budget.ts` with its unit tests in `test/budget.test.ts`, and the check in `runPlan`.
    - t2 waits for t1, because its queue tests need the budget park and the `since` and `waited` options of `runPlan`. It starts the count in `carry`.
-2. c2 has one task, t3, which runs after c1 is done. It owns `src/run.ts`, `test/run.test.ts` and `src/budget.ts` in its own checkpoint.
+2. c2 has one task, t3, which runs after c1 is done. It owns `src/run.ts`, `test/run.test.ts`, `src/budget.ts` and `test/budget.test.ts` in its own checkpoint.
 3. No step needs the human.
 
 The use commands. `selfwind run` has no fake adapter, so the command line cannot show a budget park without real sessions. The tests show the park through `runPlan` and `queueAll`, with sessions that reply from a list. Each use command runs Selfwind through its real entry point, `bin/selfwind.ts demo --adapter fake`, in a temp folder with a home of its own. That shows that a run within its budget is carried as today. It expects exit code 0, the line `done 0001-add`, no line with `budget` and, in c2, no park. It removes the temp folder, and its child process has a time limit.
@@ -236,7 +276,7 @@ Decisions:
 - **The keys.** `budget_ms` follows `window_ms` and the deadlines, which are all in milliseconds. `budget_tokens` counts tokens the way the ledger summary does: `in + out + cache_read + cache_write`. With the defaults, none of the 58 shipped runs of 2026-12-01 to 2026-12-05 would have been cut.
 - **Where the count starts.** At the start of `carry`, which the queue calls right after its queue line. So `selfwind start` and every other caller of `carry` count the same way, and `runPlan` called alone counts from its own start.
 - **Seat waits do not count.** Waiting for a seat at its limit is the same for every plan. Parking the plan frees nothing, and it asks the owner a question no answer fixes, against rule 18. The waits of the carry and the run are left out of the time. The tokens of every session still count.
-- **The step boundary** is the point before each move of `runPlan`. A session, or a group of builders started together, always ends before the check. Align, the plan review and the ship are left alone.
+- **The step boundary** is the point before each move of `runPlan`. A session, or a group of builders started together, always ends before the check. Align, the plan review and the ship are left alone. A budget spent before the commit move parks the checkpoint uncommitted. A budget spent during the commit of the last checkpoint leaves the run done, since no move follows it.
 - **The park is a normal park.** It is a `park-<checkpoint>` question, which `carry` writes and the queue passes by. The owner's answer goes to the next run as a re-plan of that checkpoint, with a fresh budget. That is the one-click path.
 - **The re-plan cap is already there.** `nextMove` gives a checkpoint at most two re-plans in one run: one after a failed use step or at the top of the ladder, and one more with the advice of plan 0087. The next failure parks to the owner. `replans` also counts a re-plan after an owner's answer or reply, so self re-plans are never more than two. No task changes it.
 - **The cap park keeps its text.** Only the budget park gets the new question and the lead's recommendation.
@@ -267,7 +307,7 @@ The reviewer gets the records and the diff, and answers:
 
 - Does each test really test its claim, and does each pin match its intent and change behaviour?
 - Does each pinned text under Read first still stand exactly once in its file?
-- Does `runPlan` check the budget before every move and never while a session runs? Does a checkpoint that commits as the last one still end `done`?
+- Does `runPlan` check the budget before every move and never while a session runs? Does a budget spent during the commit of the last checkpoint still end `done`, and does one spent before the commit move park that checkpoint?
 - Does `runSpend` read only the lines of this plan from `since` on, count tokens as `in + out + cache_read + cache_write`, and label each failed step as the task says?
 - Are seat waits left out of the time, in `runPlan` (`wait-until` and the seat wait of `replan`) and in `carry` (through its wrapped `d.sleep`)?
 - Does `carry` start the count right after `resolveDeps`, and pass `since` and `waited` to `runPlan`?
