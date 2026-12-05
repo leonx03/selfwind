@@ -14,7 +14,7 @@ import { append, ledgerFile, read } from '../src/ledger.ts';
 import type { Entry, Regrade, Session } from '../src/ledger.ts';
 import { openQuestions } from '../src/align.ts';
 import { writeRepos } from '../src/repos.ts';
-import { readReplies, writeReplies } from '../src/replies.ts';
+import { readReplies, repliesFile, writeReplies } from '../src/replies.ts';
 import { loadPlan } from '../src/plan.ts';
 import type { Start } from '../src/run.ts';
 import type { Seat } from '../src/seats.ts';
@@ -2254,12 +2254,17 @@ test('close goal commit: the closed file and the priority file are committed as 
   const s = settings();
   await withRepo({ ...s.files, 'test/x.test.ts': `test('${FLAKY_TEST}', () => {});\n` }, async (root) => {
     const { plan, fix } = await fixedFlakyGoal(root, 6000);
+    const answered = { id: 'q0', question: 'Which?', recommendation: 'A', answer: 'A', asked_at: 1, answered_at: 2 };
+    writeFileSync(join(root, questionsFile(plan)), JSON.stringify([answered]));
+    writeReplies(root, plan, [{ text: 'a note', at: 3 }]);
     const h = harness([json({ close: fix })]);
     await carry({ root, planId: plan, ...depsOf(h, s.config, []) });
     assert.equal(subject(root), `selfwind: close ${plan}`);
     const files = git(root, ['show', '--name-only', '--format=', 'HEAD']).split('\n').map((p) => p.trim());
     assert.ok(files.includes(`plans/${plan}.closed.json`), files.join('\n'));
     assert.ok(files.includes(`plans/${plan}.priority`), files.join('\n'));
+    assert.ok(files.includes(questionsFile(plan)), files.join('\n'));
+    assert.ok(files.includes(repliesFile(plan)), files.join('\n'));
   });
 });
 
