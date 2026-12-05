@@ -22,6 +22,7 @@ import { markRepliesUsed, readReplies, repliesFile, unusedReplies, writeReplies 
 import { git } from '../tree.ts';
 import { copyImages, withImages } from '../attachments.ts';
 import { shipPlan } from './ship.ts';
+import { fixSuite } from '../shipfix.ts';
 
 export const summary = 'start "<goal>": write a goal down for the queue';
 
@@ -224,17 +225,28 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string)
   const planFile = `plans/${planId}.md`;
   const given = approvals(readQuestions(root, planId));
   const approved = given.map((a) => a.gate);
-  const seen = { shipped: false, requeued: false, question: null as string | null, recommendation: null as string | null };
+  const seen = { shipped: false, requeued: false, question: null as string | null, recommendation: null as string | null, red: null as string | null };
   const prefix = `parked ${planId}: `;
   const requeuedPrefix = `requeued ${planId}: `;
+  const redLine = `red ${planId}: the suite fails on selfwind/${planId}`;
+  let redNext = false;
   const out = (line: string): void => {
     d.log(line);
+    if (redNext) {
+      seen.red = line;
+      redNext = false;
+    }
+    if (line === redLine) redNext = true;
     if (line.startsWith('shipped ')) seen.shipped = true;
     else if (line.startsWith(requeuedPrefix)) seen.requeued = true;
     else if (line.startsWith(prefix)) seen.question = line.slice(prefix.length);
     else if (line.startsWith('recommendation: ')) seen.recommendation = line.slice('recommendation: '.length);
   };
-  const code = await shipPlan({ root, planFile, approved, out });
+  let code = await shipPlan({ root, planFile, approved, out });
+  if (code !== 0 && seen.red !== null) {
+    const fix = await fixSuite({ log: d.log, root, planId, output: seen.red, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep });
+    if (fix.state === 'fixed') code = await shipPlan({ root, planFile, approved, out });
+  }
   const spent = seen.shipped ? given.map((a) => a.id) : [];
   if (spent.length > 0) writeQuestions(root, planId, markUsed(readQuestions(root, planId), spent, d.now()));
   if (code === 0) {
