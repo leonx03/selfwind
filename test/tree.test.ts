@@ -307,7 +307,7 @@ test('main conflict: a conflict is aborted and names the files', () => repo((roo
   assert.match(readFileSync(join(work, 'shared.txt'), 'utf8'), /<<<<<<</);
 }));
 
-test('merge refused: a merge git refuses without a conflict throws git message', () => repo((root) => {
+test("merge refused: a merge git refuses without a conflict throws git's message", () => repo((root) => {
   const work = ensureWork(root, 'p1');
   addCommit(root, 'new.txt', 'main\n');
   writeFileSync(join(work, 'new.txt'), 'other\n');
