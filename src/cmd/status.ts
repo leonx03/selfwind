@@ -3,7 +3,7 @@ import { statusOf } from '../status.ts';
 import { gather, overviewLines } from '../overview.ts';
 import { markOf, markText } from '../priority.ts';
 import { readReplies, repliesNote } from '../replies.ts';
-import { ledgerFile, read } from '../ledger.ts';
+import { ledgerFile, read, regradeTally } from '../ledger.ts';
 import { readRepos } from '../repos.ts';
 import { touchLines } from '../touches.ts';
 
@@ -38,6 +38,11 @@ export async function main(args: string[]): Promise<number> {
     }
     const touches = touchLines(read(ledgerFile(process.cwd())), Date.now());
     if (touches.length > 0) lines.push('', ...touches);
+    const tally = regradeTally(read(ledgerFile(process.cwd())));
+    if (tally.passed + tally.failed > 0) {
+      const stop = tally.stopped ? ', short route step up stopped' : '';
+      lines.push('', `regrades: ${tally.passed} passed, ${tally.failed} failed${stop}`);
+    }
     process.stdout.write(`${lines.join('\n')}\n`);
     return 0;
   } catch (e) {

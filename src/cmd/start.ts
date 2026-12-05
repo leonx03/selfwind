@@ -24,6 +24,7 @@ import { markRepliesUsed, readReplies, repliesFile, unusedReplies, writeReplies 
 import { git } from '../tree.ts';
 import { copyImages, withImages } from '../attachments.ts';
 import { shipPlan } from './ship.ts';
+import { regradePlan } from '../regrade.ts';
 import { fixSuite } from '../shipfix.ts';
 
 export const summary = 'start "<goal>": write a goal down for the queue';
@@ -339,7 +340,18 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   askPlanActions(root, planId, d.now());
   const waiting = openQuestions(readQuestions(root, planId));
   if (waiting.length > 0) return parkedState(root, planId, d.log);
-  return shipIt(root, planId, d, ledger);
+  const shipped = await shipIt(root, planId, d, ledger);
+  if (shipped.state === 'shipped') {
+    try {
+      await regradePlan({
+        root, planId, start: d.start, seats: d.seats, config: d.config, now: d.now,
+        log: d.log,
+      });
+    } catch (e) {
+      d.log(`regrade ${planId}: ${(e as Error).message}`);
+    }
+  }
+  return shipped;
 }
 
 // Writes the goal down and starts nothing: the queue carries the plan on.

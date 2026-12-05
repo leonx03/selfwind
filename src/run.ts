@@ -10,7 +10,7 @@ import { builderBrief, fence, reviewerBrief } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
-import { append, ledgerFile, modelTime, proveOutcome, read, stepOutcome, summary as ledgerSummary } from './ledger.ts';
+import { append, ledgerFile, modelTime, proveOutcome, read, regradeTally, stepOutcome, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
@@ -521,9 +521,10 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     currentCp = cp.id;
     let short = currentRoute(read(ledger), planId) === 'short';
     const first = short ? Math.min(1, builders.length - 1) : 0;
-    if (short) log(`short route ${cp.id}: builders start on level ${first}`);
+    const from = first > 0 && regradeTally(read(ledger)).stopped ? 0 : first;
+    if (short) log(`short route ${cp.id}: builders start on level ${from}`);
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
-    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0, first);
+    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0, from);
     // The replies unread at the start of this checkpoint. Only the first `all.length` replies are marked read after the lead saw them.
     const all = readReplies(root, planId);
     const waiting = unusedReplies(all);
