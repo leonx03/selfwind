@@ -1872,6 +1872,8 @@ test('budget question: the park question names the budget, the use by role and e
     assert.equal(r.state, 'parked');
     if (r.state !== 'parked') return;
     assert.equal(calls.filter((c) => c.role === 'builder').length, 2);
+    assert.match(r.question, /used its token budget at checkpoint c1/);
+    assert.match(r.question, /of 150 minutes/);
     assert.match(r.question, /36 of 36 tokens/);
     assert.match(r.question, /builder 36 tokens in 2 sessions/);
     assert.match(r.question, /Failed steps: c1 build t1 2 times/);
