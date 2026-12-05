@@ -14,6 +14,7 @@ export interface Asked { id: string; question: string; recommendation: string; a
 export type Reply =
   | { kind: 'questions'; questions: Asked[] }
   | { kind: 'plan'; text: string }
+  | { kind: 'close'; commit: string }
   | { kind: 'refused'; errors: string[] };
 
 const ID = /^[a-z0-9][a-z0-9.-]*$/;
@@ -244,10 +245,42 @@ function checkRound(items: unknown[]): { questions: Asked[] } | { errors: string
   return errors.length > 0 ? { errors } : { questions };
 }
 
+export const CLOSE_ERROR = 'a close is {"close": "<hash>"} with the hash of the commit on main that fixed the test: 7 to 40 hex characters and no other field';
+
+// The JSON value of the text: bare, or in one fenced block. undefined when there is none.
+function jsonValue(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Not bare JSON; try one fenced block below.
+  }
+  const lines = text.split('\n');
+  if (lines.length < 3) return undefined;
+  if (!/^```[^\s`]*\s*$/.test(lines[0])) return undefined;
+  if (lines[lines.length - 1].trimEnd() !== '```') return undefined;
+  try {
+    return JSON.parse(lines.slice(1, -1).join('\n'));
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseClose(text: string): Reply | null {
+  const data = jsonValue(text);
+  if (!isObj(data) || !('close' in data)) return null;
+  const hash = data.close;
+  if (Object.keys(data).length === 1 && isStr(hash) && /^[0-9a-f]{7,40}$/i.test(hash)) {
+    return { kind: 'close', commit: hash };
+  }
+  return { kind: 'refused', errors: [CLOSE_ERROR] };
+}
+
 export function readReply(reply: string, answered: boolean): Reply {
   try {
     if (!isStr(reply)) return { kind: 'refused', errors: [NEITHER] };
     const text = withoutPrinciples(reply.replace(/\r\n/g, '\n')).trim();
+    const close = parseClose(text);
+    if (close !== null) return close;
     const list = parseList(text);
     if (list !== null) {
       if (answered) return { kind: 'refused', errors: ['the one round of questions is used: reply with the plan'] };

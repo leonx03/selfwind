@@ -28,6 +28,16 @@ If you ask, the reply is the list and nothing else:
 [{"id": "q1", "question": "Keep the old flag or remove it?", "recommendation": "Remove it; no caller reads it."}]
 ```
 
+## Reply with a close
+
+Selfwind files a goal that starts with "Bug: flaky test" from flaky runs in its ledger. When you cannot make such a bug show in a test because a commit on main already fixed it, reply with a close instead of a question, also when your one round of questions is used. The reply is one object and nothing else. It names the commit that brought the fix to main: the merge commit of the ship when a plan shipped the fix.
+
+```json
+{"close": "0123abc"}
+```
+
+Selfwind closes the goal only when that commit is on main, changed the file of the test or a file that it imports by a relative path, and no flaky run of the test in the ledger is newer than it. When it refuses the close, the reason comes back to you: then ask your one question, or reply with the plan when the round is used.
+
 ## Reply with the plan
 
 Otherwise the reply is the text of one plan file and nothing else, from its `# ` title line on, with no code fence around it. The plan has seven sections, each a `## ` heading, in this order: Goal, Read first, Tasks, Checkpoints, How it runs, The proof, Review and hand over.

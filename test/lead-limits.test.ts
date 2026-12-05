@@ -106,3 +106,23 @@ test('lead rules: the lead skill names the field rules of a task, its record of 
     assert.equal(lines.filter((l) => l === line).length, 1, `the line stands in the file exactly once: ${line}`);
   }
 });
+
+test('lead close: the lead skill says when and how to reply with a close', () => {
+  const lines = skill.replace(/\r\n/g, '\n').split('\n');
+  const heading = '## Reply with a close';
+  const first = 'Selfwind files a goal that starts with "Bug: flaky test" from flaky runs in its ledger. When you cannot make such a bug show in a test because a commit on main already fixed it, reply with a close instead of a question, also when your one round of questions is used. The reply is one object and nothing else. It names the commit that brought the fix to main: the merge commit of the ship when a plan shipped the fix.';
+  const example = '{"close": "0123abc"}';
+  const second = 'Selfwind closes the goal only when that commit is on main, changed the file of the test or a file that it imports by a relative path, and no flaky run of the test in the ledger is newer than it. When it refuses the close, the reason comes back to you: then ask your one question, or reply with the plan when the round is used.';
+  for (const line of [heading, first, example, second]) {
+    assert.equal(lines.filter((l) => l === line).length, 1, `the line stands in the file exactly once: ${line}`);
+  }
+  const at = lines.indexOf(heading);
+  const questions = lines.indexOf('## Reply with questions');
+  const plan = lines.findIndex((l, i) => i > at && l.startsWith('## '));
+  assert.ok(questions >= 0 && questions < at, 'the heading stands after ## Reply with questions');
+  assert.equal(lines[plan], '## Reply with the plan', 'the next section is ## Reply with the plan');
+  const i1 = lines.indexOf(first);
+  const i2 = lines.indexOf(example);
+  const i3 = lines.indexOf(second);
+  assert.ok(at < i1 && i1 < i2 && i2 < i3 && i3 < plan, 'the two paragraphs and the example stand in order between the headings');
+});
