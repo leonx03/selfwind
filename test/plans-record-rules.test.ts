@@ -105,3 +105,24 @@ test('record check not at end', () => {
 test('record check no entries', () => {
   assert.deepEqual(check([], { '0007-loose.md': '# loose' }), []);
 });
+
+test('record check replacing plan owns no task for the file', () => {
+  const extra = { '0002-new.md': planText([crit('n', 'c.txt', 'x')], [{ ...TASK, owns: ['c.txt'] }]) };
+  const errors = check([ENTRY], extra);
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
+});
+
+test('record check short id that matches no plan file or two plan files', () => {
+  for (const id of ['0009', '000']) {
+    const errors = check([`- a, replaced by ${id}: nothing.`]);
+    assert.equal(errors.length, 1, id);
+    assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
+  }
+});
+
+test('record check replacing plan does not read', () => {
+  const errors = check([ENTRY], { '0002-new.md': '# broken' });
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
+});
