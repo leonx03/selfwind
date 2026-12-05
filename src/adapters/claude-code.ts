@@ -286,7 +286,8 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
     ];
 
     try {
-      const env = cleanEnv(opts.parentEnv ?? process.env, opts.seat.dir ? { CLAUDE_CONFIG_DIR: opts.seat.dir } : {});
+      // Auto memory would be state outside the plan, git and the board, so every session switches it off.
+      const env = cleanEnv(opts.parentEnv ?? process.env, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', ...(opts.seat.dir ? { CLAUDE_CONFIG_DIR: opts.seat.dir } : {}) });
       child = spawn(cmd, args, {
         cwd: opts.cwd,
         env,
