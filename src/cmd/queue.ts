@@ -8,6 +8,7 @@ import { claim, endpointName, knock } from '../endpoint.ts';
 import type { Held } from '../endpoint.ts';
 import { learnTouches } from '../learn.ts';
 import { statusOf } from '../status.ts';
+import { proposeRemovals } from '../unused.ts';
 import { describeStop, stopLogFile } from '../stop.ts';
 import { carry } from './start.ts';
 import type { CarryResult, Deps } from './start.ts';
@@ -41,6 +42,7 @@ export async function queueAll(opts: { root: string; max?: number; learn?: boole
   const lines: QueueLine[] = [];
   if (opts.learn === true) await learnTouches({ ...opts, log: out });
   if (opts.learn === true) await learnMisses({ ...opts, log: out });
+  if (opts.learn === true) await proposeRemovals({ ...opts, log: out });
   for (;;) {
     if (opts.max !== undefined && lines.length >= opts.max) break;
     const next = statusOf(root).find((p) => (p.state === 'Ready' || p.state === 'Building') && !seen.has(p.id));
