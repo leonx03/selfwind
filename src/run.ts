@@ -27,7 +27,7 @@ import { scanDiff } from './scan.ts';
 import { limitLine, loadSeats, pickModel, readingFields, seatFile } from './seats.ts';
 import type { Seat, SeatEvent } from './seats.ts';
 import { BIN } from './self.ts';
-import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
+import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, restoreUnowned, stage } from './tree.ts';
 import { parseActions, parsePins, parseSkipped, parseVerdict } from './verdict.ts';
 
 export type Start = (opts: {
@@ -309,14 +309,19 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     }
   };
 
+  // The commit a checkpoint's changes start from: the commit of the checkpoint before it, or else the fork point from the root's HEAD.
+  const baseOf = (plan: Plan, cpId: string): string => {
+    const idx = plan.checkpoints.findIndex((c) => c.id === cpId);
+    const prev = idx > 0 ? plan.checkpoints[idx - 1] : undefined;
+    return prev?.commit ?? git(work, ['merge-base', 'HEAD', git(root, ['rev-parse', 'HEAD']).trim()]).trim();
+  };
+
   const reviewStep = async (level: number, deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     st.seatsFreeAt = null;
     const picked = pick(reviewers, level);
     if (!('seat' in picked)) { st.seatsFreeAt = picked.waitUntil; return; }
     const plan = loadCurrent();
-    const idx = plan.checkpoints.findIndex((c) => c.id === cp.id);
-    const prev = idx > 0 ? plan.checkpoints[idx - 1] : undefined;
-    const base = prev?.commit ?? git(work, ['merge-base', 'HEAD', git(root, ['rev-parse', 'HEAD']).trim()]).trim();
+    const base = baseOf(plan, cp.id);
     const diff = git(work, [
       '-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv',
       base, 'HEAD', '--', '.', `:(exclude)${planFile}`,
@@ -450,8 +455,11 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         if (outcome === 'ok') {
           const accepted = acceptReplan(text, r.text);
           if ('text' in accepted) {
+            const base = baseOf(loadCurrent(), cp.id);
             resetWork(work);
             saveText(accepted.text);
+            const keep = [planFile, ...(loadPlan(accepted.text).plan?.tasks ?? []).flatMap((t) => t.owns)];
+            restoreUnowned(work, base, keep);
             stage(work, [planFile]);
             commit(work, `selfwind: ${planId} ${cp.id} re-plan`);
             notes.clear();

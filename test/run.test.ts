@@ -820,6 +820,53 @@ test('an accepted re-plan leaves no scratch behind when the checkpoint starts ag
   assert.equal(scratchAtRestart, false);
 });
 
+const RESTORE_NEXT: Spec = { cps: [{ id: 'c1' }], tasks: [{ id: 't2', cp: 'c1' }] };
+const LATER: Spec = { cps: [{ id: 'c1' }, { id: 'c2' }], tasks: [{ id: 't1', cp: 'c1' }, { id: 't2', cp: 'c1' }, { id: 't3', cp: 'c2' }] };
+const LATER_NEXT: Spec = { cps: [{ id: 'c1' }, { id: 'c2' }], tasks: [{ id: 't2', cp: 'c1' }, { id: 't1', cp: 'c2' }, { id: 't3', cp: 'c2' }] };
+
+// Runs a checkpoint whose first round builds the tasks of firstBuilds, fails its review on t1, and re-plans to next. Returns the re-plan commit.
+async function replanCommit(root: string, next: Spec, firstBuilds: Record<string, string>): Promise<string> {
+  let replanned = false;
+  const start = fakeStart([], (c) => {
+    const source = firstBuilds[c.task];
+    if (c.role === 'builder' && !replanned && source !== undefined) {
+      writeBuild(c.cwd, c.task, source);
+      return reply(pins(c.task));
+    }
+    if (c.role === 'reviewer' && !replanned) return reply(verdict(false, ['t1: wrong scope']));
+    if (c.role === 'lead') { replanned = true; return reply(planFor(next)); }
+    return normal(c);
+  });
+  const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+  assert.deepEqual(r, { state: 'done' });
+  const line = git(root, ['log', '--format=%H %s', 'selfwind/p1']).split('\n')
+    .find((l) => l.endsWith(' selfwind: p1 c1 re-plan'));
+  assert.ok(line, 'the re-plan commit is on the plan branch');
+  return line.split(' ')[0];
+}
+
+test('re-plan restore: a file that the first round changed and no task of the new plan owns has its content from the checkpoint start in the re-plan commit', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_TASKS), 'src/t1.js': moduleSource('t1', 0) }, async (root) => {
+    const sha = await replanCommit(root, RESTORE_NEXT, { t2: moduleSource('t2', 1, '// first round\n') });
+    assert.equal(git(root, ['show', `${sha}:src/t1.js`]), moduleSource('t1', 0));
+    assert.equal(exists(root, `${sha}:test/t1.test.js`), false);
+  });
+});
+
+test('re-plan keep: a file that the first round changed and a task of the new plan owns keeps its change in the re-plan commit', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_TASKS), 'src/t1.js': moduleSource('t1', 0) }, async (root) => {
+    const sha = await replanCommit(root, RESTORE_NEXT, { t2: moduleSource('t2', 1, '// first round\n') });
+    assert.ok(git(root, ['show', `${sha}:src/t2.js`]).includes('// first round'));
+  });
+});
+
+test('re-plan keep later: a file that the first round changed and a task of a later checkpoint of the new plan owns keeps its change in the re-plan commit', async () => {
+  await withRepo({ [PLAN]: planFor(LATER), 'src/t1.js': moduleSource('t1', 0) }, async (root) => {
+    const sha = await replanCommit(root, LATER_NEXT, { t1: moduleSource('t1', 1, '// first round\n') });
+    assert.ok(git(root, ['show', `${sha}:src/t1.js`]).includes('// first round'));
+  });
+});
+
 function firstLead(calls: Call[], plan: string): string {
   return calls.filter((x) => x.role === "lead").length === 1 ? plan : "no plan here";
 }
