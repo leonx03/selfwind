@@ -41,7 +41,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id":"c1","title":"The fix of plan 0062 holds on today's main","delivers":"A proof on today's main that a temp repo folder a process still holds is removed once that process ends, which closes this goal with no file changed; the real CLI still starts and reports an empty repo.","use":["node","-e","const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const bin=path.resolve('bin/selfwind.ts');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'selfwind-close-'));const env={...process.env,HOME:dir,USERPROFILE:dir};cp.spawnSync('git',['init','-q'],{cwd:dir,env:env,timeout:20000});const r=cp.spawnSync(process.execPath,[bin,'status'],{cwd:dir,env:env,encoding:'utf8',timeout:30000});fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200});const out=String(r.stdout).trim();console.log(out);if(r.status!==0||out!=='no plans'){console.error(r.status,r.error?String(r.error):'',r.stderr);process.exit(1);}"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The fix of plan 0062 holds on today's main","delivers":"A proof on today's main that a temp repo folder a process still holds is removed once that process ends, which closes this goal with no file changed; the real CLI still starts and reports an empty repo.","use":["node","-e","const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const bin=path.resolve('bin/selfwind.ts');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'selfwind-close-'));const env={...process.env,HOME:dir,USERPROFILE:dir};cp.spawnSync('git',['init','-q'],{cwd:dir,env:env,timeout:20000});const r=cp.spawnSync(process.execPath,[bin,'status'],{cwd:dir,env:env,encoding:'utf8',timeout:30000});fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200});const out=String(r.stdout).trim();console.log(out);if(r.status!==0||out!=='no plans'){console.error(r.status,r.error?String(r.error):'',r.stderr);process.exit(1);}"],"status":"done","commit":"3f83f1dd632133520ba75671adc1ab4613094496","evidence":"2026-12-05T19:06:25.969Z: 1 of 1 criteria proved. Tokens 100965, wall clock 65 s, human touches 1. Levels: t1 haiku/high, reviewer sonnet/medium."}
 ]
 ```
 
@@ -62,7 +62,7 @@ Decisions:
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"removeDir removes a repo folder that a process holds for 8 s once that process ends.","test":["node","--test","--test-name-pattern","remove dir held","test/daemon-cmd.test.ts"],"mutation":{"file":"test/fixtures/rm.ts","intent":"Set the default wait of removeDir back to 5000 ms.","find":"waitMs: number = 30000","replace":"waitMs: number = 5000"},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"removeDir removes a repo folder that a process holds for 8 s once that process ends.","test":["node","--test","--test-name-pattern","remove dir held","test/daemon-cmd.test.ts"],"mutation":{"file":"test/fixtures/rm.ts","intent":"Set the default wait of removeDir back to 5000 ms.","find":"waitMs: number = 30000","replace":"waitMs: number = 5000"},"status":"passed","evidence":"2026-12-05T19:06:09.562Z test 8316 ms, changed run exit 1"}
 ]
 ```
 
