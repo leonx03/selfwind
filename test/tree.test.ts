@@ -286,6 +286,7 @@ test('no empty merge: a branch already up to date gets no commit', () => repo((r
   assert.equal(mergeMain(root, 'p1').state, 'merged');
   const after = git(work, ['rev-parse', 'HEAD']).trim();
   assert.notEqual(after, tip);
+  assert.equal(git(work, ['rev-parse', 'HEAD^2']).trim(), git(root, ['rev-parse', 'HEAD']).trim());
   assert.deepEqual(mergeMain(root, 'p1'), { state: 'current' });
   assert.equal(git(work, ['rev-parse', 'HEAD']).trim(), after);
 }));
@@ -307,7 +308,7 @@ test('main conflict: a conflict is aborted and names the files', () => repo((roo
   assert.match(readFileSync(join(work, 'shared.txt'), 'utf8'), /<<<<<<</);
 }));
 
-test("merge refused: a merge git refuses without a conflict throws git's message", () => repo((root) => {
+test(`merge refused: a merge git refuses without a conflict throws git's message`, () => repo((root) => {
   const work = ensureWork(root, 'p1');
   addCommit(root, 'new.txt', 'main\n');
   writeFileSync(join(work, 'new.txt'), 'other\n');
