@@ -272,3 +272,27 @@ test('resolve brief: the brief names the files and its rules', () => {
     assert.ok(brief.includes(s), s);
   }
 });
+
+test('resolve commits: a resolve session that commits the merge itself parks, runs no suite and puts the branch back', async () => {
+  await repo('conflict', async (root, work) => {
+    const before = headOf(work);
+    const log: string[] = [];
+    const ran = join(root, '..', `ran-${basename(root)}-commits.txt`);
+    const start: Start = async (o) => {
+      writeFileSync(join(o.cwd, 'shared.txt'), 'resolved\n');
+      git(o.cwd, ['add', '--', 'shared.txt']);
+      git(o.cwd, ['commit', '-q', '--no-edit']);
+      return reply('');
+    };
+    try {
+      const r = await catchUp(opts(root, start, config(writeRan(ran)), log, clockAt()));
+      assert.equal(r.state, 'parked');
+      assert.match((r as { question: string }).question, /changed the merge itself/);
+      assert.equal(existsSync(ran), false);
+    } finally {
+      rmSync(ran, { force: true });
+    }
+    assert.equal(headOf(work), before);
+    assert.equal(git(work, ['status', '--porcelain']), '');
+  });
+});

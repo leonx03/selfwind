@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { modelsOf } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
@@ -106,6 +106,8 @@ export async function catchUp(opts: CatchUpOpts): Promise<CatchUpResult> {
   if (outcome !== 'ok') return park(`the session ended with ${outcome}`);
   const marked = files.find((f) => existsSync(join(work, f)) && hasMarkers(join(work, f)));
   if (marked !== undefined) return park(`conflict markers are left in ${marked}`);
+  const mergeHead = resolve(work, git(work, ['rev-parse', '--git-path', 'MERGE_HEAD']).trim());
+  if (git(work, ['rev-parse', 'HEAD']).trim() !== before || !existsSync(mergeHead)) return park('the session changed the merge itself');
 
   git(work, ['add', '--', ...files]);
   git(work, ['commit', '--no-edit']);

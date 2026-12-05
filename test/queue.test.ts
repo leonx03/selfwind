@@ -228,23 +228,24 @@ test('stop written: a plan that throws becomes a question with the message', asy
   });
 });
 
+// Moves main once from inside the work tree of a plan, as if another plan shipped while this one's suite ran.
+// carry merges main into the branch before the ship, so main has to move after that for heal to run.
+const MOVE_MAIN = "const pm = require('node:path'), fm = require('node:fs'), cm = require('node:child_process'); "
+  + "if (pm.basename(pm.dirname(process.cwd())) === 'work') { const r = pm.resolve(process.cwd(), '..', '..', '..'); "
+  + "if (!fm.existsSync(pm.join(r, 'main.txt'))) { fm.writeFileSync(pm.join(r, 'main.txt'), 'main\\n'); "
+  + "cm.execFileSync('git', ['add', '--', 'main.txt'], { cwd: r }); cm.execFileSync('git', ['commit', '-q', '-m', 'main', '--', 'main.txt'], { cwd: r }); } } ";
+
 test('once: a plan whose ship is reverted is not carried a second time', async () => {
   // The suite is green on the plan's branch, which has HEAD on a branch. On the detached check-out of
   // main that heal runs it in, it is red while the file of a is there, so the ship of a is reverted.
   const code = "const fs = require('node:fs'); let on = true; "
     + "try { require('node:child_process').execFileSync('git', ['symbolic-ref', '-q', 'HEAD'], { stdio: 'ignore' }); } catch { on = false; } "
     + "process.exit(!on && fs.existsSync('src/a1.js') ? 1 : 0)";
-  const s = settings({ suite: [process.execPath, '-e', code] });
+  const s = settings({ suite: [process.execPath, '-e', MOVE_MAIN + code] });
   await withRepo({ ...s.files, 'plans/a.md': planFor('a1'), 'plans/b.md': planFor('b1') }, async (root) => {
     // The revert of a requeues its goal, so a is Ready again with no question. Only the queue's memory
     // keeps it from a second round.
     const h = harness([], (c) => {
-      // main moves while a is built, so heal runs the suite on main instead of skipping it.
-      if (c.task === 'a1') {
-        writeFileSync(join(root, 'main.txt'), 'main\n');
-        git(root, ['add', '--', 'main.txt']);
-        git(root, ['commit', '-q', '-m', 'main', '--', 'main.txt']);
-      }
       if (c.task === 'b1') rmSync(join(root, questionsFile('a')), { force: true });
       return buildOk(c);
     });

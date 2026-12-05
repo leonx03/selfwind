@@ -1795,3 +1795,21 @@ test('re-plan after catch-up: a re-plan in a later checkpoint keeps the files th
     assert.equal(git(root, ['show', `${line.split(' ')[0]}:main.txt`]), 'main\n');
   });
 });
+
+test('re-plan restore after catch-up: a re-plan for an answer right after main was merged in still puts back a file no task of the new plan owns', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_TASKS), 'src/t1.js': moduleSource('t1', 0) }, async (root) => {
+    const work = ensureWork(root, 'p1');
+    writeFileSync(join(work, 'src/t1.js'), moduleSource('t1', 1, '// parked round\n'));
+    git(work, ['add', '--', 'src/t1.js']);
+    git(work, ['commit', '-q', '-m', 'parked round']);
+    mainCommit(root, 'main.txt', 'main\n');
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(RESTORE_NEXT))) : normal(c)));
+    await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER });
+    const line = git(root, ['log', '--format=%H %s', 'selfwind/p1']).split('\n').find((l) => l.endsWith(' selfwind: p1 c1 re-plan'));
+    assert.ok(line, 'the re-plan commit is on the plan branch');
+    const sha = line.split(' ')[0];
+    assert.equal(git(root, ['show', `${sha}:src/t1.js`]), moduleSource('t1', 0));
+    assert.equal(git(root, ['show', `${sha}:main.txt`]), 'main\n');
+  });
+});

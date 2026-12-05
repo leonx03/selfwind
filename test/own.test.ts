@@ -41,3 +41,26 @@ test("own paths: ownDiff names each own file once, never the plan file or main's
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
+
+test('own names: ownDiff names an own file with a non-ASCII name', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'selfwind-own-'));
+  const name = 'caf\u{e9}.txt';
+  try {
+    git(dir, ['init', '-q', '-b', 'main']);
+    git(dir, ['config', 'user.name', 'test']);
+    git(dir, ['config', 'user.email', 'test@example.invalid']);
+    git(dir, ['config', 'core.autocrlf', 'false']);
+    writeFileSync(join(dir, 'base.txt'), 'base\n');
+    git(dir, ['add', '--', 'base.txt']);
+    git(dir, ['commit', '-q', '-m', 'base']);
+    const base = git(dir, ['rev-parse', 'HEAD']).trim();
+    writeFileSync(join(dir, name), 'x\n');
+    git(dir, ['add', '--', name]);
+    git(dir, ['commit', '-q', '-m', 'one']);
+    const r = ownDiff(dir, base, 'plan.md');
+    assert.deepEqual(r.names, [name]);
+    assert.ok(r.diff.includes('+x'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

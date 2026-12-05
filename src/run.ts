@@ -336,12 +336,8 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const prev = idx > 0 ? plan.checkpoints[idx - 1] : undefined;
     return prev?.commit ?? git(work, ['merge-base', 'HEAD', git(root, ['rev-parse', 'HEAD']).trim()]).trim();
   };
-  // Where a re-plan puts unowned files back to: the newest merge of main after the base, so main's files stay.
-  const ownBase = (plan: Plan, cpId: string): string => {
-    const base = baseOf(plan, cpId);
-    const merge = git(work, ['rev-list', '--first-parent', '--merges', '-n', '1', `${base}..HEAD`]).trim();
-    return merge === '' ? base : merge;
-  };
+  // Where a re-plan puts unowned files back to: the fork point from main, so main's files stay and the plan's own changes go.
+  const restoreBase = (): string => git(work, ['merge-base', 'HEAD', git(root, ['rev-parse', 'HEAD']).trim()]).trim();
 
   const reviewStep = async (level: number, deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     st.seatsFreeAt = null;
@@ -480,7 +476,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         if (outcome === 'ok') {
           const accepted = acceptReplan(text, r.text);
           if ('text' in accepted) {
-            const base = ownBase(loadCurrent(), cp.id);
+            const base = restoreBase();
             resetWork(work);
             saveText(accepted.text);
             const keep = [planFile, ...(loadPlan(accepted.text).plan?.tasks ?? []).flatMap((t) => t.owns)];
