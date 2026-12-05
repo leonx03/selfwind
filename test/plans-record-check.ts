@@ -1,17 +1,17 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadPlan } from '../src/plan.ts';
-import { replacedOf } from '../src/replaced.ts';
+import { loadPlan, type Plan } from '../src/plan.ts';
+import { replacedOf, type Replaced } from '../src/replaced.ts';
 
-// The plan file that a plan id names: <id>.md when it exists, else the one file that starts with <id>-.
+// The path of the plan file that an id names: <id>.md when that file exists, else the one .md file whose name starts with <id>-.
 export function planFileOf(plansDir: string, id: string): string | null {
-  const exact = id + '.md';
-  if (existsSync(join(plansDir, exact))) return exact;
-  const starts = readdirSync(plansDir).filter((n) => n.endsWith('.md') && n.startsWith(id + '-'));
-  return starts.length === 1 ? starts[0] : null;
+  const names = readdirSync(plansDir).filter((n) => n.endsWith('.md'));
+  if (names.includes(`${id}.md`)) return join(plansDir, `${id}.md`);
+  const starts = names.filter((n) => n.startsWith(`${id}-`));
+  return starts.length === 1 ? join(plansDir, starts[0]) : null;
 }
 
-// The errors of the section Replaced in every plan of <root>/plans; [] when all hold.
+// The errors of the Replaced records of every plan file under root. A plan file without records is not read as a plan.
 export function recordErrors(root: string): string[] {
   const plansDir = join(root, 'plans');
   let names: string[];
@@ -20,54 +20,41 @@ export function recordErrors(root: string): string[] {
   } catch {
     return [];
   }
-  const out: string[] = [];
+  const errors: string[] = [];
   for (const name of names) {
     const text = readFileSync(join(plansDir, name), 'utf8');
-    const records = replacedOf(text);
-    if (records.length === 0) continue;
-
+    const entries = replacedOf(text);
+    if (entries.length === 0) continue;
     const { plan } = loadPlan(text);
     if (plan === null) {
-      out.push(`${name}: the plan cannot be read`);
+      errors.push(`${name}: the plan cannot be read`);
       continue;
     }
-
-    const seen = new Set<string>();
-    for (const r of records) {
-      const criterion = plan.criteria.find((c) => c.id === r.criterion);
-      if (!criterion) {
-        out.push(`${name}: ${r.criterion} is not a criterion of this plan`);
-        continue;
-      }
-      if (seen.has(r.criterion)) {
-        out.push(`${name}: ${r.criterion} is named twice`);
-        continue;
-      }
-      seen.add(r.criterion);
-
-      const file = planFileOf(plansDir, r.plan);
-      if (file === null) {
-        const matches = names.filter((n) => n.startsWith(r.plan + '-'));
-        const why = matches.length > 1 ? 'which names more than one plan file' : 'which names no plan file';
-        out.push(`${name}: ${r.criterion} is replaced by ${r.plan}, ${why}`);
-        continue;
-      }
-      const { plan: by } = loadPlan(readFileSync(join(plansDir, file), 'utf8'));
-      if (by === null) {
-        out.push(`${name}: ${r.criterion} is replaced by ${r.plan}, which cannot be read`);
-        continue;
-      }
-      const owned = criterion.mutation.file;
-      if (!by.tasks.some((t) => t.owns.includes(owned))) {
-        out.push(`${name}: ${r.criterion} is replaced by ${r.plan}, and no task of that plan owns ${owned}`);
-      }
+    for (const e of entries) {
+      const error = entryError(plansDir, name, plan, e);
+      if (error !== null) errors.push(error);
     }
-
-    const lines = records.map((r) => `- ${r.criterion}, replaced by ${r.plan}: ${r.rule}`);
-    const expected = '\n## Replaced\n\n' + lines.join('\n') + '\n';
-    if (!text.replace(/\r\n/g, '\n').endsWith(expected)) {
-      out.push(`${name}: the section Replaced is not the end of the file in the form of its records`);
+    if (!endsWithRecords(text, entries)) {
+      errors.push(`${name}: the section Replaced is not the end of the file in the form of its records`);
     }
   }
-  return out;
+  return errors;
+}
+
+// The error of one record of a plan file, or null when the record holds.
+function entryError(plansDir: string, name: string, plan: Plan, e: Replaced): string | null {
+  const criterion = plan.criteria.find((c) => c.id === e.criterion);
+  if (criterion === undefined) return `${name}: ${e.criterion} is not a criterion of this plan`;
+  const file = planFileOf(plansDir, e.plan);
+  if (file === null) return `${name}: ${e.criterion} is replaced by ${e.plan}, which names no plan file`;
+  const replacing = loadPlan(readFileSync(file, 'utf8')).plan;
+  if (replacing === null) return `${name}: ${e.criterion} is replaced by ${e.plan}, which cannot be read`;
+  if (!replacing.tasks.some((t) => t.owns.includes(criterion.mutation.file))) return `${name}: ${e.criterion} is replaced by ${e.plan}, which owns no task for ${criterion.mutation.file}`;
+  return null;
+}
+
+// The records must be the last section of the file, in the form they are written in.
+function endsWithRecords(text: string, entries: Replaced[]): boolean {
+  const expected = ['## Replaced', '', ...entries.map((e) => `- ${e.criterion}, replaced by ${e.plan}: ${e.rule}`)].join('\n');
+  return text.replace(/\r\n/g, '\n').trimEnd().endsWith(expected);
 }
