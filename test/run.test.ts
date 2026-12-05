@@ -1347,7 +1347,7 @@ test('behind main: main is merged into the plan branch before the next checkpoin
   });
 });
 
-test('own changes: the review of a checkpoint after a catch-up shows only the plan\'s own files', async () => {
+test("own changes: the review of a checkpoint after a catch-up shows only the plan's own files", async () => {
   await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
     const calls: Call[] = [];
     const start = fakeStart(calls, (c) => {
