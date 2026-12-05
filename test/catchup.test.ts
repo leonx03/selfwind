@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { catchUp, resolveBrief } from '../src/catchup.ts';
 import type { CatchUpOpts } from '../src/catchup.ts';
 import { defaults } from '../src/config.ts';
@@ -17,7 +17,10 @@ import { commit, ensureWork, git, stage } from '../src/tree.ts';
 const SEAT: Seat = { name: 's1', harness: 'claude-code', dir: null };
 const PASS = [process.execPath, '-e', 'process.exit(0)'];
 const FAIL = [process.execPath, '-e', 'process.exit(1)'];
-const WRITE_RAN = [process.execPath, '-e', "require('fs').writeFileSync('ran.txt', 'x')"];
+// A suite that writes its file outside the work tree, so a park cannot clean the proof that it ran away.
+function writeRan(file: string): string[] {
+  return [process.execPath, '-e', "require('fs').writeFileSync(process.argv[1], 'x')", file];
+}
 
 // How main moves after the plan's branch was made: nothing, a new file, or a change to shared.txt that the plan also changed.
 type Main = 'none' | 'clean' | 'conflict';
@@ -172,11 +175,19 @@ test('session fails: a resolve session that is not ok parks and runs no suite', 
   await repo('conflict', async (root, work) => {
     const before = headOf(work);
     const log: string[] = [];
-    const start: Start = async () => reply('boom', { ok: false });
-    const r = await catchUp(opts(root, start, config(WRITE_RAN), log, clockAt()));
-    assert.equal(r.state, 'parked');
-    assert.match((r as { question: string }).question, /the session ended with error/);
-    assert.equal(existsSync(join(work, 'ran.txt')), false);
+    const ran = join(root, '..', `ran-${basename(root)}-session.txt`);
+    const start: Start = async (o) => {
+      writeFileSync(join(o.cwd, 'shared.txt'), 'resolved\n');
+      return reply('boom', { ok: false });
+    };
+    try {
+      const r = await catchUp(opts(root, start, config(writeRan(ran)), log, clockAt()));
+      assert.equal(r.state, 'parked');
+      assert.match((r as { question: string }).question, /the session ended with error/);
+      assert.equal(existsSync(ran), false);
+    } finally {
+      rmSync(ran, { force: true });
+    }
     assert.equal(headOf(work), before);
     assert.equal(git(work, ['status', '--porcelain']), '');
   });
@@ -187,10 +198,15 @@ test('markers left: a resolve that leaves conflict markers parks and runs no sui
     const before = headOf(work);
     const log: string[] = [];
     const start: Start = async () => reply('');
-    const r = await catchUp(opts(root, start, config(WRITE_RAN), log, clockAt()));
-    assert.equal(r.state, 'parked');
-    assert.match((r as { question: string }).question, /conflict markers are left in shared\.txt/);
-    assert.equal(existsSync(join(work, 'ran.txt')), false);
+    const ran = join(root, '..', `ran-${basename(root)}-markers.txt`);
+    try {
+      const r = await catchUp(opts(root, start, config(writeRan(ran)), log, clockAt()));
+      assert.equal(r.state, 'parked');
+      assert.match((r as { question: string }).question, /conflict markers are left in shared\.txt/);
+      assert.equal(existsSync(ran), false);
+    } finally {
+      rmSync(ran, { force: true });
+    }
     assert.equal(headOf(work), before);
     assert.equal(git(work, ['status', '--porcelain']), '');
   });
