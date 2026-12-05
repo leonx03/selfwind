@@ -1,0 +1,10 @@
+[
+  {
+    "id": "q1",
+    "question": "I can't reproduce this flaky test on current main, and all three of its red runs came before the fix. Plan 0062 shipped at 11:13:33Z on 2026-12-04. The red runs for 0052 (09:15Z) and 0058 (10:03Z) came before that. The 0061 run went red at 10:58Z. Its ledger line says 11:26Z only because that is when the green rerun was logged. Its stop record shows the same cause as before: EPERM from rmSync while removing the temp repo, at test/daemon-cmd.test.ts:129, where the old removeDir was. Plan 0062 fixed exactly that cause: removeDir in test/fixtures/rm.ts now retries EPERM, EBUSY and ENOTEMPTY for up to 30 s. Since then the ledger has no flaky line for this test across the ships up to 0070. This goal was opened at the 0070 ship because a different test ('board quiet') went flaky then, and the three old lines were counted again. A reproduce test that fails on main would have to undo 0062's fix. Should I close this goal as already fixed by 0062, or plan an extra hardening step anyway?",
+    "recommendation": "Close it as fixed by 0062 and plan nothing. This is the same answer I recommended for goal 0083 ('board taken'). The cause in the logs is gone, and the test has passed on every run since. A hardening step, such as waiting for the daemon's child processes to exit before removing the repo, would guard against a failure nobody has seen. If this test shows up as flaky again after 0062, a new goal will come with the new failure output, and that can be planned against.",
+    "answer": "Close it as fixed by 0062 and plan nothing. This is the same answer I recommended for goal 0083 ('board taken'). The cause in the logs is gone, and the test has passed on every run since. A hardening step, such as waiting for the daemon's child processes to exit before removing the repo, would guard against a failure nobody has seen. If this test shows up as flaky again after 0062, a new goal will come with the new failure output, and that can be planned against.",
+    "asked_at": 1796456770058,
+    "answered_at": 1796479006534
+  }
+]
