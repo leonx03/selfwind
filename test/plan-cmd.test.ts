@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openSession } from '../src/adapters/claude-code-open.ts';
 import { bodyOf, main, opening, planSession } from '../src/cmd/plan.ts';
 import { DIRECTION_SHAPE, directionOf, directionText } from '../src/direction.ts';
+import { principlesIndex } from '../src/principles.ts';
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(SELFWIND, 'bin', 'selfwind.ts');
@@ -378,7 +379,7 @@ test('intake entry: selfwind plan --print prints the plan skill and then a brief
   assert.equal(r.status, 0, r.stderr);
   const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'));
   const head = ['# Session brief', '', '## Idea', '', 'my idea', '', '## Direction shape', '', ...DIRECTION_SHAPE, '', '## This repo', '', '- Root: '].join('\n');
-  const marker = `${skill}\n\n${head}`;
+  const marker = `${skill}\n\n${principlesIndex()}\n\n${head}`;
   assert.ok(r.stdout.startsWith(marker), r.stdout);
   const tail = r.stdout.slice(marker.length).split('\n');
   assert.equal(tail.length, 5, r.stdout);

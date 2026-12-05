@@ -11,6 +11,7 @@ import { startGoal } from './cmd/start.ts';
 import { attachmentsDir, listImages, readImages, saveImages, withImages } from './attachments.ts';
 import { bodyOf } from './cmd/plan.ts';
 import { fence } from './brief.ts';
+import { principlesIndex } from './principles.ts';
 import { choicesOf, directionOf, DIRECTION_SHAPE } from './direction.ts';
 import type { Choice } from './direction.ts';
 import { modelsOf, readConfig } from './config.ts';
@@ -150,7 +151,7 @@ export function intakeDeps(home: string, deps: IntakeDeps): IntakeResolved {
 }
 
 function skillText(): string {
-  return bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'));
+  return `${bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'))}\n\n${principlesIndex()}`;
 }
 
 function briefOf(root: string, idea: string): string[] {

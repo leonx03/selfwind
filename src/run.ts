@@ -14,6 +14,7 @@ import { append, ledgerFile, read, summary as ledgerSummary } from './ledger.ts'
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
+import { principlesIndex } from './principles.ts';
 import { safePath } from './paths.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import type { Checkpoint, Plan } from './plan.ts';
@@ -61,7 +62,7 @@ export function skillBody(role: Role): string {
   const lines = text.split('\n');
   let seen = 0;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i] === '---' && ++seen === 2) return lines.slice(i + 1).join('\n').trim();
+    if (lines[i] === '---' && ++seen === 2) return `${lines.slice(i + 1).join('\n').trim()}\n\n${principlesIndex()}`;
   }
   throw new Error(`no front matter in the ${role} skill`);
 }

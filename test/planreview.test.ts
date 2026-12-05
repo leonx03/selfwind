@@ -8,6 +8,7 @@ import type { SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
+import { principlesIndex } from '../src/principles.ts';
 import { checkNewPlan } from '../src/align.ts';
 import { buildBegun, reviewPlan } from '../src/planreview.ts';
 import type { ReviewOpts } from '../src/planreview.ts';
@@ -506,5 +507,16 @@ test('rewrite on the planner: the lead that rewrites a plan runs on each pair of
     assert.deepEqual(ranOn(h), ['reviewer sonnet/high', 'lead p1/high', 'lead p2/xhigh']);
     assert.deepEqual(read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [`${e.role} ${e.model}/${e.effort}`] : [])),
       ['plan-reviewer sonnet/high', 'lead p1/high', 'lead p2/xhigh']);
+  });
+});
+
+test('principles plan review: the prompt of the plan reviewer holds the index after its skill', async () => {
+  await withRepo(async (root) => {
+    const h = harness([verdict(true, [])]);
+    const lines: string[] = [];
+    assert.equal(await reviewPlan(optsOf(root, h, lines)), 'passed');
+    const prompt = h.calls[0].prompt;
+    assert.ok(prompt.startsWith('# Plan reviewer\n'), prompt.slice(0, 80));
+    assert.ok(prompt.includes(`\n\n${principlesIndex()}\n\n# Plan review brief\n`));
   });
 });

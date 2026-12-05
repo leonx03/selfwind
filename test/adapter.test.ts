@@ -7,7 +7,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { limitsOf, settingsFor, startSession, parseReset, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
+import { limitsOf, settingsFor, startSession, parseReset, toRulePath, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
+import { PRINCIPLES_DIR } from '../src/principles.ts';
 import { removeDir } from './fixtures/rm.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
@@ -166,7 +167,22 @@ test('builder rules: a builder gets the write and run tools and allows Bash', as
     assert.deepEqual(argAfter(argv, '--tools').split(','), ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']);
     assert.equal(argAfter(argv, '--permission-mode'), 'acceptEdits');
     const settings = JSON.parse(argAfter(argv, '--settings'));
-    assert.deepEqual(settings.permissions.allow, ['Bash']);
+    assert.deepEqual(settings.permissions.allow, ['Bash', `Read(${toRulePath(PRINCIPLES_DIR)}/**)`]);
+  });
+});
+
+test('principles read: every session gets a Read allow rule for the principles folder, after the rules of its read folders', async () => {
+  const principles = `Read(${toRulePath(PRINCIPLES_DIR)}/**)`;
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok', 'reviewer'));
+    const allow = (JSON.parse(argAfter(recorded(dir).argv, '--settings')) as { permissions: { allow: string[] } }).permissions.allow;
+    assert.deepEqual(allow, [principles]);
+  });
+  await inDir(async (dir) => {
+    const folder = '/home/u/repo/.selfwind/attachments/p1';
+    await startSession(opts(dir, 'ok', 'builder', { read: [folder] }));
+    const allow = (JSON.parse(argAfter(recorded(dir).argv, '--settings')) as { permissions: { allow: string[] } }).permissions.allow;
+    assert.deepEqual(allow, ['Bash', 'Read(//home/u/repo/.selfwind/attachments/p1/**)', principles]);
   });
 });
 
@@ -543,6 +559,6 @@ test('board image session read: a session given a read folder passes its rule in
     const folder = '/home/u/repo/.selfwind/attachments/p1';
     await startSession(opts(dir, 'ok', 'builder', { read: [folder] }));
     const allow = (JSON.parse(argAfter(recorded(dir).argv, '--settings')) as { permissions: { allow: string[] } }).permissions.allow;
-    assert.deepEqual(allow, ['Bash', 'Read(//home/u/repo/.selfwind/attachments/p1/**)']);
+    assert.deepEqual(allow, ['Bash', 'Read(//home/u/repo/.selfwind/attachments/p1/**)', `Read(${toRulePath(PRINCIPLES_DIR)}/**)`]);
   });
 });

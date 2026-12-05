@@ -12,6 +12,7 @@ import { modelsOf } from './config.ts';
 import type { Config } from './config.ts';
 import { append, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
+import { principlesIndex } from './principles.ts';
 import { skillBody } from './run.ts';
 import type { Start } from './run.ts';
 import { limitLine, pickModel } from './seats.ts';
@@ -164,7 +165,7 @@ export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
     return 'no-verdict';
   }
   const [model, effort] = modelsOf(o.config, 'reviewer')[0];
-  const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan-reviewer', 'SKILL.md'), 'utf8'));
+  const skill = `${bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan-reviewer', 'SKILL.md'), 'utf8'))}\n\n${principlesIndex()}`;
   const text = readFileSync(join(o.root, planFile), 'utf8').replace(/\r\n/g, '\n');
   const owned = ownedFiles(o.root, text);
   o.log(`plan review round 1: files shown ${owned.shown.length}, not there yet ${owned.fresh.length}, not shown ${owned.left.length}`);
