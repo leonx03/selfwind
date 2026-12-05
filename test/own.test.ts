@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ownDiff } from '../src/own.ts';
 import { git } from '../src/tree.ts';
 
-test(`own paths: ownDiff names each own file once, never the plan file or main's files, and is empty when nothing else changed`, () => {
+test("own paths: ownDiff names each own file once, never the plan file or main's files, and is empty when nothing else changed", () => {
   const dir = mkdtempSync(join(tmpdir(), 'selfwind-own-'));
   try {
     git(dir, ['init', '-q', '-b', 'main']);
