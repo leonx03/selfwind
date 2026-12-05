@@ -2,7 +2,7 @@
 // with the files its tasks own in its prompt. When it fails the plan, a lead rewrites it once. The build starts either way:
 // the review is a filter, the proof and the review of each checkpoint stay the gates.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SessionResult } from './adapters/claude-code.ts';
 import { checkNewPlan, isBugPlan, readQuestions, readReply } from './align.ts';
@@ -140,18 +140,56 @@ export function readFiles(root: string, files: string[]): Owned {
   return owned;
 }
 
-// The files the tasks of a plan own, as they stand in `root` before the build: each once, in the order of the task records.
-// For a plan that breaks a rule of the plan check no file is read: its paths are not known to be safe.
-function ownedFiles(root: string, planText: string): Owned {
+// The paths the tasks of a plan own, each once, in the order of the task records.
+// For a plan that breaks a rule of the plan check no path is listed: its paths are not known to be safe.
+function ownedPaths(planText: string): string[] {
   const { plan, errors } = loadPlan(planText);
-  return readFiles(root, plan !== null && errors.length === 0 ? [...new Set(plan.tasks.flatMap((t) => t.owns))] : []);
+  return plan !== null && errors.length === 0 ? [...new Set(plan.tasks.flatMap((t) => t.owns))] : [];
+}
+
+const READER_FOLDERS = new Set(['test', 'tests', '__tests__']);
+const READER_MAX = 1000000;
+const QUOTED = /(['"`])([^'"`\r\n]*)\1/g;
+const IMPORTED = /(from|import|import\(|require\()$/;
+
+// True when the text names one of the owned paths in a quoted string. A string that starts with `./` or `../` is taken
+// from the folder `dir` of the file. The specifier of an import does not count.
+function namesOwned(text: string, dir: string, owned: Set<string>): boolean {
+  for (const m of text.matchAll(QUOTED)) {
+    const at = m.index;
+    if (IMPORTED.test(text.slice(Math.max(0, at - 64), at).replace(/ +$/, ''))) continue;
+    const path = m[2].startsWith('./') || m[2].startsWith('../') ? posix.join(dir, m[2]) : m[2];
+    if (owned.has(path)) return true;
+  }
+  return false;
+}
+
+// The test files of `root` that name a file in `owns` in a quoted string and that no task owns: each once, in the order of their paths.
+export function readerTests(root: string, owns: string[]): string[] {
+  const owned = new Set(owns);
+  const listed = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']).split('\0').filter((f) => f !== '');
+  const readers: string[] = [];
+  for (const file of listed.sort()) {
+    const dir = posix.dirname(file);
+    if (owned.has(file) || !dir.split('/').some((seg) => READER_FOLDERS.has(seg))) continue;
+    let text: string;
+    try {
+      text = readFileSync(join(root, file), 'utf8');
+    } catch {
+      continue;
+    }
+    if (text.includes('\0') || text.length > READER_MAX) continue;
+    if (namesOwned(text, dir, owned)) readers.push(file);
+  }
+  return readers;
 }
 
 // The part of a prompt that hands files to a reader, so it does not fetch them one by one.
 // `what` is the line that says which files they are, and `gone` the words that go before the files that are not there.
-export function filesSection(owned: Owned, what: string, gone: string): string {
+// `heading` is the title of the part.
+export function filesSection(owned: Owned, what: string, gone: string, heading = 'Files'): string {
   const names = (list: string[]): string => list.map((file) => `\`${file}\``).join(', ');
-  const parts = [`## Files\n\n${what}`];
+  const parts = [`## ${heading}\n\n${what}`];
   if (owned.fresh.length > 0) parts.push(`${gone}: ${names(owned.fresh)}`);
   if (owned.left.length > 0) parts.push(`Not shown here: ${names(owned.left)}`);
   for (const { file, text } of owned.shown) parts.push(`### ${file}\n\n${fence(text)}`);
@@ -169,10 +207,13 @@ export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
   const [model, effort] = modelsOf(o.config, 'reviewer')[0];
   const skill = `${bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan-reviewer', 'SKILL.md'), 'utf8'))}\n\n${principlesIndex()}`;
   const text = readFileSync(join(o.root, planFile), 'utf8').replace(/\r\n/g, '\n');
-  const owned = ownedFiles(o.root, text);
+  const owns = ownedPaths(text);
+  const owned = readFiles(o.root, owns);
   o.log(`plan review round 1: files shown ${owned.shown.length}, not there yet ${owned.fresh.length}, not shown ${owned.left.length}`);
   const shown = filesSection(owned, 'The files the tasks own, as they stand before the build.', 'Not there yet');
-  const { r } = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}\n${shown}`, modelsOf(o.config, 'reviewer'), 0);
+  const readers = readFiles(o.root, readerTests(o.root, owns));
+  const tests = readers.shown.length > 0 || readers.left.length > 0 ? `\n${filesSection(readers, 'Test files that no task owns and whose text names a file a task owns, as they stand before the build. A task that changes such a file keeps each of them green: it owns the test too, or its rules hold what the test checks.', 'Not there', 'Tests that read these files')}` : '';
+  const { r } = await session(o, 'plan-reviewer', `${skill}\n\n${planReviewBrief(text)}\n${shown}${tests}`, modelsOf(o.config, 'reviewer'), 0);
   const verdict = r.ok ? parseVerdict(r.text) : null;
   if (verdict !== null && verdict.pass) {
     o.log('plan review passed');

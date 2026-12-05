@@ -116,8 +116,8 @@ This plan names no manual action.
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"A test file that reads a file a task owns, and that no task owns, is shown to the plan reviewer under Tests that read these files.","test":["node","--test","--test-name-pattern","reader tests shown","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Hand readFiles an empty list in place of the reader tests in reviewPlan, so no reader reaches the prompt.","find":"","replace":""},"status":"failed","evidence":null},
-  {"id":"reader-imports","task":"t1","claim":"A test file that names an owned file only as the specifier of an import is no reader.","test":["node","--test","--test-name-pattern","reader tests imports","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Drop the check that skips the specifier of an import, so a test that only imports an owned file counts as a reader.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"A test file that reads a file a task owns, and that no task owns, is shown to the plan reviewer under Tests that read these files.","test":["node","--test","--test-name-pattern","reader tests shown","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Hand readFiles an empty list in place of the reader tests in reviewPlan, so no reader reaches the prompt.","find":"readFiles(o.root, readerTests(o.root, owns))","replace":"readFiles(o.root, [])"},"status":"failed","evidence":null},
+  {"id":"reader-imports","task":"t1","claim":"A test file that names an owned file only as the specifier of an import is no reader.","test":["node","--test","--test-name-pattern","reader tests imports","test/planreview.test.ts"],"mutation":{"file":"src/planreview.ts","intent":"Drop the check that skips the specifier of an import, so a test that only imports an owned file counts as a reader.","find":"if (IMPORTED.test(","replace":"if (false && IMPORTED.test("},"status":"failed","evidence":null}
 ]
 ```
 

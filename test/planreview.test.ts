@@ -556,3 +556,41 @@ test('plan review model time: the plan review session line holds api_ms when the
     });
   }
 });
+
+test('reader tests shown: a test file that names a file a task owns from its own folder or from the root is shown under Tests that read these files', async () => {
+  await withRepo(async (root) => {
+    const plan = planWith([{ id: 't1', cp: 'c1', owns: ['docs/a.md'] }]);
+    const files = {
+      'docs/a.md': '# A\n',
+      'test/a.test.js': "const t = readFileSync(new URL('../docs/a.md', import.meta.url), 'utf8');\n",
+      'test/sub/b.test.js': "const t = readFileSync(join(root, \"docs/a.md\"), 'utf8');\n",
+      'test/c.test.js': "const t = 'docs/b.md';\n",
+    };
+    const { prompt } = await readWith(root, plan, files);
+    const what = 'Test files that no task owns and whose text names a file a task owns, as they stand before the build. A task that changes such a file keeps each of them green: it owns the test too, or its rules hold what the test checks.';
+    const at = prompt.indexOf('\n\n## Tests that read these files\n\n');
+    assert.ok(at > 0, 'the prompt has a section Tests that read these files');
+    assert.ok(prompt.includes(`\n\n## Tests that read these files\n\n${what}\n\n### test/a.test.js\n`));
+    // The Files section ends with the line break after its last END DATA line, which `shownIn` needs: the slice keeps it.
+    assert.deepEqual(shownIn(prompt.slice(0, at + 1)), [['docs/a.md', files['docs/a.md']]]);
+    assert.deepEqual(shownIn(prompt).slice(1), [['test/a.test.js', files['test/a.test.js']], ['test/sub/b.test.js', files['test/sub/b.test.js']]]);
+    assert.equal(prompt.includes('### test/c.test.js'), false);
+    assert.equal(prompt.includes('Not shown here'), false);
+  });
+});
+
+test('reader tests imports: an import, a test file a task owns and a file outside a test folder are no readers, and no reader means no section', async () => {
+  await withRepo(async (root) => {
+    const plan = planWith([{ id: 't1', cp: 'c1', owns: ['src/m.js', 'test/own.test.js'] }]);
+    const files = {
+      'src/m.js': 'export const m = 1;\n',
+      'test/imp.test.js': "import { m } from '../src/m.js';\nconst n = await import('../src/m.js');\n",
+      'test/own.test.js': "const t = readFileSync('src/m.js', 'utf8');\n",
+      'tools/x.js': "const t = 'src/m.js';\n",
+    };
+    const { prompt } = await readWith(root, plan, files);
+    assert.equal(prompt.includes('Tests that read these files'), false);
+    assert.deepEqual(shownIn(prompt), [['src/m.js', files['src/m.js']], ['test/own.test.js', files['test/own.test.js']]]);
+    assert.match(prompt, /\nEND DATA \w+\n$/);
+  });
+});
