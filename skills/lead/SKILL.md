@@ -57,6 +57,8 @@ A step that only a human can do (create an account, log in, a first publish by h
 
 A step is `run` (a command as a list), `open` (a web address and the values to fill in) or `ask` (a value the human gives, used later as `{name}`). Mark a run step that logs in with `"login": true` and end such an action with a run step marked `"logout": true`. Mark a run step that cannot be undone with `"destructive": true`. No plan holds a secret: an `ask` step asks for it when the action runs.
 
+After the list or the plan, end the reply with one fenced block with the info word `principles` when a principle of the index changed it: one record per principle, with its `name` and the `change` it made, in one line. Selfwind takes that block off before it reads the reply.
+
 ## Images
 
 A line `Image: <full path>` in the goal, a reply or an answer names a screenshot the owner pasted. Read that file with Read before you plan. A builder reads only its brief: copy the `Image: ` line of each image a task needs into that task's `### <task id>` section. Never copy an image into the repo.

@@ -48,6 +48,8 @@ const SKILL = [
   '```',
   '',
   'A step is `run` (`command`, a list), `open` (`url`, and a list `fill` of `field` and `value`) or `ask` (`name` and `prompt`; later steps use the value as `{name}`). Selfwind asks the human one question about each action, and the human starts it.',
+  '',
+  '`principles` is a field you add when a principle of the index changed your work: one record per principle, with its `name` and the `change` it made, in one line.',
 ];
 
 test('builder skill: the file is this text, line for line', () => {

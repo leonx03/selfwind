@@ -7,6 +7,7 @@ import type { Plan } from './plan.ts';
 import { useErrors } from './usecheck.ts';
 import { checkStop } from './stop.ts';
 import type { Stop } from './stop.ts';
+import { withoutPrinciples } from './principles.ts';
 
 export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number; action?: Action; stop?: Stop }
 export interface Asked { id: string; question: string; recommendation: string; action?: Action; stop?: Stop }
@@ -246,7 +247,7 @@ function checkRound(items: unknown[]): { questions: Asked[] } | { errors: string
 export function readReply(reply: string, answered: boolean): Reply {
   try {
     if (!isStr(reply)) return { kind: 'refused', errors: [NEITHER] };
-    const text = reply.replace(/\r\n/g, '\n').trim();
+    const text = withoutPrinciples(reply.replace(/\r\n/g, '\n')).trim();
     const list = parseList(text);
     if (list !== null) {
       if (answered) return { kind: 'refused', errors: ['the one round of questions is used: reply with the plan'] };

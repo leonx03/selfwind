@@ -1,6 +1,7 @@
 import { fence } from './brief.ts';
 import { loadPlan } from './plan.ts';
 import type { Plan } from './plan.ts';
+import { withoutPrinciples } from './principles.ts';
 
 const CHECKPOINT_ID = /^[a-z0-9][a-z0-9.-]*$/;
 
@@ -40,7 +41,7 @@ function doneParts(plan: Plan, doneIds: Set<string>): { checkpoints: unknown[]; 
 }
 
 export function acceptReplan(oldText: string, reply: string): { text: string } | { errors: string[] } {
-  const lines = reply.replace(/\r\n/g, '\n').split('\n');
+  const lines = withoutPrinciples(reply.replace(/\r\n/g, '\n')).split('\n');
   const start = lines.findIndex((l) => l.startsWith('# '));
   if (start < 0) return { errors: ['no plan in the reply'] };
   const text = lines.slice(start).join('\n').trimEnd() + '\n';
