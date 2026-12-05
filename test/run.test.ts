@@ -1828,3 +1828,137 @@ test('use other once: a failing use command that is not the suite runs once befo
     assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'flaky').length, 0);
   });
 });
+
+// A builder and a lead that always fail, so that the run climbs or re-plans until a budget is spent.
+function alwaysFails(c: Call): SessionResult {
+  return c.role === 'lead' ? reply('lead down', { ok: false }) : reply('boom', { ok: false });
+}
+
+test('budget tokens park: a run that has used its token budget parks at the next step boundary with one builder session', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const r = await runPlan(runOpts(root, fakeStart(calls, alwaysFails), { ...ladderCfg(TWO_LEVELS), budget_tokens: 18 }));
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.equal(r.checkpoint, 'c1');
+    assert.deepEqual(r.tasks, ['t1']);
+    assert.equal(calls.filter((c) => c.role === 'builder').length, 1);
+    assert.match(r.question, /token budget/);
+  });
+});
+
+test('budget time park: a run past its time budget parks at the next step boundary after the running session ends', async () => {
+  let clock = 1000000;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder') clock += 3600000;
+      return alwaysFails(c);
+    });
+    const r = await runPlan({ ...runOpts(root, start, { ...ladderCfg(TWO_LEVELS), budget_ms: 1800000 }), now: () => clock });
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.equal(calls.filter((c) => c.role === 'builder').length, 1);
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'session' && e.role === 'builder').length, 1);
+    assert.match(r.question, /time budget/);
+    assert.match(r.question, /60 of 30 minutes/);
+  });
+});
+
+test('budget question: the park question names the budget, the use by role and each failed step with its count, and the fixed recommendation names the failed steps', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const r = await runPlan(runOpts(root, fakeStart(calls, alwaysFails), { ...ladderCfg(TWO_LEVELS), budget_tokens: 36 }));
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.equal(calls.filter((c) => c.role === 'builder').length, 2);
+    assert.match(r.question, /36 of 36 tokens/);
+    assert.match(r.question, /builder 36 tokens in 2 sessions/);
+    assert.match(r.question, /Failed steps: c1 build t1 2 times/);
+    assert.equal(
+      r.recommendation,
+      'Re-plan checkpoint c1 so that these steps pass: c1 build t1 2 times. Or split the goal into smaller plans.',
+    );
+  });
+});
+
+test('budget waits: time waited for a free seat does not count against the time budget', async () => {
+  let clock = 1000000;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    append(ledgerFile(root), { kind: 'limit', at: clock, seat: 'a', until: clock + 3600000 } as Entry);
+    const calls: Call[] = [];
+    const start = fakeStart(calls, normal);
+    const r = await runPlan({
+      ...runOpts(root, start, { ...ladderCfg(ONE_LEVEL), budget_ms: 1800000 }),
+      now: () => clock, sleep: async (ms: number) => { clock += ms; },
+    });
+    assert.deepEqual(r, { state: 'done' });
+    assert.ok(clock - 1000000 >= 3600000);
+  });
+});
+
+test('budget replan waits: time a re-plan waits for a free seat does not count against the time budget', async () => {
+  let clock = 1000000;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) {
+        append(ledgerFile(root), { kind: 'limit', at: clock, seat: 'a', until: clock + 3600000 } as Entry);
+      }
+      return alwaysFails(c);
+    });
+    const r = await runPlan({
+      ...runOpts(root, start, { ...ladderCfg(ONE_LEVEL), budget_ms: 1800000 }),
+      now: () => clock, sleep: async (ms: number) => { clock += ms; },
+    });
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.doesNotMatch(r.question, /budget/);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 2);
+    assert.ok(clock - 1000000 >= 3600000);
+  });
+});
+
+test('budget within: a run under both budgets is done as today with no park', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const lines: string[] = [];
+    const calls: Call[] = [];
+    const cfg = { ...ladderCfg(TWO_LEVELS), budget_tokens: 100000, budget_ms: 3600000 };
+    const r = await runPlan({ ...runOpts(root, fakeStart(calls, normal), cfg), log: (l: string) => { lines.push(l); } });
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(lines.some((l) => l.includes('budget')), false);
+  });
+});
+
+test('budget last commit: a budget spent during the commit of the last checkpoint leaves the run done', async () => {
+  let clock = 1000000;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const lines: string[] = [];
+    const calls: Call[] = [];
+    const log = (l: string): void => {
+      lines.push(l);
+      if (l.startsWith('c1 commit')) clock += 3600000;
+    };
+    const r = await runPlan({ ...runOpts(root, fakeStart(calls, normal), { ...ladderCfg(TWO_LEVELS), budget_ms: 1800000 }), now: () => clock, log });
+    assert.deepEqual(r, { state: 'done' });
+    assert.equal(lines.some((l) => l.includes('budget')), false);
+  });
+});
+
+test('budget before commit: a budget spent before the commit move parks the checkpoint before it commits', async () => {
+  let clock = 1000000;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const lines: string[] = [];
+    const calls: Call[] = [];
+    const log = (l: string): void => {
+      lines.push(l);
+      if (l.startsWith('c1 use')) clock += 3600000;
+    };
+    const r = await runPlan({ ...runOpts(root, fakeStart(calls, normal), { ...ladderCfg(TWO_LEVELS), budget_ms: 1800000 }), now: () => clock, log });
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.equal(r.checkpoint, 'c1');
+    assert.match(r.question, /time budget/);
+    assert.equal(lines.some((l) => l.startsWith('c1 commit')), false);
+  });
+});
