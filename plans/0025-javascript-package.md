@@ -533,3 +533,7 @@ Next plans, in order. Each is planned when its turn comes:
 1. The package for pip: the same JavaScript in a Python package whose command `selfwind` starts Node, with a clear line when Node 24 is not there.
 2. Publishing from GitHub when the owner pushes a version tag, with no stored key, to npm and to PyPI under the owner's accounts, and the two install lines in the README.
 3. A section about the models of each role in `docs/commands.md`. It waits for the owner's answer about a test for each sentence of a documentation file.
+
+## Replaced
+
+- build-package-files, replaced by 0069-selfwind-gets-own-set: The package holds each file of bin and src as .js, the skills, the principles, the README, the license and a package.json, and nothing else.
