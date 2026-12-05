@@ -71,7 +71,18 @@ export interface FlakyGoal {
   test: string;
 }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal;
+// What a session said about a human touch: its verdict, the cause, the prevention, and the open goal that covers it or the goal Selfwind started.
+export interface Learn {
+  kind: 'learn'; at: number; plan: string; what: string; touch_at: number;
+  verdict: 'needed' | 'avoidable' | 'unread';
+  cause: string; prevention: string; covered: string; goal: string;
+}
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn;
+
+// The first moment a human touch is learned. The touches before it were read by hand.
+export const LEARN_FROM = Date.UTC(2026, 11, 5);
+const LEARN_VERDICTS: readonly string[] = ['needed', 'avoidable', 'unread'];
 
 type Field = 'str' | 'num' | 'outcome';
 
@@ -90,18 +101,18 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   released: { at: 'num', plan: 'str' },
   flaky: { at: 'num', plan: 'str', where: 'str', tests: 'str' },
   'flaky-goal': { at: 'num', plan: 'str', test: 'str' },
+  learn: {
+    at: 'num', plan: 'str', what: 'str', touch_at: 'num', verdict: 'str',
+    cause: 'str', prevention: 'str', covered: 'str', goal: 'str',
+  },
 };
 
 export function ledgerFile(root: string): string {
   return join(root, '.selfwind', 'ledger.jsonl');
 }
 
-export function valid(value: unknown): value is Entry {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const rec = value as Record<string, unknown>;
-  const kind = rec.kind;
-  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'released') return false;
-  const fields = SCHEMA[kind];
+// True when every field of the schema holds its type.
+function fieldsHold(rec: Record<string, unknown>, fields: Record<string, Field>): boolean {
   for (const name of Object.keys(fields)) {
     const want = fields[name];
     const got = rec[name];
@@ -113,6 +124,16 @@ export function valid(value: unknown): value is Entry {
       return false;
     }
   }
+  return true;
+}
+
+export function valid(value: unknown): value is Entry {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  const kind = rec.kind;
+  if (kind === 'learn') return fieldsHold(rec, SCHEMA.learn) && typeof rec.verdict === 'string' && LEARN_VERDICTS.includes(rec.verdict);
+  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'released') return false;
+  if (!fieldsHold(rec, SCHEMA[kind])) return false;
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
   const turns = rec.turns;
   if (kind === 'session' && turns !== undefined && (typeof turns !== 'number' || !Number.isFinite(turns) || turns < 0)) return false;
@@ -156,6 +177,15 @@ export function read(file: string): Entry[] {
     if (valid(parsed)) entries.push(parsed);
   }
   return entries;
+}
+
+// The newest learn line of a touch: the one with the touch's plan, what and time. Null when the touch is not learned.
+export function learnOf(entries: Entry[], touch: Touch): Learn | null {
+  let found: Learn | null = null;
+  for (const e of entries) {
+    if (e.kind === 'learn' && e.plan === touch.plan && e.what === touch.what && e.touch_at === touch.at) found = e;
+  }
+  return found;
 }
 
 // True when the newest line of the plan among `shipped` and `released` is a `released` line.

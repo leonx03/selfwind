@@ -5,6 +5,7 @@ import { addQuestions, readQuestions, writeQuestions } from '../align.ts';
 import type { Asked } from '../align.ts';
 import { claim, endpointName, knock } from '../endpoint.ts';
 import type { Held } from '../endpoint.ts';
+import { learnTouches } from '../learn.ts';
 import { statusOf } from '../status.ts';
 import { describeStop, stopLogFile } from '../stop.ts';
 import { carry } from './start.ts';
@@ -31,12 +32,13 @@ function busy(who: string | null): number {
 
 // Carries every plan that is Ready or Building, in the order of its id, one at a time.
 // With `max` it stops once it has carried that many plans.
-export async function queueAll(opts: { root: string; max?: number } & Deps): Promise<QueueLine[]> {
+export async function queueAll(opts: { root: string; max?: number; learn?: boolean } & Deps): Promise<QueueLine[]> {
   const { root } = opts;
   const out = opts.log ?? (() => {});
   const now = opts.now ?? (() => Date.now());
   const seen = new Set<string>();
   const lines: QueueLine[] = [];
+  if (opts.learn === true) await learnTouches({ ...opts, log: out });
   for (;;) {
     if (opts.max !== undefined && lines.length >= opts.max) break;
     const next = statusOf(root).find((p) => (p.state === 'Ready' || p.state === 'Building') && !seen.has(p.id));
@@ -104,7 +106,7 @@ export async function main(args: string[]): Promise<number> {
   try {
     held = await claim(path, { info: () => holderLine(root, plan, process.pid) });
     if (held === null) return busy(await knock(path));
-    const lines = await queueAll({ root, log, max: one ? 1 : undefined });
+    const lines = await queueAll({ root, log, max: one ? 1 : undefined, learn: true });
     if (lines.length === 0) {
       log('nothing to carry');
     } else {
