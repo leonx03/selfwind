@@ -30,7 +30,7 @@ export interface BoardData { builder: string | null; listError: string | null; r
 
 const CHIPS = 5;
 // How long the board waits for the builder to give its line. A busy builder gives none in time, and the board keeps its last line.
-const BOARD_KNOCK_MS = 300;
+const BOARD_KNOCK_MS = 500;
 // The last line each home's builder gave, so a busy builder keeps its line on the board.
 const lastLines = new Map<string, string>();
 const TITLE_MAX = 80;
