@@ -138,7 +138,7 @@ test('config reread: a planner that waits for a seat reads the config again, and
       writeFileSync(join(root, CONFIG_FILE), configFile({ planner: [['claude-sonnet-5-5', 'high']], reviewer: [['rev-new', 'low']], builder: [['b-new', 'low']] }));
     };
     await assert.rejects(carry({ root, planId: plan, start, seats: SEAT, now: () => clock, sleep }));
-    assert.deepEqual(calls.slice(1).map((c) => `${c.role}:${c.model}`), ['lead:claude-sonnet-5-5', 'reviewer:rev-new', 'builder:b-new']);
+    assert.deepEqual(calls.slice(1).map((c) => `${c.role}:${c.model}`), ['lead:claude-sonnet-5-5', 'builder:b-new']);
   });
 });
 
