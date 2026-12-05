@@ -76,6 +76,12 @@ function shipOn(root: string, mainRef: string, subject: string): string | null {
   return hash;
 }
 
+// The principle files the branch adds or deletes since it left main, in the order of their paths.
+function principleFiles(root: string, mainRef: string, branch: string): string[] {
+  const out = git(root, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=AD', mainRef + '...refs/heads/' + branch, '--', 'principles']);
+  return out.split('\n').map((l) => l.trim()).filter((l) => /^principles\/[^/]+\.md$/.test(l)).sort();
+}
+
 function readCfg(root: string): Config {
   const { config, errors } = readConfig(root);
   if (config === null || errors.length > 0) throw new Error(errors.join('; ') || 'the config cannot be read');
@@ -159,18 +165,27 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
   // 5. The gate. A plan shipped before and reverted merges again only when a human says so.
   const ledgerPath = ledgerFile(root);
   const shippedBefore = read(ledgerPath).some((e) => e.kind === 'shipped' && e.plan === planId);
-  if (!approved.includes('merge') && (config.gates.includes('merge') || shippedBefore)) {
-    return shippedBefore
-      ? {
+  const changed = principleFiles(root, mainRef, branch);
+  if (!approved.includes('merge') && (config.gates.includes('merge') || shippedBefore || changed.length > 0)) {
+    if (shippedBefore) {
+      return {
         state: 'parked',
         question: `Plan ${planId} was shipped before and its branch is not in ${main}. Merge it again?`,
         recommendation: 'Yes, if the revert was understood and the suite is green on this branch.',
-      }
-      : {
-        state: 'parked',
-        question: `Merge plan ${planId} into ${main}?`,
-        recommendation: 'Yes: the suite is green and every checkpoint is done.',
       };
+    }
+    if (changed.length > 0) {
+      return {
+        state: 'parked',
+        question: `Plan ${planId} adds or removes a principle: ${changed.join(', ')}. A principle is learned or removed only when the owner says yes. Merge it into ${main}?`,
+        recommendation: 'Yes, when every session should work by this from now on: the suite is green and every checkpoint is done.',
+      };
+    }
+    return {
+      state: 'parked',
+      question: `Merge plan ${planId} into ${main}?`,
+      recommendation: 'Yes: the suite is green and every checkpoint is done.',
+    };
   }
 
   // 6. The merge, by the remote.

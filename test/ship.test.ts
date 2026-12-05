@@ -751,3 +751,99 @@ test('red twice: a ship suite red twice is red with the output of both runs', ()
   assert.ok(r.output.indexOf('run-2') > r.output.indexOf('run-1'));
   assert.equal(mainHead(f), before);
 }));
+
+// Files that main holds before a branch begins, committed on main.
+function onMain(f: Fixture, files: Record<string, string>): void {
+  for (const [rel, text] of Object.entries(files)) write(f.root, rel, text);
+  git(f.root, ['add', '-A']);
+  git(f.root, ['commit', '-q', '-m', 'main files']);
+}
+
+const PRINCIPLE_RECOMMENDATION = 'Yes, when every session should work by this from now on: the suite is green and every checkpoint is done.';
+
+test('principle gate add: a branch that adds a principle file parks with the principle question and main does not move', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  const before = mainHead(f);
+  const r = await ship(opts(f));
+  assert.deepEqual(r, {
+    state: 'parked',
+    question: `Plan p1 adds or removes a principle: principles/x.md. A principle is learned or removed only when the owner says yes. Merge it into ${f.main}?`,
+    recommendation: PRINCIPLE_RECOMMENDATION,
+  });
+  assert.equal(mainHead(f), before);
+}));
+
+test('principle gate delete: a branch that deletes a principle file parks with the principle question', () => withRepo(async (f) => {
+  onMain(f, { 'principles/a.md': 'Rule a.\n' });
+  makeBranch(f);
+  git(f.root, ['checkout', '-q', 'selfwind/p1']);
+  git(f.root, ['rm', '-q', 'principles/a.md']);
+  git(f.root, ['commit', '-q', '-m', 'drop principle']);
+  git(f.root, ['checkout', '-q', f.main]);
+  const before = mainHead(f);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.includes('principles/a.md'));
+  assert.ok(r.question.startsWith('Plan p1 adds or removes a principle: principles/a.md.'));
+  assert.equal(mainHead(f), before);
+}));
+
+test('principle gate approved: an approved merge ships a branch that adds a principle file', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  const before = mainHead(f);
+  const r = await ship(opts(f, { approved: ['merge'] }));
+  assert.equal(r.state, 'shipped');
+  assert.notEqual(mainHead(f), before);
+}));
+
+test('principle gate edit: a branch that only edits a principle file ships with no approval', () => withRepo(async (f) => {
+  onMain(f, { 'principles/a.md': 'Rule a.\n' });
+  makeBranch(f, { extra: { 'principles/a.md': 'Rule a, changed.\n' } });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+}));
+
+test('principle gate other: a file in a subfolder, with another ending or in another principles folder does not make the merge wait', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/notes.txt': 'n\n', 'principles/deep/x.md': 'x\n', 'docs/principles/x.md': 'x\n' } });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+}));
+
+test('principle gate files: the question names each added and deleted principle file in the order of the paths', () => withRepo(async (f) => {
+  onMain(f, { 'principles/a.md': 'Rule a.\n' });
+  makeBranch(f, { extra: { 'principles/c.md': 'c\n', 'principles/b.md': 'b\n' } });
+  git(f.root, ['checkout', '-q', 'selfwind/p1']);
+  git(f.root, ['rm', '-q', 'principles/a.md']);
+  git(f.root, ['commit', '-q', '-m', 'drop principle']);
+  git(f.root, ['checkout', '-q', f.main]);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.includes('principles/a.md, principles/b.md, principles/c.md'));
+}));
+
+test('principle gate main moved: a principle that main gained after the branch began does not make the merge wait', () => withRepo(async (f) => {
+  makeBranch(f);
+  onMain(f, { 'principles/b.md': 'b\n' });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+}));
+
+test('principle gate shipped before: a plan shipped before keeps the question about merging again', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  append(ledgerFile(f.root), { kind: 'shipped', at: 1, plan: 'p1', started_at: 1 });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.startsWith('Plan p1 was shipped before'));
+}));
+
+test('principle gate with gates: the principle question comes before the question of the merge gate', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  const r = await ship(opts(f, { config: cfg(SUITE_GREEN, ['merge']) }));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.startsWith('Plan p1 adds or removes a principle: principles/x.md.'));
+  assert.equal(r.recommendation, PRINCIPLE_RECOMMENDATION);
+}));

@@ -83,7 +83,14 @@ export interface PrincipleUsed {
   kind: 'principle'; at: number; plan: string; role: string; name: string; change: string;
 }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed;
+// One kind of miss that a failed review showed. An empty name marks a review whose sort gave no kind.
+export interface Miss { kind: 'miss'; at: number; plan: string; checkpoint: string; review_at: number; name: string; what: string; principle: string }
+// One kind that was due, with what became of it: its verdict and the plan of the goal it started, or empty.
+export interface Candidate { kind: 'candidate'; at: number; name: string; what: string; plans: string; verdict: string; reason: string; goal: string }
+// One principle that got a removal goal, with the plan id of that goal.
+export interface Unused { kind: 'unused'; at: number; name: string; goal: string }
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed | Miss | Candidate | Unused;
 
 // The first moment a human touch is learned. The touches before it were read by hand.
 export const LEARN_FROM = Date.UTC(2026, 11, 5);
@@ -111,6 +118,9 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
     at: 'num', plan: 'str', what: 'str', touch_at: 'num', verdict: 'str',
     cause: 'str', prevention: 'str', covered: 'str', goal: 'str',
   },
+  miss: { at: 'num', plan: 'str', checkpoint: 'str', review_at: 'num', name: 'str', what: 'str', principle: 'str' },
+  candidate: { at: 'num', name: 'str', what: 'str', plans: 'str', verdict: 'str', reason: 'str', goal: 'str' },
+  unused: { at: 'num', name: 'str', goal: 'str' },
 };
 
 export function ledgerFile(root: string): string {
@@ -138,7 +148,7 @@ export function valid(value: unknown): value is Entry {
   const rec = value as Record<string, unknown>;
   const kind = rec.kind;
   if (kind === 'learn') return fieldsHold(rec, SCHEMA.learn) && typeof rec.verdict === 'string' && LEARN_VERDICTS.includes(rec.verdict);
-  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'principle' && kind !== 'released') return false;
+  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'principle' && kind !== 'miss' && kind !== 'candidate' && kind !== 'unused' && kind !== 'released') return false;
   if (!fieldsHold(rec, SCHEMA[kind])) return false;
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
   const turns = rec.turns;
