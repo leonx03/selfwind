@@ -9,7 +9,7 @@ import { append, ledgerFile, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
 import { safePath } from './paths.ts';
 import { run } from './proof.ts';
-import { branchName, ensureWork, git, mergeMain } from './tree.ts';
+import { branchName, ensureWork, git } from './tree.ts';
 
 export type Hub = (args: string[], cwd: string) => { code: number | null; output: string };
 export interface ShipOpts { root: string; planFile: string; config?: Config; approved?: string[]; hub?: Hub; now?: () => number; log?: (line: string) => void }
@@ -142,15 +142,6 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
       recommendation: 'Add "suite" to selfwind.config.json, the command that runs the whole suite, and run the plan again.',
     };
   }
-  const merge = mergeMain(root, planId);
-  if (merge.state === 'conflict') {
-    return {
-      state: 'parked',
-      question: `Main conflicts with the branch of plan ${planId} in ${merge.files.join(', ')}. Merge main into selfwind/${planId} first?`,
-      recommendation: 'Run the plan again: the factory merges main and resolves the conflict before the ship.',
-    };
-  }
-  if (merge.state === 'merged') log(`ship ${planId} merged main ${merge.commit.slice(0, 7)}`);
   const tested = git(work, ['rev-parse', 'HEAD^{tree}']).trim();
   log(`ship ${planId} suite`);
   const suiteRun = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
