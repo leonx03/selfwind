@@ -41,7 +41,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id":"c1","title":"The fix of plan 0062 holds on today's main","delivers":"A proof on today's main that a temp repo folder a process still holds is removed once that process ends, which closes this goal with no file changed.","use":["node","--test","test/*.test.ts"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The fix of plan 0062 holds on today's main","delivers":"A proof on today's main that a temp repo folder a process still holds is removed once that process ends, which closes this goal with no file changed; the real CLI still starts and reports an empty repo.","use":["node","-e","const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const bin=path.resolve('bin/selfwind.ts');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'selfwind-close-'));const env={...process.env,HOME:dir,USERPROFILE:dir};cp.spawnSync('git',['init','-q'],{cwd:dir,env:env,timeout:20000});const r=cp.spawnSync(process.execPath,[bin,'status'],{cwd:dir,env:env,encoding:'utf8',timeout:30000});fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200});const out=String(r.stdout).trim();console.log(out);if(r.status!==0||out!=='no plans'){console.error(r.status,r.error?String(r.error):'',r.stderr);process.exit(1);}"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -49,10 +49,13 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 One task, and nothing to build. The builder runs the one test, pins the one-line change and replies. The driver runs the proof and then the suite. No step needs the human.
 
+The use command of c1 runs `selfwind status` through `bin/selfwind.ts` in a fresh git repo with a home of its own. It expects the one line `no plans` and exit code 0. Each child process it starts has a time limit, so it ends on its own within a minute. Because the plan changes no file, this command only shows that the real entry point still starts.
+
 Decisions:
 
 - **No hardening step.** A wait for the daemon's child processes before the remove would guard against a failure nobody has seen. The owner's answer rules it out.
 - **The proof reuses what plan 0062 shipped.** The test and the fix are there. A second test of the same cause would add nothing, so the criterion runs the existing test and its mutation is the same one-line change that 0062 proved.
+- **The use command is not the suite.** The last attempt used the suite as the use command, and it ran for more than 60 s. The suite still runs after the proof, as the driver's step.
 - **Not in this plan.** Why Selfwind filed this goal from flaky lines older than the fix, and a reply that closes such a goal, are goals `0085-bug-selfwind-filed-flaky` and `0086-bug-flaky-test-goal`.
 
 ## The proof
