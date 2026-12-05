@@ -10,7 +10,9 @@ import { approvals, bugGoalErrors, checkNewPlan, goalFile, parkAnswers, question
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
-import { ledgerFile, read } from '../src/ledger.ts';
+import { append, ledgerFile, read } from '../src/ledger.ts';
+import type { Entry, Regrade, Session } from '../src/ledger.ts';
+import { openQuestions } from '../src/align.ts';
 import { writeRepos } from '../src/repos.ts';
 import { readReplies, writeReplies } from '../src/replies.ts';
 import { loadPlan } from '../src/plan.ts';
@@ -2070,4 +2072,130 @@ test('ship fix model time: the ship-fix session line holds api_ms when the sessi
       if (want === undefined) assert.equal('api_ms' in session, false);
     });
   }
+});
+
+// Four pairs: the short route builds on pair 2, its first review runs on pair 3 and its regrade runs on pair 4.
+const FOUR_LEVELS: [string, string][] = [['haiku', 'low'], ['sonnet', 'low'], ['sonnet', 'high'], ['opus', 'max']];
+const regradeLines = (root: string): Entry[] => read(ledgerFile(root)).filter((e) => e.kind === 'regrade');
+const reviewsOn = (h: Harness, model: string, effort: string): Call[] => h.calls.filter((c) => c.role === 'reviewer' && c.model === model && c.effort === effort);
+
+// A harness whose reviewer on `model` is answered by `reply` (or throws), and every other call goes to `h`.
+function reviewerOn(h: Harness, model: string, answer: SessionResult | Error): Start {
+  return async (o) => {
+    if (o.role !== 'reviewer' || o.model !== model) return h.start(o);
+    h.calls.push({ role: o.role, task: '', cwd: o.cwd, prompt: o.prompt, model: o.model, effort: o.effort, seat: o.seat.name, deadlineMs: o.deadlineMs });
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+}
+
+test('regrade after ship: a one-task plan on four pairs ships and leaves one regrade line passed by pair 3 and graded by pair 4 from a reviewer session on pair 4', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const grades = regradeLines(root);
+    assert.equal(grades.length, 1);
+    const [g] = grades as Regrade[];
+    assert.equal(g.plan, '0001-manual');
+    assert.equal(g.checkpoint, 'c1');
+    assert.equal(g.passed_by, 'sonnet/high');
+    assert.equal(g.graded_by, 'opus/max');
+    assert.equal(g.verdict, 'pass');
+    const sessions = read(ledgerFile(root)).filter((e): e is Session => e.kind === 'session' && e.task === 'regrade');
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].model, 'opus');
+    assert.equal(reviewsOn(h, 'opus', 'max').length, 1);
+    assert.equal(subject(root), `selfwind: ship 0001-manual`);
+  });
+});
+
+test('regrade same brief: the regrade prompt equals the prompt of the review that passed c1', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const [passed] = reviewsOn(h, 'sonnet', 'high');
+    const [graded] = reviewsOn(h, 'opus', 'max');
+    assert.ok(passed, 'the review on pair 3 ran');
+    assert.ok(graded, 'the regrade on pair 4 ran');
+    // The data fences carry a random nonce per call; the text between them is what must match.
+    const nonce = (text: string): string => text.replace(/DATA [0-9a-f]{16}/g, 'DATA N');
+    assert.equal(nonce(graded.prompt), nonce(passed.prompt));
+  });
+});
+
+test('regrade fail after ship: a failing regrade leaves the result shipped, main on the ship merge, and no open question', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const start = reviewerOn(h, 'opus', reply(verdict(false, ['t1: the regrade says no.'])));
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, [], { start }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const [g] = regradeLines(root) as Regrade[];
+    assert.equal(g.verdict, 'fail');
+    assert.equal(subject(root), 'selfwind: ship 0001-manual');
+    assert.equal(git(root, ['status', '--porcelain']).trim(), '');
+    assert.equal(openQuestions(readQuestions(root, '0001-manual')).length, 0);
+  });
+});
+
+test('regrade normal route: a plan of three tasks ships with no regrade session and no regrade line', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planThree() }, async (root) => {
+    const h = harness([]);
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.equal(regradeLines(root).length, 0);
+    assert.equal(h.calls.filter((c) => c.task === 'regrade').length, 0);
+    assert.equal(reviewsOn(h, 'opus', 'max').length, 0);
+  });
+});
+
+test('regrade no ship: a one-task plan on four pairs whose carry does not ship starts no regrade session and writes no regrade line', async () => {
+  const s = settings({ gates: ['merge'] }, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, []) });
+    assert.equal(result.state, 'parked');
+    assert.equal(reviewsOn(h, 'opus', 'max').length, 0);
+    assert.equal(regradeLines(root).length, 0);
+  });
+});
+
+test('regrade error after ship: a regrade that throws is logged and the result stays shipped', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const start = reviewerOn(h, 'opus', new Error('boom'));
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines, { start }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.ok(lines.includes('regrade 0001-manual: boom'), lines.join('\n'));
+    assert.equal(subject(root), 'selfwind: ship 0001-manual');
+  });
+});
+
+test('regrade stops the step up: the third failed regrade among the last 10 leaves a short-stop line and the next short-route plan starts its first builder on pair 1', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne(), 'plans/0002-second.md': planOne().replace('# Plan p1', '# Plan p2') }, async (root) => {
+    const seeded = Array.from({ length: 9 }, (_, i) => ({
+      kind: 'regrade' as const, at: i + 1, plan: '0000-seed', checkpoint: 'c0', passed_by: 'sonnet/high', graded_by: 'opus/max',
+      verdict: i < 2 ? 'fail' as const : 'pass' as const, reasons: 'seed',
+    }));
+    for (const e of seeded) append(ledgerFile(root), e);
+    const h = harness([]);
+    const start = reviewerOn(h, 'opus', reply(verdict(false, ['t1: no.'])));
+    const first = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, [], { start }) });
+    assert.deepEqual(first, { state: 'shipped' });
+    const stops = read(ledgerFile(root)).filter((e) => e.kind === 'short-stop');
+    assert.equal(stops.length, 1);
+    const second = await carry({ root, planId: '0002-second', ...depsOf(h, s.config, [], { start }) });
+    assert.deepEqual(second, { state: 'shipped' });
+    assert.equal(builderCalls(h).at(-1)?.model, 'haiku');
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'short-stop').length, 1);
+  });
 });
