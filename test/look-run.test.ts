@@ -23,6 +23,7 @@ const TWO_SEATS: Seat[] = [
   { name: 'b', harness: 'claude-code', dir: null },
 ];
 const TWO_LEVELS: [string, string][] = [['haiku', 'low'], ['sonnet', 'high']];
+const THREE_LEVELS: [string, string][] = [['haiku', 'low'], ['sonnet', 'high'], ['opus', 'high']];
 const NAMES = ['board-desktop', 'board-phone', 'artboard-desktop', 'artboard-phone'];
 
 interface Call { role: Role; task: string; cwd: string; prompt: string; model: string; effort: string; seat: string; attempt: number }
@@ -40,19 +41,22 @@ function json(value: unknown): string {
   return `${FENCE}json\n${JSON.stringify(value, null, 2)}\n${FENCE}`;
 }
 
-// One task t1 in checkpoint c1, whose files are the given name: src/<name>.ts and test/<name>.test.js.
-function planOn(name: string, use?: string[]): string {
-  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: [`src/${name}.ts`, `test/${name}.test.js`], waits: [], why: 'test' }];
+// The tasks of checkpoint c1: t1 with the files of the given name, and t2 with those of `second` when it is given.
+// The files of a task are src/<name>.ts and test/<name>.test.js.
+function planOn(name: string, use?: string[], second?: string): string {
+  const named: [string, string][] = [['t1', name]];
+  if (second !== undefined) named.push(['t2', second]);
+  const tasks = named.map(([id, n]) => ({ id, checkpoint: 'c1', title: `Task ${id}`, owns: [`src/${n}.ts`, `test/${n}.test.js`], waits: [], why: 'test' }));
   const cps = [{
     id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: use ?? ['node', '-e', 'process.exit(0)'],
     status: 'open', commit: null, evidence: null,
   }];
-  const criteria = [{
-    id: 't1-run', task: 't1', claim: 'returns one',
-    test: ['node', '--test', '--test-name-pattern', 't1 returns', `test/${name}.test.js`],
-    mutation: { file: `src/${name}.ts`, intent: 'return two', find: '', replace: '' },
+  const criteria = named.map(([id, n]) => ({
+    id: `${id}-run`, task: id, claim: 'returns one',
+    test: ['node', '--test', '--test-name-pattern', `${id} returns`, `test/${n}.test.js`],
+    mutation: { file: `src/${n}.ts`, intent: 'return two', find: '', replace: '' },
     status: 'failed', evidence: null,
-  }];
+  }));
   return [
     '# Plan p1', '## Goal', '', 'Test goal.', '', '## Read first', '', 'Nothing.', '',
     '## Tasks', '', json(tasks), '', '## Checkpoints', '', json(cps), '',
@@ -105,8 +109,8 @@ function pins(id: string): string {
   return json([{ id: `${id}-run`, find: 'return 1;', replace: 'return 2;' }]);
 }
 
-// A board or other owned source that builds to `return 1;` and a test that holds it.
-function writeOwned(cwd: string, name: string): void {
+// A board or other owned source that builds to `return 1;` and a test that holds it, named for its task.
+function writeOwned(cwd: string, name: string, task: string): void {
   mkdirSync(join(cwd, 'src'), { recursive: true });
   mkdirSync(join(cwd, 'test'), { recursive: true });
   writeFileSync(join(cwd, 'src', `${name}.ts`), 'export function run() {\n  return 1;\n}\n');
@@ -115,7 +119,7 @@ function writeOwned(cwd: string, name: string): void {
     "import assert from 'node:assert/strict';",
     `import { run } from '../src/${name}.ts';`,
     '',
-    "test('t1 returns one', () => {",
+    `test('${task} returns one', () => {`,
     '  assert.equal(run(), 1);',
     '});',
     '',
@@ -125,12 +129,15 @@ function writeOwned(cwd: string, name: string): void {
 // The default answers of the builder and the code reviewer; a look session is answered by the test itself.
 function codeAndBuild(name: string, c: Call): SessionResult {
   if (c.role === 'builder') {
-    writeOwned(c.cwd, name);
+    writeOwned(c.cwd, name, c.task);
     return reply(pins(c.task));
   }
   if (c.role === 'reviewer') return reply(verdict(true, []));
   return reply('no plan here');
 }
+
+// The builders of a two-task plan: t1 writes the board, and t2 the note of planOn(..., 'note').
+const buildTwo = (c: Call): SessionResult => codeAndBuild(c.task === 't2' ? 'note' : 'board', c);
 
 function fakeStart(calls: Call[], behave: (c: Call) => SessionResult): Start {
   return async (o) => {
@@ -184,7 +191,7 @@ test('run look pass: a board change gets pictures and a look session before its 
 });
 
 test('run look fail: a failed look sends the task back with its reasons and one level up', async () => {
-  await withRepo({ [PLAN]: planOn('board') }, async (root) => {
+  await withRepo({ [PLAN]: planOn('board', undefined, 'note') }, async (root) => {
     const calls: Call[] = [];
     const { look } = looking();
     const start = fakeStart(calls, (c) => {
@@ -193,16 +200,40 @@ test('run look fail: a failed look sends the task back with its reasons and one 
           ? reply(verdict(false, ['t1: the cards have no 3 px border.']))
           : reply(verdict(true, []));
       }
-      return codeAndBuild('board', c);
+      return buildTwo(c);
     });
     const r = await runPlan(opts(root, start, look));
     assert.deepEqual(r, { state: 'done' });
-    const builds = buildsOf(calls);
+    const builds = buildsOf(calls).filter((c) => c.task === 't1');
     assert.equal(builds.length, 2);
     assert.ok(builds[1].prompt.includes('## Last attempt'));
     assert.ok(builds[1].prompt.includes('t1: the cards have no 3 px border.'));
     assert.equal(builds[0].model, 'haiku');
     assert.equal(builds[1].model, 'sonnet');
+    // The reason names t1 only, so t2 is not built again.
+    assert.equal(buildsOf(calls).filter((c) => c.task === 't2').length, 1);
+  });
+});
+
+test('run look fail: a reason that names no task sends every task back', async () => {
+  await withRepo({ [PLAN]: planOn('board', undefined, 'note') }, async (root) => {
+    const calls: Call[] = [];
+    const { look } = looking();
+    const start = fakeStart(calls, (c) => {
+      if (isLook(c)) {
+        return looksOf(calls).length === 1
+          ? reply(verdict(false, ['the header is too tall.']))
+          : reply(verdict(true, []));
+      }
+      return buildTwo(c);
+    });
+    const r = await runPlan(opts(root, start, look));
+    assert.deepEqual(r, { state: 'done' });
+    for (const task of ['t1', 't2']) {
+      const builds = buildsOf(calls).filter((c) => c.task === task);
+      assert.equal(builds.length, 2);
+      assert.ok(builds[1].prompt.includes('the header is too tall.'));
+    }
   });
 });
 
@@ -321,16 +352,22 @@ test('run look error: a look session that ends with an error fails the look', as
   await withRepo({ [PLAN]: planOn('board') }, async (root) => {
     const calls: Call[] = [];
     const { look } = looking();
+    // The first look session times out, the second ends with an error, and the third passes.
+    const ends: Partial<SessionResult>[] = [{ ok: false, timedOut: true }, { ok: false }];
     const start = fakeStart(calls, (c) => {
       if (isLook(c)) {
-        return looksOf(calls).length === 1 ? reply('boom', { ok: false }) : reply(verdict(true, []));
+        const n = looksOf(calls).length - 1;
+        return n < ends.length ? reply('boom', ends[n]) : reply(verdict(true, []));
       }
       return codeAndBuild('board', c);
     });
-    const r = await runPlan(opts(root, start, look));
+    const r = await runPlan(opts(root, start, look, ladderCfg(THREE_LEVELS)));
     assert.deepEqual(r, { state: 'done' });
-    assert.equal(looksOf(calls).length, 2);
-    assert.ok(buildsOf(calls)[1].prompt.includes('the look session ended with error'));
+    assert.equal(looksOf(calls).length, 3);
+    const builds = buildsOf(calls);
+    assert.equal(builds.length, 3);
+    assert.ok(builds[1].prompt.includes('the look session ended with timeout'));
+    assert.ok(builds[2].prompt.includes('the look session ended with error'));
   });
 });
 
@@ -392,6 +429,10 @@ test('look brief: the brief names each picture, the task sections and DESIGN.md'
   assert.ok(text.includes('## DESIGN.md'));
   assert.ok(text.includes('Cards have a 3 px border.'));
   assert.ok(text.includes('Test goal.'));
+  // DESIGN.md sits inside a data fence under its heading.
+  assert.match(text, /## DESIGN\.md\n\n[\s\S]*?BEGIN DATA (\w+)\nCards have a 3 px border\.\nEND DATA \1/);
+  // The verdict record the session must answer with.
+  assert.ok(text.includes('{"verdict": "fail", "reasons": ["t1: the cards have no 3 px border."]}'));
   assert.ok(lookBrief(plan, 'c1', null, pictures).includes('No DESIGN.md.'));
 });
 
