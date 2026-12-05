@@ -1154,19 +1154,19 @@ test('step lines prove failed: a proof that fails writes a prove step line with 
 
 test('step lines rule time: a rule test that waits 1500 ms gives the prove step line a wall clock of 1500 ms or more', async () => {
   const spec: Spec = { ...ONE_CP, tasks: [{ id: 't1', cp: 'c1', rules: [{ rule: 't1 waits', test: 't1 slow rule' }] }] };
-  // The task owns a second test file, which holds the rule's test; the criterion's test stays in its own file.
+  // The task owns a second test file, which holds the rule's test; the criterion's test stays in its own file. The wait is far longer than a prove run, so only the rule check can account for it.
   const plan = planFor(spec).replace('"test/t1.test.js"', '"test/t1.test.js",\n      "test/rule.test.js"');
   await withRepo({ [PLAN]: plan }, async (root) => {
     const start = fakeStart([], (c) => {
       if (c.role !== 'builder') return normal(c);
       writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
-      writeFileSync(join(c.cwd, 'test', 'rule.test.js'), `import { test } from 'node:test';\ntest('t1 slow rule', async () => {\n  await new Promise((r) => setTimeout(r, 1500));\n});\n`);
+      writeFileSync(join(c.cwd, 'test', 'rule.test.js'), `import { test } from 'node:test';\ntest('t1 slow rule', async () => {\n  await new Promise((r) => setTimeout(r, 8000));\n});\n`);
       return reply(pins(c.task));
     });
     assert.deepEqual(await runPlan(runOpts(root, start, defaults())), { state: 'done' });
     const prove = stepsOf(root).find((s) => s.step === 'prove');
     assert.equal(prove?.outcome, 'ok');
-    assert.ok((prove?.wall_ms ?? 0) >= 1500, String(prove?.wall_ms));
+    assert.ok((prove?.wall_ms ?? 0) >= 8000, String(prove?.wall_ms));
   });
 });
 
