@@ -732,4 +732,6 @@ Next plans, in order. Each is planned when its turn comes:
 ## Replaced
 
 - reply-bare-list, replaced by 0027-manual-actions-a-plan-can-name-steps: A reply that is a bare list of pins still reads as pins, with no skipped lines and no actions.
+- skill-builder-least, replaced by 0069-selfwind-gets-own-set: The rules about the least new code stand in the principle subtract-before-you-add, not in the builder skill, as principles-moved holds.
+- skill-lead-smallest, replaced by 0069-selfwind-gets-own-set: Planning the smallest change stands in the principle subtract-before-you-add, not in the lead skill, as principles-moved holds.
 - skill-plan-smallest, replaced by 0032-intake-before-the-planner-issue-68-an: A plan session is the intake and writes no plan, so the rule to plan the smallest change stands in the lead skill alone, as skill-lead-smallest holds.

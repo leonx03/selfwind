@@ -375,3 +375,7 @@ Next plans, in order. Each is planned when its turn comes:
 
 1. The human touches from idea to plan in the ledger, so that the measure of this plan can be read instead of counted by hand.
 2. The command and the skill under the name `intake`, if the owner wants the name.
+
+## Replaced
+
+- skill-lead-open-point, replaced by 0069-selfwind-gets-own-set: Step 4 of the lead skill says only that an open point of the goal is for the lead to settle, and never asking what the code answers stands in the principle never-block-on-the-human, as lead-open-point-settle holds.
