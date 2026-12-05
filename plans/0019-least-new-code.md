@@ -503,7 +503,7 @@ const SKILL = [
   '`skipped` holds one line for each thing you left out or did not check, and is empty when there is none. Say it there; do not hide it.',
 ];
 
-test('builder skill: the file is this text, line for line', () => {
+test('builder skill: the file is this text, ' + 'line for line', () => {
   const text = readFileSync(new URL('../skills/builder/SKILL.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(text, SKILL.join('\n') + '\n');
 });
