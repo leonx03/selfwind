@@ -250,6 +250,23 @@ test('a goal is carried from the lead to a shipped change', async () => {
   });
 });
 
+test('principles planner: the lead that plans a goal writes the principles its reply names under the role planner, and the committed plan holds no principles block', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const block = `${'```'}principles\n${JSON.stringify([{ name: 'test-behaviour-not-implementation', change: 'Named the behaviour of t1.' }])}\n${'```'}`;
+    const h = harness([`${planOne()}\n${block}`]);
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, [], {}) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const planner = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'planner');
+    assert.deepEqual(
+      read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
+        ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : [])),
+      [{ at: planner?.at, plan: id, role: 'planner', name: 'test-behaviour-not-implementation', change: 'Named the behaviour of t1.' }],
+    );
+    assert.ok(!git(root, ['show', `HEAD:plans/${id}.md`]).includes('```principles'));
+  });
+});
+
 test('rejected plan: a plan that check rejects is not run and goes back to the lead with its errors', async () => {
   const s = settings();
   await withRepo(s.files, async (root) => {

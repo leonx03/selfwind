@@ -288,3 +288,7 @@ Next plans, in order. Each is planned when its turn comes:
 
 1. Bugs first in the queue (goal 0039). It reads the mark with `isBugGoal` and `isBugPlan`.
 2. The commands doc and the README name `selfwind plan "bug #<number>"`.
+
+## Replaced
+
+- lead-bug-cause, replaced by 0069-selfwind-gets-own-set: Finding the cause first stands in the principle fix-root-causes, not in the lead skill, as principles-moved holds.

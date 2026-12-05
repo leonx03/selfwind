@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ledgerFile, read } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,6 +42,24 @@ test('demo --keep leaves a repo whose branch holds the built change and a done c
     assert.match(git(dir, ['show', 'selfwind/0001-add:src/add.ts']), /export function add/);
     const { plan } = loadPlan(git(dir, ['show', 'selfwind/0001-add:plans/0001-add.md']));
     assert.equal(plan?.checkpoints.find((c) => c.id === 'c1')?.status, 'done');
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('demo principle: the fake reviewer of the demo names prove-it-works, and the kept ledger holds one principle line for it', () => {
+  const r = demo(['--adapter', 'fake', '--keep']);
+  assert.equal(r.status, 0, r.stderr);
+  const dir = /^kept (.+)$/.exec(r.stdout.trim().split('\n').at(-1) ?? '')?.[1];
+  assert.ok(dir, r.stdout);
+  try {
+    const lines = read(ledgerFile(dir)).filter((e) => e.kind === 'principle');
+    assert.equal(lines.length, 1);
+    assert.deepEqual(
+      { role: lines[0].role, name: lines[0].name, plan: lines[0].plan },
+      { role: 'reviewer', name: 'prove-it-works', plan: '0001-add' },
+    );
+    assert.equal(lines[0].kind === 'principle' && lines[0].change, 'Checked that the test of add-sum fails when add subtracts.');
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

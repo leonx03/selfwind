@@ -40,6 +40,8 @@ const SKILL = [
   '',
   '`verdict` is `"pass"` or `"fail"`. `reasons` is a list of strings, empty when the verdict is `"pass"`.',
   '',
+  'Add a field `principles` when a principle of the index changed your verdict: one record per principle, with its `name` and the `change` it made, in one line.',
+  '',
   '## Before you reply',
   '',
   '- The files the diff names stand in your brief under `## Files`, as they are after the build. Read each of them there, not only the diff lines, and open a file with your tools only when it is not shown there.',

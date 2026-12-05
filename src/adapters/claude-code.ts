@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { cleanEnv } from '../env.ts';
+import { PRINCIPLES_DIR } from '../principles.ts';
 
 export type Role = 'lead' | 'builder' | 'reviewer';
 export interface Window { used: number; resetsAt: number }
@@ -44,7 +45,7 @@ function resetFrom(text: string, now: number): number {
 }
 
 // The harness reads an absolute path in rules as //<path>, a Windows drive as //c/...
-function toRulePath(dir: string): string {
+export function toRulePath(dir: string): string {
   const slashed = dir.replace(/\\/g, '/').replace(/\/+$/, '');
   const drive = /^([A-Za-z]):\/(.*)$/.exec(slashed);
   if (drive) return `//${drive[1].toLowerCase()}/${drive[2]}`;
@@ -281,7 +282,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       '-p', '--output-format', 'stream-json', '--verbose', '--model', opts.model, '--effort', opts.effort,
       '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '',
       ...toolArgs(opts.role),
-      '--settings', settingsFor(opts.role, opts.seat.dir, opts.read),
+      '--settings', settingsFor(opts.role, opts.seat.dir, [...(opts.read ?? []), PRINCIPLES_DIR]),
     ];
 
     try {

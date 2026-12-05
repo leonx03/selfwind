@@ -78,7 +78,12 @@ export interface Learn {
   cause: string; prevention: string; covered: string; goal: string;
 }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn;
+// One principle a session named in its reply: the time, plan and role of its session line, the name and the change it made.
+export interface PrincipleUsed {
+  kind: 'principle'; at: number; plan: string; role: string; name: string; change: string;
+}
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed;
 
 // The first moment a human touch is learned. The touches before it were read by hand.
 export const LEARN_FROM = Date.UTC(2026, 11, 5);
@@ -101,6 +106,7 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   released: { at: 'num', plan: 'str' },
   flaky: { at: 'num', plan: 'str', where: 'str', tests: 'str' },
   'flaky-goal': { at: 'num', plan: 'str', test: 'str' },
+  principle: { at: 'num', plan: 'str', role: 'str', name: 'str', change: 'str' },
   learn: {
     at: 'num', plan: 'str', what: 'str', touch_at: 'num', verdict: 'str',
     cause: 'str', prevention: 'str', covered: 'str', goal: 'str',
@@ -132,7 +138,7 @@ export function valid(value: unknown): value is Entry {
   const rec = value as Record<string, unknown>;
   const kind = rec.kind;
   if (kind === 'learn') return fieldsHold(rec, SCHEMA.learn) && typeof rec.verdict === 'string' && LEARN_VERDICTS.includes(rec.verdict);
-  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'released') return false;
+  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'principle' && kind !== 'released') return false;
   if (!fieldsHold(rec, SCHEMA[kind])) return false;
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
   const turns = rec.turns;

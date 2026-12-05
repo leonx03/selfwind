@@ -8,6 +8,7 @@ import type { SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
+import { principlesIndex } from '../src/principles.ts';
 import { checkNewPlan } from '../src/align.ts';
 import { buildBegun, reviewPlan } from '../src/planreview.ts';
 import type { ReviewOpts } from '../src/planreview.ts';
@@ -253,6 +254,24 @@ test('plan rewrite: the plan a lead rewrites is committed, with nothing else in 
     assert.equal(git(root, ['rev-parse', 'HEAD~1']).trim(), before);
     assert.equal(git(root, ['show', '--format=', '--name-only', 'HEAD']).trim(), 'plans/p1.md');
     assert.equal(git(root, ['status', '--porcelain']), '');
+  });
+});
+
+test('principles review ledger: the plan reviewer and the lead that rewrites the plan each write the principles their reply names under their role', async () => {
+  await withRepo(async (root) => {
+    const failed = `${FENCE}json\n${JSON.stringify({
+      verdict: 'fail', reasons: ['t1: a rule has no test.'], principles: [{ name: 'prove-it-works', change: 'Read the rule of t1 against its test.' }],
+    })}\n${FENCE}`;
+    const block = `${FENCE}principles\n${JSON.stringify([{ name: 'fix-root-causes', change: 'Named the missing test of t1.' }])}\n${FENCE}`;
+    const h = harness([failed], [`${planOne('Second goal.')}\n${block}`]);
+    assert.equal(await reviewPlan(optsOf(root, h, [])), 'rewritten');
+    const principles = read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
+      ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : []));
+    assert.deepEqual(principles, [
+      { at: NOW, plan: 'p1', role: 'plan-reviewer', name: 'prove-it-works', change: 'Read the rule of t1 against its test.' },
+      { at: NOW, plan: 'p1', role: 'lead', name: 'fix-root-causes', change: 'Named the missing test of t1.' },
+    ]);
+    assert.equal(planOf(root), planOne('Second goal.'));
   });
 });
 
@@ -506,5 +525,16 @@ test('rewrite on the planner: the lead that rewrites a plan runs on each pair of
     assert.deepEqual(ranOn(h), ['reviewer sonnet/high', 'lead p1/high', 'lead p2/xhigh']);
     assert.deepEqual(read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [`${e.role} ${e.model}/${e.effort}`] : [])),
       ['plan-reviewer sonnet/high', 'lead p1/high', 'lead p2/xhigh']);
+  });
+});
+
+test('principles plan review: the prompt of the plan reviewer holds the index after its skill', async () => {
+  await withRepo(async (root) => {
+    const h = harness([verdict(true, [])]);
+    const lines: string[] = [];
+    assert.equal(await reviewPlan(optsOf(root, h, lines)), 'passed');
+    const prompt = h.calls[0].prompt;
+    assert.ok(prompt.startsWith('# Plan reviewer\n'), prompt.slice(0, 80));
+    assert.ok(prompt.includes(`\n\n${principlesIndex()}\n\n# Plan review brief\n`));
   });
 });

@@ -12,17 +12,7 @@ You build one task. The brief is your whole instruction: its Goal, Read first, t
 - No commit, no push, nothing outside the working directory, no secret-shaped text (keys, tokens, passwords, private addresses).
 - A line `Image: <full path>` in your brief names a screenshot of the owner: read that file with Read, and never copy it into your working directory.
 - Make each criterion's test pass. The test's name contains the pattern of the criterion's `test` command. Run that command and read its result.
-- Never weaken a test: no skip, no loosened or deleted assertion, no special case for the test in the code.
 - Write one test for each record in the task's `rules`. Its name is exactly the record's `test`, written once as one string literal in a test file the task owns, and it fails when that rule is broken. Before the review Selfwind runs each one by that name, and a missing or failing one sends the task back.
-
-## The least new code
-
-- Reuse what the repo already has before you write something new. Look for the helper first.
-- Build what the task names and nothing else: no option, no layer and no abstraction that nobody asked for.
-- Fix a cause once, where it starts, and look at every caller of what you change.
-- Finish every part the task names.
-- Never cut validation, a security check or the handling that prevents data loss to save code.
-- A plan that gives its code in full comes first: where the brief says to copy lines as they stand, copy them.
 
 ## Pins
 
@@ -53,4 +43,4 @@ Reply with one record and nothing else, as one `json` block.
 
 A step is `run` (`command`, a list), `open` (`url`, and a list `fill` of `field` and `value`) or `ask` (`name` and `prompt`; later steps use the value as `{name}`). Selfwind asks the human one question about each action, and the human starts it.
 
-A step runs in the human's own shell, where an agent's credentials can be set too. A step that reads a secret from a password manager uses the human's own login: it clears the agent's variable for that one command (for 1Password `OP_SERVICE_ACCOUNT_TOKEN`) and names the human's account. A `run` step is no shell, so a pipe or a variable needs a shell named in the command (`powershell -NoProfile -Command` on Windows, `bash -c` elsewhere). A secret already in a password manager goes from there straight into the command that needs it through that pipe, never through `ask`, an argument or a file, and the step stops before it writes anything when it read nothing; `ask` is for what no manager holds, such as a one-time code.
+`principles` is a field you add when a principle of the index changed your work: one record per principle, with its `name` and the `change` it made, in one line.

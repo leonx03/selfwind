@@ -10,17 +10,6 @@ test('lead limit: the lead skill names the limits of 2 checkpoints and 5 tasks',
   assert.ok(skill.includes('at most 5 tasks'), 'missing "at most 5 tasks"');
 });
 
-test('lead smallest change: the plan rules of the lead skill say to plan the smallest change that reaches the goal', () => {
-  const lines = skill.replace(/\r\n/g, '\n').split('\n');
-  const rules = lines.indexOf('## Plan rules');
-  const next = lines.findIndex((line, i) => i > rules && line.startsWith('## '));
-  assert.ok(rules >= 0 && next > rules, 'the section Plan rules is found');
-  const smallest = 'Plan the smallest change that reaches the goal. Reuse what the repo already has, and add no task for something nobody asked for.';
-  const at = lines.indexOf(smallest);
-  assert.ok(at > rules && at < next, 'the sentence stands on a line of its own in Plan rules');
-  assert.equal(lines.filter((line) => line === smallest).length, 1);
-});
-
 test('lead replaced: the plan rules of the lead skill say that a plan which changes a pinned line names its criterion and adds the Replaced line to the older plan', () => {
   const lines = skill.replace(/\r\n/g, '\n').split('\n');
   const rules = lines.indexOf('## Plan rules');
@@ -45,9 +34,9 @@ test('lead use: the lead skill says the use command runs the program the way a u
   assert.ok(useLine >= 0 && lines[useLine + 1] === checkRule, 'the check rule comes right after the line about test and use');
 });
 
-test('lead open point: the lead skill says that an open point of the goal is settled from the code and asked about only when the code does not answer it', () => {
+test('lead open point: the lead skill says that an open point of the goal is for the lead to settle', () => {
   const lines = skill.replace(/\r\n/g, '\n').split('\n');
-  const line = '4. An open point that the goal names is yours to settle. Read the code first, and ask about it only when the code does not answer it and only the human can decide it. Never ask what the code answers.';
+  const line = '4. An open point that the goal names is yours to settle.';
   assert.equal(lines.filter((l) => l === line).length, 1, 'the line stands in the file exactly once');
   const at = lines.indexOf(line);
   const start = lines.indexOf('## Start');
@@ -56,14 +45,13 @@ test('lead open point: the lead skill says that an open point of the goal is set
   assert.ok(lines[at - 1]?.startsWith('3. Ask a question only when'), 'the line before it is the third step');
 });
 
-test('lead bug goal: the lead skill says that a bug goal is planned from its cause, with a reproducing test in the first task, or asked about', () => {
+test('lead bug goal: the lead skill says that a bug goal is planned with a reproducing test in the first task, or asked about', () => {
   const lines = skill.replace(/\r\n/g, '\n').split('\n');
   const heading = '## A bug goal';
   const intro = 'A goal that starts with `Bug: ` is a bug goal. Its plan is a bug plan: the title line starts with `# Bug: `, and the plan check holds it to the criterion `reproduce`.';
   const steps = [
-    '1. Find the cause first. Read the evidence in the goal and the code it leads to, until you can name the line that goes wrong and why.',
-    '2. The first task of the first checkpoint adds a test that fails on the current main because of the bug, and makes the smallest fix. Its criterion `reproduce` runs that test, which is a file the task owns, and its mutation undoes the fix in another file, so that the test is red again.',
-    '3. When you cannot make the bug show in a test, ask one question about it instead of a plan, with your recommendation.',
+    '1. The first task of the first checkpoint adds a test that fails on the current main because of the bug, and makes the smallest fix. Its criterion `reproduce` runs that test, which is a file the task owns, and its mutation undoes the fix in another file, so that the test is red again.',
+    '2. When you cannot make the bug show in a test, ask one question about it instead of a plan, with your recommendation.',
   ];
   for (const line of [heading, intro, ...steps]) {
     assert.equal(lines.filter((l) => l === line).length, 1, `the line stands in the file exactly once: ${line}`);
@@ -78,10 +66,9 @@ test('lead bug goal: the lead skill says that a bug goal is planned from its cau
   const i1 = body.indexOf(intro);
   const i2 = body.indexOf(steps[0]);
   const i3 = body.indexOf(steps[1]);
-  const i4 = body.indexOf(steps[2]);
-  assert.ok(i1 >= 0 && i1 < i2 && i2 < i3 && i3 < i4, 'the intro and the three steps stand in order between the headings');
+  assert.ok(i1 >= 0 && i1 < i2 && i2 < i3, 'the intro and the two steps stand in order between the headings');
   assert.equal(lines[reply - 1], '', 'the line before ## Reply with questions is empty');
-  assert.equal(lines[reply - 2], steps[2], 'the line before that is the third numbered line');
+  assert.equal(lines[reply - 2], steps[1], 'the line before that is the second numbered line');
 });
 
 test('lead design: the plan rules of the lead skill say that only a task that changes a screen names DESIGN.md and its artboard, in its own section, and owns the artboard', () => {

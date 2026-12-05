@@ -5,6 +5,7 @@ import { openSession } from '../adapters/claude-code-open.ts';
 import { modelsOf, readConfig } from '../config.ts';
 import { DIRECTION_SHAPE, directionOf, directionText } from '../direction.ts';
 import { BIN } from '../self.ts';
+import { principlesIndex } from '../principles.ts';
 
 export const summary = 'plan "<idea>" [--print]: open a plan session for an idea';
 
@@ -45,7 +46,7 @@ export function opening(root: string, idea: string): string {
     `- Show command: node ${bin} plan --show .selfwind/direction.json`,
     `- Start command: node ${bin} start "<goal>"`,
   ];
-  return `${bodyOf(skill)}\n\n${brief.join('\n')}\n`;
+  return `${bodyOf(skill)}\n\n${principlesIndex()}\n\n${brief.join('\n')}\n`;
 }
 
 // Opens the session, or prints its first message. Returns the exit code.
