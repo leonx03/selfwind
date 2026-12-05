@@ -643,3 +643,42 @@ test('ticket reply status: a plan with replies ends its line with the count and 
     );
   });
 });
+
+const CLOSED_COMMIT = '0123abc' + '1'.repeat(33);
+
+function closedText(): string {
+  return JSON.stringify({ at: 3, plan: 'g', test: 't', newest: 1, commit: CLOSED_COMMIT, commit_at: 2 });
+}
+
+test('closed goal listed: a plan id whose only file is its closed file is on the list', () => {
+  withRepo((dir) => {
+    writePlans(dir, { 'g.closed.json': closedText() });
+    assert.deepEqual(statusOf(dir).map((p) => p.id), ['g']);
+  });
+});
+
+test('closed goal shipped: a closed goal with an answered question is Shipped with a note that names the commit', () => {
+  withRepo((dir) => {
+    writePlans(dir, { 'g.closed.json': closedText(), 'g.questions.json': questionsText(true) });
+    const s = stateOf(dir, 'g');
+    assert.equal(s.state, 'Shipped');
+    assert.equal(s.note, 'closed: fixed by 0123abc');
+    assert.deepEqual(s.questions, []);
+  });
+});
+
+test('closed goal open: a closed goal with an open question needs an answer', () => {
+  withRepo((dir) => {
+    writePlans(dir, { 'g.closed.json': closedText(), 'g.questions.json': questionsText(false) });
+    assert.equal(stateOf(dir, 'g').state, 'Needs answer');
+  });
+});
+
+test('closed goal broken: a closed file that does not read is Shipped with the note closed', () => {
+  withRepo((dir) => {
+    writePlans(dir, { 'g.closed.json': 'not json' });
+    const s = stateOf(dir, 'g');
+    assert.equal(s.state, 'Shipped');
+    assert.equal(s.note, 'closed');
+  });
+});
