@@ -497,7 +497,7 @@ test("use replan run: a checkpoint whose use command fails gets one lead session
   });
 });
 
-test('use climbs run: after a re-plan a failing use command steps the task up the builder ladder and parks at the top with no second lead session', async () => {
+test('use climbs run: after a re-plan a failing use command climbs the builder ladder, gets one more re-plan at the top, and parks after that with no third lead session', async () => {
   const spec: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
   const kept = planFor(spec).replace('Test goal.', 'Test goal, re-planned.');
   await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
@@ -507,10 +507,31 @@ test('use climbs run: after a re-plan a failing use command steps the task up th
     assert.equal(r.state, 'parked');
     if (r.state !== 'parked') return;
     assert.deepEqual(r.tasks, ['t1']);
-    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 2);
     const lead = calls.findIndex((c) => c.role === 'lead');
     const after = calls.slice(lead + 1).filter((c) => c.role === 'builder').map((c) => c.model);
-    assert.deepEqual(after, ['haiku', 'sonnet']);
+    assert.deepEqual(after, ['haiku', 'sonnet', 'haiku', 'sonnet']);
+  });
+});
+
+test('second re-plan run: after an accepted re-plan a task that fails at the top again gets a second lead session with the advice in its prompt, and the checkpoint is done when that re-plan works', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'lead') {
+        const n = calls.filter((x) => x.role === 'lead').length;
+        return reply(planFor(ONE_CP).replace('Test goal.', `Test goal, re-planned ${n}.`));
+      }
+      if (c.role === 'builder' && c.attempt < 2) return reply('boom', { ok: false });
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    const leads = calls.filter((c) => c.role === 'lead');
+    assert.equal(leads.length, 2);
+    assert.ok(!leads[0].prompt.includes('again after a re-plan'));
+    assert.ok(leads[1].prompt.includes('failed at the top of the ladder again after a re-plan'));
+    assert.ok(leads[1].prompt.includes('Re-plan t1 with smaller slices, or correct the criterion if the proof is wrong.'));
   });
 });
 
@@ -1025,13 +1046,13 @@ test('answer once: a second checkpoint gets no re-plan', async () => {
   });
 });
 
-test('answer spent: tasks that fail at the top after the answer\'s re-plan park', async () => {
+test('answer spent: tasks that fail at the top after the re-plan of the answer get one more re-plan and then park', async () => {
   await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
     const calls: Call[] = [];
     const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(firstLead(calls, planFor(ONE_CP))) : reply('boom', { ok: false })));
     const r = await runPlan({ ...runOpts(root, start, ladderCfg(ONE_LEVEL)), answered: ANSWER });
     assert.equal(r.state, 'parked');
-    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 2);
   });
 });
 
@@ -1407,7 +1428,7 @@ test('own list lead: a task that fails on the last pair of the builder list is r
     assert.equal(r.state, 'parked');
   });
   assert.deepEqual(pairsOf(calls, 'builder'), ['b0/low', 'b1/high']);
-  assert.deepEqual(pairsOf(calls, 'lead'), ['l0/low', 'l1/xhigh']);
+  assert.deepEqual(pairsOf(calls, 'lead'), ['l0/low', 'l1/xhigh', 'l0/low', 'l1/xhigh']);
   assert.deepEqual(pairsOf(calls, 'reviewer'), []);
 });
 

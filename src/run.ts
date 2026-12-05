@@ -467,7 +467,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
   const replan = async (
     st: State, cp: Checkpoint, answered?: { question: string; answer: string },
-    replies: { text: string; at: number }[] = [], use?: string,
+    replies: { text: string; at: number }[] = [], use?: string, advice?: string,
   ): Promise<'restart' | void> => {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
@@ -484,7 +484,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         const [model, effort] = leads[picked.level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use, advice)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
           read: attachmentsRead(root, planId),
@@ -525,7 +525,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       case 'use': await useStep(move.deadlineMs, st, cp); return 'continue';
       case 'commit': commitCheckpoint(st, cp); return 'restart';
       case 'step-up': stepUp(move.tasks, st); return 'continue';
-      case 're-plan': return (await replan(st, cp, undefined, [], st.use === 'failed' ? lastUse : undefined)) ?? 'continue';
+      case 're-plan': return (await replan(st, cp, undefined, [], st.use === 'failed' ? lastUse : undefined, move.advice)) ?? 'continue';
       case 'park':
         dropAllScratch();
         return { state: 'parked', checkpoint: cp.id, tasks: move.tasks, question: move.question, recommendation: move.recommendation };

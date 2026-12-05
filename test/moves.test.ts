@@ -53,17 +53,38 @@ test('step up: a failed proof moves the failing task exactly one level up', () =
   assert.deepEqual(nextMove(s2, 0, cfg), { kind: 'step-up', tasks: [{ id: 'b', level: 2 }] });
 });
 
-test('re-plan then park: a failure at the top re-plans once, then parks with a question and a recommendation', () => {
+test('re-plan then park: a failure at the top re-plans twice, then parks with a question and a recommendation', () => {
   const top = withTasks([{ id: 'a', waits: [], level: 2, phase: 'promoted' }], { proof: 'failed', blamed: ['a'], replans: 0 });
   assert.deepEqual(nextMove(top, 0, cfg), { kind: 're-plan', tasks: ['a'] });
 
-  const again = { ...top, replans: 1 };
-  const m = nextMove(again, 0, cfg);
-  assert.equal(m.kind, 'park');
-  if (m.kind !== 'park') return;
-  assert.deepEqual(m.tasks, ['a']);
-  assert.ok(m.question.includes('a'));
-  assert.ok(m.recommendation.length > 0);
+  const once = nextMove({ ...top, replans: 1 }, 0, cfg);
+  assert.equal(once.kind, 're-plan');
+  if (once.kind !== 're-plan') return;
+  assert.deepEqual(once.tasks, ['a']);
+  assert.ok(once.advice !== undefined && once.advice.length > 0);
+
+  for (const replans of [2, 3]) {
+    const m = nextMove({ ...top, replans }, 0, cfg);
+    assert.equal(m.kind, 'park');
+    if (m.kind !== 'park') return;
+    assert.deepEqual(m.tasks, ['a']);
+    assert.ok(m.question.includes('a'));
+    assert.ok(m.recommendation.length > 0);
+  }
+});
+
+test('second re-plan: a failure at the top after one re-plan is a re-plan whose advice is the recommendation of the park', () => {
+  const states: State[] = [
+    withTasks([{ id: 'a', waits: [], level: 2, phase: 'promoted' }], { proof: 'failed', blamed: ['a'], replans: 1 }),
+    withTasks([{ id: 'a', waits: [], level: 2, phase: 'promoted' }], { proof: 'passed', review: 'passed', use: 'failed', blamed: [], replans: 1 }),
+    withTasks([{ id: 'a', waits: [], level: 2, phase: 'failed' }], { replans: 1 }),
+  ];
+  for (const s of states) {
+    const park = nextMove({ ...s, replans: 2 }, 0, cfg);
+    assert.equal(park.kind, 'park');
+    if (park.kind !== 'park') return;
+    assert.deepEqual(nextMove(s, 0, cfg), { kind: 're-plan', tasks: ['a'], advice: park.recommendation });
+  }
 });
 
 test('use replan: a failed use before any re-plan re-plans every failing task, at any level', () => {
@@ -80,12 +101,16 @@ test('use replan: a failed use before any re-plan re-plans every failing task, a
   assert.deepEqual(nextMove(low, 0, cfg), { kind: 're-plan', tasks: ['a'] });
 });
 
-test('use climbs: a failed use after a re-plan steps the failing tasks up one level, and parks at the top', () => {
+test('use climbs: a failed use after a re-plan steps the failing tasks up one level, re-plans once more at the top, and parks at the top after two re-plans', () => {
   const low = withTasks([{ id: 'a', waits: [], level: 0, phase: 'promoted' }], { proof: 'passed', review: 'passed', use: 'failed', blamed: [], replans: 1 });
   assert.deepEqual(nextMove(low, 0, cfg), { kind: 'step-up', tasks: [{ id: 'a', level: 1 }] });
 
   const top = withTasks([{ id: 'a', waits: [], level: 2, phase: 'promoted' }], { proof: 'passed', review: 'passed', use: 'failed', blamed: [], replans: 1 });
-  const m = nextMove(top, 0, cfg);
+  const once = nextMove(top, 0, cfg);
+  assert.equal(once.kind, 're-plan');
+  if (once.kind !== 're-plan') return;
+  assert.deepEqual(once.tasks, ['a']);
+  const m = nextMove({ ...top, replans: 2 }, 0, cfg);
   assert.equal(m.kind, 'park');
   if (m.kind !== 'park') return;
   assert.deepEqual(m.tasks, ['a']);
@@ -258,7 +283,10 @@ test('re-plan then park: several failing tasks with one at the top re-plan with 
   ];
   const s = withTasks(tasks, { proof: 'failed', blamed: ['b'], replans: 0 });
   assert.deepEqual(nextMove(s, 0, cfg), { kind: 're-plan', tasks: ['a', 'b', 'c'] });
-  const m = nextMove({ ...s, replans: 1 }, 0, cfg);
+  const once = nextMove({ ...s, replans: 1 }, 0, cfg);
+  assert.equal(once.kind, 're-plan');
+  if (once.kind === 're-plan') assert.deepEqual(once.tasks, ['a', 'b', 'c']);
+  const m = nextMove({ ...s, replans: 2 }, 0, cfg);
   assert.equal(m.kind, 'park');
   if (m.kind === 'park') assert.deepEqual(m.tasks, ['a', 'b', 'c']);
 });
@@ -274,7 +302,7 @@ test('re-plan then park: the park question names each failing task and both text
       { id: 'alpha', waits: [], level: 2, phase: 'failed' },
       { id: 'beta', waits: [], level: 2, phase: 'failed' },
     ],
-    { replans: 1 },
+    { replans: 2 },
   );
   const m = nextMove(s, 0, cfg);
   assert.equal(m.kind, 'park');

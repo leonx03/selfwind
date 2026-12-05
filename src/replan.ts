@@ -8,7 +8,7 @@ const CHECKPOINT_ID = /^[a-z0-9][a-z0-9.-]*$/;
 export function replanBrief(
   planText: string, checkpointId: string, notes: string,
   answered?: { question: string; answer: string }, replies: { text: string; at: number }[] = [],
-  use?: string,
+  use?: string, advice?: string,
 ): string {
   if (!CHECKPOINT_ID.test(checkpointId)) throw new Error(`invalid checkpoint id ${checkpointId}`);
   const parts = [
@@ -27,6 +27,8 @@ export function replanBrief(
     parts.push(`The owner answered the question that parked checkpoint ${checkpointId}. Reply with the whole corrected plan file.`);
   } else if (replies.length > 0) {
     parts.push(`The owner added replies to this plan before checkpoint ${checkpointId} starts. Change what they ask for in the open checkpoints, and reply with the whole corrected plan file.`);
+  } else if (advice !== undefined) {
+    parts.push(`Checkpoint ${checkpointId} failed at the top of the ladder again after a re-plan. This is the last re-plan before the owner is asked. ${advice} Reply with the whole corrected plan file.`);
   } else if (use !== undefined) {
     parts.push(`The use command of checkpoint ${checkpointId} failed; its output stands above. Correct the use command or the tasks of the open checkpoints, and reply with the whole corrected plan file.`);
   } else {
