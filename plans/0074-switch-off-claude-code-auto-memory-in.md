@@ -25,9 +25,7 @@ Both rules stay as they are, so the change keeps both texts word for word and ad
 
 ```json
 [
-  {"id": "t1", "checkpoint": "c1", "title": "Every session starts with Claude Code auto memory switched off", "owns": ["src/adapters/claude-code.ts", "test/adapter.test.ts"], "waits": [], "why": "", "rules": [
-    {"rule": "Every session that startSession starts has CLAUDE_CODE_DISABLE_AUTO_MEMORY set to 1 in its env, with a seat folder and without one.", "test": "session memory: every session starts with Claude Code auto memory switched off, with or without a seat folder"}
-  ]}
+  {"id":"t1","checkpoint":"c1","title":"Every session starts with Claude Code auto memory switched off","owns":["src/adapters/claude-code.ts","test/adapter.test.ts"],"waits":[],"why":"","rules":[{"rule":"Every session that startSession starts has CLAUDE_CODE_DISABLE_AUTO_MEMORY set to 1 in its env, with a seat folder and without one.","test":"session memory: every session starts with Claude Code auto memory switched off, with or without a seat folder"}]}
 ]
 ```
 
@@ -41,7 +39,7 @@ Both rules stay as they are, so the change keeps both texts word for word and ad
 
 ```json
 [
-  {"id": "c1", "title": "Sessions start with auto memory off", "delivers": "Every Claude Code session that Selfwind starts gets CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in its clean env, next to its seat's CLAUDE_CONFIG_DIR. Auto memory stays off, with or without a seat folder.", "use": ["node", "-e", "const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'selfwind-memory-'));const home=path.join(dir,'home');const seat=path.join(home,'.selfwind','seats','seat-a');fs.mkdirSync(seat,{recursive:true});fs.writeFileSync(path.join(home,'.selfwind','seats.json'),JSON.stringify([{name:'seat-a',harness:'claude-code',dir:seat}]));const work=path.join(dir,'work');fs.mkdirSync(work);const rec=path.join(dir,'rec.cjs');const out=path.join(dir,'env.json');fs.writeFileSync(rec,\"require('fs').writeFileSync(process.argv[2],JSON.stringify(process.env))\");cp.spawnSync(process.execPath,[path.resolve('bin/selfwind.ts'),'session','--role','reviewer','--prompt','hi','--bin',JSON.stringify([process.execPath,rec,out])],{cwd:work,env:{...process.env,HOME:home,USERPROFILE:home},stdio:'inherit'});const env=JSON.parse(fs.readFileSync(out,'utf8'));const ok=env.CLAUDE_CODE_DISABLE_AUTO_MEMORY==='1'&&env.CLAUDE_CONFIG_DIR===seat;console.log('auto memory switch: '+env.CLAUDE_CODE_DISABLE_AUTO_MEMORY+', seat dir passed: '+(env.CLAUDE_CONFIG_DIR===seat));process.exit(ok?0:1);"], "status": "open", "commit": null, "evidence": null}
+  {"id":"c1","title":"Sessions start with auto memory off","delivers":"Every Claude Code session that Selfwind starts gets CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in its clean env, next to its seat's CLAUDE_CONFIG_DIR. Auto memory stays off, with or without a seat folder.","use":["node","-e","const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'selfwind-memory-'));const home=path.join(dir,'home');const seat=path.join(home,'.selfwind','seats','seat-a');fs.mkdirSync(seat,{recursive:true});fs.writeFileSync(path.join(home,'.selfwind','seats.json'),JSON.stringify([{name:'seat-a',harness:'claude-code',dir:seat}]));const work=path.join(dir,'work');fs.mkdirSync(work);const rec=path.join(dir,'rec.cjs');const out=path.join(dir,'env.json');fs.writeFileSync(rec,\"require('fs').writeFileSync(process.argv[2],JSON.stringify(process.env))\");cp.spawnSync(process.execPath,[path.resolve('bin/selfwind.ts'),'session','--role','reviewer','--prompt','hi','--bin',JSON.stringify([process.execPath,rec,out])],{cwd:work,env:{...process.env,HOME:home,USERPROFILE:home},stdio:'inherit'});const env=JSON.parse(fs.readFileSync(out,'utf8'));const ok=env.CLAUDE_CODE_DISABLE_AUTO_MEMORY==='1'&&env.CLAUDE_CONFIG_DIR===seat;console.log('auto memory switch: '+env.CLAUDE_CODE_DISABLE_AUTO_MEMORY+', seat dir passed: '+(env.CLAUDE_CONFIG_DIR===seat));process.exit(ok?0:1);"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -57,7 +55,7 @@ The planner could not run the installed Claude Code to check which switch it hon
 
 ```json
 [
-  {"id": "session-auto-memory-off", "task": "t1", "claim": "Every session starts with CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in its env.", "test": ["node", "--test", "--test-name-pattern", "session memory", "test/adapter.test.ts"], "mutation": {"file": "src/adapters/claude-code.ts", "intent": "Drop CLAUDE_CODE_DISABLE_AUTO_MEMORY from the extras that startSession passes to cleanEnv.", "find": "", "replace": ""}, "status": "failed", "evidence": null}
+  {"id":"session-auto-memory-off","task":"t1","claim":"Every session starts with CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in its env.","test":["node","--test","--test-name-pattern","session memory","test/adapter.test.ts"],"mutation":{"file":"src/adapters/claude-code.ts","intent":"Drop CLAUDE_CODE_DISABLE_AUTO_MEMORY from the extras that startSession passes to cleanEnv.","find":"{ CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', ...(opts.seat.dir","replace":"{ ...(opts.seat.dir"},"status":"failed","evidence":null}
 ]
 ```
 

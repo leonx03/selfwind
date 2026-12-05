@@ -148,6 +148,20 @@ test('session seat: the session runs on the seat it was given', async () => {
   });
 });
 
+test('session memory: every session starts with Claude Code auto memory switched off, with or without a seat folder', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'ok'));
+    assert.equal(r.ok, true);
+    assert.equal(recorded(dir).env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  });
+  await inDir(async (dir) => {
+    const seatDir = join(dir, 'seat');
+    const r = await startSession(opts(dir, 'ok', 'reviewer', { seat: { name: 'seat-a', dir: seatDir } }));
+    assert.equal(r.ok, true);
+    assert.equal(recorded(dir).env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  });
+});
+
 test('read-only tools: a reviewer and a lead get no tool that writes or runs', async () => {
   for (const role of ['reviewer', 'lead'] as const) {
     await inDir(async (dir) => {
