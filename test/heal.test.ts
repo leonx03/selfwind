@@ -9,6 +9,7 @@ import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { heal, lastShip, release, revertShip } from '../src/heal.ts';
 import { append, ledgerFile, read } from '../src/ledger.ts';
+import type { Step } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 
 const FENCE = '```';
@@ -861,5 +862,41 @@ test('red twice: the heal log file holds the output of both runs', async () => {
     repo.cleanup();
     rmSync(counter, { force: true });
     rmSync(script, { force: true });
+  }
+});
+
+test('heal step: a heal that runs the suite writes one heal step line per run, with the plan of the last ship and an empty checkpoint', async () => {
+  const repo = makeRepo();
+  try {
+    const { root } = repo;
+    ship(repo);
+    const res = await heal({ root, config: cfg() });
+    assert.equal(res.state, 'reverted');
+    const steps = read(ledgerFile(root)).filter((e): e is Step => e.kind === 'step' && e.step === 'heal');
+    assert.deepEqual(steps.map((s) => [s.plan, s.checkpoint, s.outcome]), [['p1', '', 'failed'], ['p1', '', 'failed']]);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test('heal step none: a heal that skips the suite or has no suite writes no step line', async () => {
+  const skipped = makeRepo();
+  try {
+    const { root } = skipped;
+    ship(skipped);
+    const passed = { commit: head(root), tree: sh(root, ['rev-parse', 'HEAD^{tree}']).trim() };
+    await heal({ root, config: cfg(), passed });
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'step').length, 0);
+  } finally {
+    skipped.cleanup();
+  }
+  const none = makeRepo();
+  try {
+    const { root } = none;
+    ship(none);
+    assert.deepEqual(await heal({ root, config: cfg({ suite: null }) }), { state: 'no-suite' });
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'step').length, 0);
+  } finally {
+    none.cleanup();
   }
 });

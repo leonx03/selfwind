@@ -18,6 +18,7 @@ export interface Session {
   wall_ms: number;
   outcome: 'ok' | 'error' | 'timeout' | 'limited';
   turns?: number;
+  api_ms?: number;
 }
 
 export interface Limit {
@@ -93,7 +94,10 @@ export interface Unused { kind: 'unused'; at: number; name: string; goal: string
 // The route a plan takes after its check. A plan built before the route change has no route line and runs as normal.
 export interface RouteLine { kind: 'route'; at: number; plan: string; route: 'short' | 'normal' | 'short to normal'; tasks: number }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed | Miss | Candidate | Unused | RouteLine;
+// One step outside the sessions: its plan, its checkpoint (empty for the suite and the merge of a ship), its start time and wall clock, and its outcome.
+export interface Step { kind: 'step'; at: number; plan: string; checkpoint: string; step: 'prove' | 'use' | 'suite' | 'merge' | 'heal'; wall_ms: number; outcome: 'ok' | 'failed' | 'timeout' }
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed | Miss | Candidate | Unused | RouteLine | Step;
 
 // The first moment a human touch is learned. The touches before it were read by hand.
 export const LEARN_FROM = Date.UTC(2026, 11, 5);
@@ -102,6 +106,8 @@ const LEARN_VERDICTS: readonly string[] = ['needed', 'avoidable', 'unread'];
 type Field = 'str' | 'num' | 'outcome';
 
 const OUTCOMES: readonly string[] = ['ok', 'error', 'timeout', 'limited'];
+const STEPS: readonly string[] = ['prove', 'use', 'suite', 'merge', 'heal'];
+const STEP_OUTCOMES: readonly string[] = ['ok', 'failed', 'timeout'];
 
 const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   session: {
@@ -125,9 +131,28 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   candidate: { at: 'num', name: 'str', what: 'str', plans: 'str', verdict: 'str', reason: 'str', goal: 'str' },
   unused: { at: 'num', name: 'str', goal: 'str' },
   route: { at: 'num', plan: 'str', route: 'str', tasks: 'num' },
+  step: { at: 'num', plan: 'str', checkpoint: 'str', step: 'str', wall_ms: 'num', outcome: 'str' },
 };
 
 const ROUTES: readonly string[] = ['short', 'normal', 'short to normal'];
+
+// The model time of a session line: `api_ms` when the harness reported a number of 0 or more, else no field.
+export function modelTime(r: { apiMs?: number | null }): { api_ms?: number } {
+  const n = r.apiMs;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? { api_ms: n } : {};
+}
+
+// The outcome of a step that ran a command: timeout when it timed out, ok for exit code 0, else failed.
+export function stepOutcome(r: { code: number | null; timedOut: boolean }): Step['outcome'] {
+  if (r.timedOut) return 'timeout';
+  return r.code === 0 ? 'ok' : 'failed';
+}
+
+// The outcome of a prove step: ok when the proof passed, timeout when its run timed out, else failed.
+export function proveOutcome(passed: boolean, r: { timedOut: boolean }): Step['outcome'] {
+  if (passed) return 'ok';
+  return r.timedOut ? 'timeout' : 'failed';
+}
 
 export function ledgerFile(root: string): string {
   return join(root, '.selfwind', 'ledger.jsonl');
@@ -155,11 +180,15 @@ export function valid(value: unknown): value is Entry {
   const kind = rec.kind;
   if (kind === 'learn') return fieldsHold(rec, SCHEMA.learn) && typeof rec.verdict === 'string' && LEARN_VERDICTS.includes(rec.verdict);
   if (kind === 'route') return fieldsHold(rec, SCHEMA.route) && typeof rec.route === 'string' && ROUTES.includes(rec.route);
+  if (kind === 'step') return fieldsHold(rec, SCHEMA.step) && STEPS.includes(rec.step as string) && STEP_OUTCOMES.includes(rec.outcome as string);
   if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'principle' && kind !== 'miss' && kind !== 'candidate' && kind !== 'unused' && kind !== 'released') return false;
   if (!fieldsHold(rec, SCHEMA[kind])) return false;
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
   const turns = rec.turns;
   if (kind === 'session' && turns !== undefined && (typeof turns !== 'number' || !Number.isFinite(turns) || turns < 0)) return false;
+  // A session line may hold the model time the harness reported. When it does, it is a number of 0 or more.
+  const apiMs = rec.api_ms;
+  if (kind === 'session' && apiMs !== undefined && (typeof apiMs !== 'number' || !Number.isFinite(apiMs) || apiMs < 0)) return false;
   // A limit line may name the model that hit its limit. When it does, the name is a non-empty string; without one the limit is the seat's.
   const model = rec.model;
   if (kind === 'limit' && model !== undefined && (typeof model !== 'string' || model === '')) return false;

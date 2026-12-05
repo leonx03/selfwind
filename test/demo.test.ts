@@ -76,6 +76,50 @@ test('demo principle: the fake reviewer of the demo names prove-it-works, and th
   }
 });
 
+type Line = { kind: string; at?: number; plan?: string; checkpoint?: string; role?: string; step?: string; outcome?: string; wall_ms?: number; api_ms?: number; started_at?: number };
+
+// Runs the fake demo shipped with --keep, and hands the kept dir and its plan's ledger lines to `check`. Removes the dir and its remote after.
+function shippedDemo(check: (dir: string, lines: Line[]) => void): void {
+  const r = demo(['--adapter', 'fake', '--ship', '--keep']);
+  assert.equal(r.status, 0, r.stderr);
+  const dir = /^kept (.+)$/.exec(r.stdout.trim().split('\n').at(-1) ?? '')?.[1];
+  assert.ok(dir, r.stdout);
+  try {
+    const lines = (read(ledgerFile(dir)) as Line[]).filter((e) => e.plan === '0001-add');
+    check(dir, lines);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(`${dir}-remote.git`, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+test('plan time: the fake demo shipped leaves step lines for prove, use, suite and merge, and its session and step wall clocks add up to the wall clock of the plan within ten seconds', () => {
+  shippedDemo((_dir, lines) => {
+    const ok = (step: string, checkpoint: string) => lines.some((e) => e.kind === 'step' && e.step === step && e.checkpoint === checkpoint && e.outcome === 'ok');
+    assert.ok(ok('prove', 'c1'), JSON.stringify(lines));
+    assert.ok(ok('use', 'c1'), JSON.stringify(lines));
+    assert.ok(ok('suite', ''), JSON.stringify(lines));
+    assert.ok(ok('merge', ''), JSON.stringify(lines));
+    const shipped = lines.find((e) => e.kind === 'shipped');
+    assert.ok(shipped?.at !== undefined && shipped.started_at !== undefined, JSON.stringify(lines));
+    const summed = lines
+      .filter((e) => e.kind === 'session' || e.kind === 'step')
+      .reduce((total, e) => total + (e.wall_ms ?? 0), 0);
+    const planMs = shipped.at - shipped.started_at;
+    assert.ok(Math.abs(summed - planMs) <= 10000, `summed ${summed} ms, plan ${planMs} ms`);
+  });
+});
+
+test('plan model time: in the fake demo shipped, the builder session line holds the api_ms its harness gave and the reviewer line, whose harness gave none, has no api_ms', () => {
+  shippedDemo((_dir, lines) => {
+    const builder = lines.find((e) => e.kind === 'session' && e.role === 'builder');
+    const reviewer = lines.find((e) => e.kind === 'session' && e.role === 'reviewer');
+    assert.equal(builder?.api_ms, 60, JSON.stringify(lines));
+    assert.ok(reviewer, JSON.stringify(lines));
+    assert.equal(Object.hasOwn(reviewer, 'api_ms'), false, JSON.stringify(reviewer));
+  });
+});
+
 test('demo refuses an unknown argument with exit code 2 and the usage line', () => {
   const r = demo(['--bogus']);
   assert.equal(r.status, 2);

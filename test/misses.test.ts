@@ -361,3 +361,21 @@ test('miss log: each sorted review logs its kinds', async () => {
     ]);
   });
 });
+
+test('misses model time: the misses session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRoot(async (root) => {
+      append(ledgerFile(root), review('p1', MISS_FROM + 1000));
+      const { start } = fakeStart(() => reply(json({ kinds: [{ name: 'rule-without-test', what: 'a rule had no test', principle: null }] })));
+      const timed: Start = async (o) => {
+        const r = await start(o);
+        return ms === null ? r : { ...r, apiMs: ms };
+      };
+      await sortReviews(ctxOf(root, timed));
+      const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'sorter');
+      assert.ok(line?.kind === 'session');
+      assert.equal(line.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in line, false);
+    });
+  }
+});

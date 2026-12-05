@@ -4,7 +4,7 @@ import { fence } from './brief.ts';
 import { outcomeOf } from './learn.ts';
 import type { SessionResult } from './adapters/claude-code.ts';
 import type { Config } from './config.ts';
-import { append, read } from './ledger.ts';
+import { append, modelTime, read } from './ledger.ts';
 import type { Entry, ReviewFailed } from './ledger.ts';
 import type { Principle } from './principles.ts';
 import type { Start } from './run.ts';
@@ -50,6 +50,7 @@ export async function askCheap(c: Ctx, as: 'sorter' | 'disprover', plan: string,
     kind: 'session', at, plan, checkpoint: '', task: '', role: as, seat: seat.name, model, effort,
     in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
     ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+    ...modelTime(r),
   });
   if (r.limited) { append(c.ledger, limitLine(seat.name, model, r, c.now())); return null; }
   return r;

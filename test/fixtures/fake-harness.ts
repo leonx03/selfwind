@@ -41,7 +41,7 @@ async function main(): Promise<void> {
     process.stdout.write(JSON.stringify(obj));
     process.exitCode = code;
   };
-  const base = { type: 'result', num_turns: 1, duration_ms: 5, total_cost_usd: 0.01, permission_denials: [] };
+  const base = { type: 'result', num_turns: 1, duration_ms: 5, duration_api_ms: 3, total_cost_usd: 0.01, permission_denials: [] };
   const done = { ...base, subtype: 'success', is_error: false, api_error_status: null, result: 'fake done', usage: USAGE };
   const lines = (events: unknown[], code: number): void => {
     process.stdout.write(events.map((e) => `${JSON.stringify(e)}\n`).join(''));

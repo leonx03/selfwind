@@ -8,7 +8,7 @@ import type { Asked, Question } from '../align.ts';
 import { fence, leadBrief } from '../brief.ts';
 import { modelsOf, readConfig } from '../config.ts';
 import type { Config } from '../config.ts';
-import { append, ledgerFile, read, summary as ledgerSummary } from '../ledger.ts';
+import { append, ledgerFile, modelTime, read, summary as ledgerSummary } from '../ledger.ts';
 import { appendPrinciples } from '../principles.ts';
 import { isHighGoal, priorityFile } from '../priority.ts';
 import { loadPlan } from '../plan.ts';
@@ -188,6 +188,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
       append(ledger, {
         kind: 'session', at, plan: planId, checkpoint: '', task: '', role: 'planner', seat: seat.name, model: runModel, effort: runEffort,
         in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
+        ...modelTime(r),
       });
       if (r.ok) appendPrinciples(ledger, r.text, { at, plan: planId, role: `planner` });
       if (!r.limited) break;

@@ -6,7 +6,7 @@ import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
 import { flakyGoals } from './flakygoal.ts';
-import { append, ledgerFile, read } from './ledger.ts';
+import { append, ledgerFile, read, stepOutcome } from './ledger.ts';
 import { loadPlan } from './plan.ts';
 import { safePath } from './paths.ts';
 import { run } from './proof.ts';
@@ -151,10 +151,14 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
   }
   const tested = git(work, ['rev-parse', 'HEAD^{tree}']).trim();
   log(`ship ${planId} suite`);
+  const suiteAt = now();
   const suiteRun = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
+  append(ledgerFile(root), { kind: 'step', at: suiteAt, plan: planId, checkpoint: '', step: 'suite', wall_ms: now() - suiteAt, outcome: stepOutcome(suiteRun) });
   if (suiteRun.code !== 0) {
     // A red run is proof only when the same suite on the same work tree is red again.
+    const againAt = now();
     const again = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
+    append(ledgerFile(root), { kind: 'step', at: againAt, plan: planId, checkpoint: '', step: 'suite', wall_ms: now() - againAt, outcome: stepOutcome(again) });
     if (again.code !== 0) return { state: 'red', output: `${suiteRun.output}\n${again.output}` };
     const names = failingTests(suiteRun.output).join('; ');
     log(`ship ${planId} flaky: ${names === '' ? 'no test named' : names}`);
@@ -190,19 +194,25 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
 
   // 6. The merge, by the remote.
   log(`ship ${planId} merge`);
+  const mergeAt = now();
+  const mergeStep = (outcome: 'ok' | 'failed'): void => {
+    append(ledgerFile(root), { kind: 'step', at: mergeAt, plan: planId, checkpoint: '', step: 'merge', wall_ms: now() - mergeAt, outcome });
+  };
   let pushed = false;
   if (github) {
     log(`ship ${planId} push`);
     const p = gitCapture(root, ['push', '--force', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
-    if (p.code !== 0) return { state: 'failed', step: 'push', detail: p.output };
+    if (p.code !== 0) { mergeStep('failed'); return { state: 'failed', step: 'push', detail: p.output }; }
     const created = hub(['pr', 'create', '--base', main, '--head', branch, '--title', subject, '--body', body], root);
     if (created.code !== 0 && !created.output.includes('already exists')) {
+      mergeStep('failed');
       return { state: 'failed', step: 'pull-request', detail: created.output };
     }
     const merged = hub(['pr', 'merge', branch, '--merge', '--subject', subject, '--body', body], root);
-    if (merged.code !== 0) return { state: 'failed', step: 'pull-request', detail: merged.output };
+    if (merged.code !== 0) { mergeStep('failed'); return { state: 'failed', step: 'pull-request', detail: merged.output }; }
     const pull = gitCapture(root, ['pull', '--ff-only', 'origin', main]);
     if (pull.code !== 0 || !succeeds(root, ['merge-base', '--is-ancestor', branch, main])) {
+      mergeStep('failed');
       return { state: 'failed', step: 'pull', detail: pull.output || `${branch} is not in ${main}` };
     }
     gitCapture(root, ['push', 'origin', '--delete', `refs/heads/${branch}`]);
@@ -211,15 +221,17 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
     const m = gitCapture(root, ['merge', '--no-ff', '-m', subject, '-m', body, branch]);
     if (m.code !== 0) {
       gitCapture(root, ['merge', '--abort']);
+      mergeStep('failed');
       return { state: 'failed', step: 'merge', detail: m.output };
     }
     if (remote) {
       log(`ship ${planId} push`);
       const p = gitCapture(root, ['push', 'origin', `${mainRef}:${mainRef}`]);
-      if (p.code !== 0) return { state: 'failed', step: 'push', detail: p.output };
+      if (p.code !== 0) { mergeStep('failed'); return { state: 'failed', step: 'push', detail: p.output }; }
       pushed = true;
     }
   }
+  mergeStep('ok');
 
   // 7. The ledger: the wall clock runs from the first line of the plan.
   const at = now();

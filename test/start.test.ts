@@ -2029,3 +2029,45 @@ test('use hang twice: a new plan whose use command never ends either parks the g
     assert.equal(leadCalls(h).length, 2);
   });
 });
+
+// Wraps the fake start so that every session reports the model time given, or none when null.
+function withApiMs(h: Harness, ms: number | null): Start {
+  return async (o) => {
+    const r = await h.start(o);
+    return ms === null ? r : { ...r, apiMs: ms };
+  };
+}
+
+test('planner model time: the planner session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  const s = settings();
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()]);
+      const lines: string[] = [];
+      const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines, { start: withApiMs(h, ms) }) });
+      assert.deepEqual(result, { state: 'shipped' });
+      const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'planner' && e.plan === id);
+      assert.ok(line?.kind === 'session');
+      assert.equal(line.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in line, false);
+    });
+  }
+});
+
+test('ship fix model time: the ship-fix session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()], fixing((c) => {
+        writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+        return reply('');
+      }));
+      const lines: string[] = [];
+      await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines, { start: withApiMs(h, ms) }) });
+      const session = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.task === 'ship-fix');
+      assert.ok(session?.kind === 'session');
+      assert.equal(session.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in session, false);
+    });
+  }
+});

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { append, ledgerFile, read, released, summary, valid } from '../src/ledger.ts';
-import type { Entry, Session } from '../src/ledger.ts';
+import { append, ledgerFile, modelTime, proveOutcome, read, released, stepOutcome, summary, valid } from '../src/ledger.ts';
+import type { Entry, Session, Step } from '../src/ledger.ts';
 
 function fixture(): string {
   return mkdtempSync(join(tmpdir(), 'ledger-'));
@@ -222,6 +222,99 @@ test('summary is the same with a released line in the ledger', () => {
   ];
   const withReleased: Entry[] = [...base, { kind: 'released', at: 5, plan: '0001' }];
   assert.deepEqual(summary(withReleased, '0001'), summary(base, '0001'));
+});
+
+test('model time kept: a session line with api_ms is valid and reads back with it, and one without stays valid', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    const timed = session({ api_ms: 2500 });
+    assert.equal(valid(timed), true);
+    assert.equal(valid(session({ api_ms: 0 })), true);
+    assert.equal(valid(session()), true);
+    append(file, timed);
+    append(file, session());
+    const back = read(file);
+    assert.deepEqual(back, [timed, session()]);
+    assert.equal('api_ms' in back[1], false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('model time refused: a session line whose api_ms is no number of 0 or more is not valid, and append throws', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, '3', null, [1]]) {
+      const line = { ...session(), api_ms: bad } as unknown as Entry;
+      assert.equal(valid(line), false, String(bad));
+      assert.throws(() => append(file, line), /ledger: entry is not valid/);
+    }
+    assert.deepEqual(read(file), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('model time fields: modelTime gives api_ms for a number of 0 or more and no field for null, undefined or anything else', () => {
+  assert.deepEqual(modelTime({ apiMs: 0 }), { api_ms: 0 });
+  assert.deepEqual(modelTime({ apiMs: 3 }), { api_ms: 3 });
+  for (const bad of [null, undefined, -1, Number.NaN, Number.POSITIVE_INFINITY, '3']) {
+    assert.deepEqual(modelTime({ apiMs: bad as number | null | undefined }), {}, String(bad));
+  }
+  assert.deepEqual(modelTime({}), {});
+});
+
+test('step line: a step line of each of prove, use, suite, merge and heal is valid and reads back', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    const steps: Step[] = (['prove', 'use', 'suite', 'merge', 'heal'] as const).map((step, i) => ({
+      kind: 'step', at: 100 + i, plan: '0001', checkpoint: step === 'suite' || step === 'merge' ? '' : 'c1', step, wall_ms: 40, outcome: 'ok',
+    }));
+    for (const s of steps) {
+      assert.equal(valid(s), true, s.step);
+      append(file, s);
+    }
+    assert.deepEqual(read(file), steps);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('step refused: a step line with an unknown step or outcome, or a wall clock below 0, is not valid', () => {
+  const root = fixture();
+  try {
+    const file = ledgerFile(root);
+    const step: Step = { kind: 'step', at: 1, plan: '0001', checkpoint: 'c1', step: 'use', wall_ms: 5, outcome: 'ok' };
+    const bad = [
+      { ...step, step: 'deploy' },
+      { ...step, outcome: 'limited' },
+      { ...step, wall_ms: -1 },
+    ] as unknown as Entry[];
+    for (const line of bad) {
+      assert.equal(valid(line), false, JSON.stringify(line));
+      assert.throws(() => append(file, line), /ledger: entry is not valid/);
+    }
+    assert.deepEqual(read(file), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('step outcome: stepOutcome gives timeout for a timed out run, ok for exit code 0 and failed otherwise', () => {
+  assert.equal(stepOutcome({ code: null, timedOut: true }), 'timeout');
+  assert.equal(stepOutcome({ code: 0, timedOut: true }), 'timeout');
+  assert.equal(stepOutcome({ code: 0, timedOut: false }), 'ok');
+  assert.equal(stepOutcome({ code: 1, timedOut: false }), 'failed');
+  assert.equal(stepOutcome({ code: null, timedOut: false }), 'failed');
+});
+
+test('prove outcome: proveOutcome gives ok for a passed proof, timeout for a prove run that timed out and failed otherwise', () => {
+  assert.equal(proveOutcome(true, { timedOut: false }), 'ok');
+  assert.equal(proveOutcome(false, { timedOut: true }), 'timeout');
+  assert.equal(proveOutcome(false, { timedOut: false }), 'failed');
 });
 
 test('summary of a plan with no lines is all zeros', () => {

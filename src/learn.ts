@@ -11,7 +11,7 @@ import { startGoal } from './cmd/start.ts';
 import type { Deps } from './cmd/start.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
-import { append, LEARN_FROM, ledgerFile, learnOf, read } from './ledger.ts';
+import { append, LEARN_FROM, ledgerFile, learnOf, modelTime, read } from './ledger.ts';
 import type { Entry, Touch } from './ledger.ts';
 import { originalGoal } from './requeue.ts';
 import { readReplies } from './replies.ts';
@@ -223,6 +223,7 @@ async function ask(o: { root: string; ledger: string; seats: Seat[]; config: Con
       kind: 'session', at, plan: o.plan, checkpoint: '', task: '', role: 'learner', seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+      ...modelTime(r),
     });
     if (!r.limited) return r;
     append(o.ledger, limitLine(seat.name, model, r, o.now()));

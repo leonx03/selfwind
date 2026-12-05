@@ -8,7 +8,7 @@ import { PRINCIPLES_DIR } from '../principles.ts';
 export type Role = 'lead' | 'builder' | 'reviewer';
 export interface Window { used: number; resetsAt: number }
 export interface Limits { five_hour: Window | null; seven_day: Window | null }
-export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; limitModel?: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; turns?: number | null; wallMs: number }
+export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; limitModel?: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; turns?: number | null; apiMs?: number | null; wallMs: number }
 
 type Outcome = Omit<SessionResult, 'wallMs'>;
 
@@ -82,6 +82,12 @@ function usageOf(o: Record<string, unknown>): SessionResult['usage'] {
     cache_read: count(u.cache_read_input_tokens),
     cache_write: count(u.cache_creation_input_tokens),
   };
+}
+
+// The model time the harness reports for a session: `duration_api_ms` of its result line, or null when that is no number of 0 or more.
+export function apiMsOf(result: Record<string, unknown>): number | null {
+  const n = result.duration_api_ms;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 // The turns the harness counted for a session: `num_turns` of its result line, or null when that is no whole number of 0 or more.
@@ -216,7 +222,7 @@ function interpret(code: number | null, stdout: string, stderr: string, now: num
     const plain = seen.plain + stderr;
     const limited = LIMIT.test(plain);
     const limitModel = limited ? modelLimit(plain, seen.event, limits, now) : false;
-    return { ok: false, text: tail, timedOut: false, limited, limitModel, resetAt: limited ? resetFrom(plain, now) : null, usage: { ...NO_USAGE }, limits, turns: null };
+    return { ok: false, text: tail, timedOut: false, limited, limitModel, resetAt: limited ? resetFrom(plain, now) : null, usage: { ...NO_USAGE }, limits, turns: null, apiMs: null };
   }
   const o = seen.result;
   const result = typeof o.result === 'string' ? o.result : null;
@@ -233,6 +239,7 @@ function interpret(code: number | null, stdout: string, stderr: string, now: num
     usage: usageOf(o),
     limits,
     turns: turnsOf(o),
+    apiMs: apiMsOf(o),
   };
 }
 
@@ -270,7 +277,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       opts.signal?.removeEventListener('abort', onAbort);
       resolve({ ...o, wallMs: Date.now() - start });
     };
-    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, limitModel: false, resetAt: null, usage: { ...NO_USAGE }, limits: null, turns: null });
+    const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, limitModel: false, resetAt: null, usage: { ...NO_USAGE }, limits: null, turns: null, apiMs: null });
 
     const [cmd, ...pre] = opts.bin ?? ['claude'];
     if (!cmd) {

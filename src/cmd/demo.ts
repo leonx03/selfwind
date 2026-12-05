@@ -97,8 +97,8 @@ async function shipAndCheck(dir: string, remote: string, log: (line: string) => 
   return 0;
 }
 
-function session(text: string, ok: boolean): SessionResult {
-  return { ok, text, timedOut: false, limited: false, resetAt: null, usage: { ...USAGE_TOKENS }, wallMs: 100 };
+function session(text: string, ok: boolean, apiMs?: number): SessionResult {
+  return { ok, text, timedOut: false, limited: false, resetAt: null, usage: { ...USAGE_TOKENS }, wallMs: 100, ...(apiMs === undefined ? {} : { apiMs }) };
 }
 
 // A builder writes the task's files and pins its criterion; a reviewer passes; a lead is not ok.
@@ -111,7 +111,7 @@ function fakeStart(): Start {
       writeFileSync(join(o.cwd, 'test', 'add.test.ts'),
         "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n"
         + "import { add } from '../src/add.ts';\n\ntest('adds two numbers', () => {\n  assert.equal(add(2, 3), 5);\n});\n");
-      return session(json([{ id: 'add-sum', find: 'return a + b;', replace: 'return a - b;' }]), true);
+      return session(json([{ id: 'add-sum', find: 'return a + b;', replace: 'return a - b;' }]), true, 60);
     }
     if (o.role === 'reviewer') return session(json({ verdict: 'pass', reasons: [], principles: [{ name: 'prove-it-works', change: 'Checked that the test of add-sum fails when add subtracts.' }] }), true);
     return session('no plan here', false);
