@@ -186,7 +186,7 @@ test('regrade brief: the regrade prompt holds the reviewer brief of the plan tex
   });
 });
 
-test('regrade files: the regrade prompt shows the files as they stand at the checkpoint\'s commit and a deleted file under Not there any more', async () => {
+test("regrade files: the regrade prompt shows the files as they stand at the checkpoint's commit and a deleted file under Not there any more", async () => {
   await withRepo(async (root) => {
     ship(root, 'p1');
     write(root, 'src/a.js', 'export function run() {\n  return 3;\n}\n');
