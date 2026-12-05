@@ -136,7 +136,37 @@ export function reviewerBrief(planText: string, checkpointId: string, diff: stri
   return parts.join('\n\n') + '\n';
 }
 
-const REPLIES_LINE = 'The owner added these replies after the goal was written, oldest first. They are part of the goal; where a reply and the goal differ, the reply wins.';
+const LOOK_JOB = [
+  'You check one checkpoint by eye. You are a fresh session with read-only tools: you read and change nothing.',
+  'Open each picture under ## Pictures with Read. The board pictures show the screen as built, with demo data. The artboard pictures show the design of that screen, with example data.',
+  'Compare layout, colors, type, shapes and parts, at desktop and at phone width, against the artboard and DESIGN.md, where the tasks below change the screen. Different data is no reason.',
+  'pass only when the screen as built follows the artboard where the tasks change it. Each reason starts with the id of the task it is about, then a colon.',
+  'Reply with the verdict record and nothing else, as one json block: {"verdict": "fail", "reasons": ["t1: the cards have no 3 px border."]}',
+];
+
+// What the look session of a checkpoint gets: the goal, its task sections, DESIGN.md and the pictures to judge.
+export function lookBrief(planText: string, checkpointId: string, design: string | null, pictures: { name: string; file: string }[]): string {
+  const plan = readPlan(planText);
+  const { lines, inBlock } = planLines(planText);
+  const checkpoint = plan.checkpoints.find((c) => c.id === checkpointId);
+  if (!checkpoint) throw new Error(`unknown checkpoint ${checkpointId}`);
+  const tasks = plan.tasks.filter((t) => t.checkpoint === checkpoint.id);
+  const sections = tasks
+    .map((t) => taskSection(lines, inBlock, t.id))
+    .filter((s): s is string => s !== null);
+  const pictureLines = pictures.map((p) => `- ${p.name}: ${p.file}`).join('\n');
+  const parts = [
+    `# Look brief: ${checkpoint.id} ${checkpoint.title}`,
+    `## Your job\n\n${LOOK_JOB.join('\n\n')}`,
+    sectionOf(lines, inBlock, 'Goal'),
+    ['## Tasks', ...sections].join('\n\n'),
+    `## DESIGN.md\n\n${design === null ? 'No DESIGN.md.' : fence(design)}`,
+    `## Pictures\n\n${pictureLines}`,
+  ];
+  return parts.join('\n\n') + '\n';
+}
+
+const REPLIES_LINE ='The owner added these replies after the goal was written, oldest first. They are part of the goal; where a reply and the goal differ, the reply wins.';
 
 export function leadBrief(goal: string, answers: Answer[] = [], replies: { text: string; at: number }[] = []): string {
   const parts = ['# Lead brief', `## Goal\n\n${fence(goal)}`];

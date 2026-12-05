@@ -6,12 +6,14 @@ import { actionQuestion } from './actions.ts';
 import { attachmentsDir } from './attachments.ts';
 import { addQuestions, readQuestions, writeQuestions } from './align.ts';
 import type { Role, SessionResult } from './adapters/claude-code.ts';
-import { builderBrief, fence, reviewerBrief } from './brief.ts';
+import { builderBrief, fence, lookBrief, reviewerBrief } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { append, ledgerFile, read, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
+import { needsLook, takePictures } from './look.ts';
+import type { LookResult } from './look.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
 import { safePath } from './paths.ts';
@@ -45,6 +47,7 @@ export interface RunOpts {
   root: string; planFile: string; start?: Start; seats?: Seat[]; config?: Config;
   now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void;
   answered?: { question: string; answer: string };
+  look?: (work: string, outDir: string) => Promise<LookResult>;
 }
 
 export type RunResult =
@@ -126,6 +129,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   const now = opts.now ?? (() => Date.now());
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const log = opts.log ?? (() => {});
+  const look = opts.look ?? ((w: string, o: string) => takePictures(w, o));
 
   const ledger = ledgerFile(root);
   const work = ensureWork(root, planId);
@@ -178,6 +182,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   let reviewLevel = 0;
   let answerUsed = false;
   let currentCp = '';
+  let lookNeeded = false;
 
   // Drops the scratch of every task still in flight, when a plan is accepted or the run parks.
   const dropAllScratch = (): void => {
@@ -362,6 +367,58 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     for (const id of blamed) addNote(id, reasons.join('\n'));
   };
 
+  // The look of a checkpoint that changes a screen: pictures of the board and its artboard, and one reviewer session that judges them.
+  const lookStep = async (level: number, deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
+    st.seatsFreeAt = null;
+    const dir = join(root, '.selfwind', 'looks', planId, cp.id);
+    const shot = await look(work, dir);
+    if ('skipped' in shot) {
+      log(`${cp.id} look skipped: ${shot.skipped}`);
+      st.look = 'passed';
+      return;
+    }
+    if ('failed' in shot) {
+      st.look = 'failed';
+      st.blamed = [];
+      for (const t of loadCurrent().tasks.filter((x) => x.checkpoint === cp.id)) {
+        addNote(t.id, `the look failed: ${shot.failed}`);
+      }
+      return;
+    }
+    const picked = pick(reviewers, level);
+    if (!('seat' in picked)) { st.seatsFreeAt = picked.waitUntil; return; }
+    const designFile = join(work, 'DESIGN.md');
+    const design = existsSync(designFile) ? readFileSync(designFile, 'utf8') : null;
+    const [model, effort] = reviewers[picked.level];
+    const at = now();
+    const r = await start({
+      prompt: lookBrief(planText(), cp.id, design, shot.pictures),
+      cwd: work, model, effort, role: 'reviewer', seat: { name: picked.seat.name, dir: picked.seat.dir }, deadlineMs,
+      read: [dir, ...(attachmentsRead(root, planId) ?? [])],
+    });
+    pending = [];
+    record(cp.id, '', 'reviewer', picked.seat, model, effort, at, r);
+    const outcome = outcomeOf(r);
+    if (outcome === 'limited') return;
+    const verdict = outcome === 'ok'
+      ? parseVerdict(r.text)
+      : { pass: false, reasons: [`the look session ended with ${outcome}`] };
+    if (verdict.pass) { st.look = 'passed'; return; }
+
+    const reasons = verdict.reasons.length > 0 ? verdict.reasons : ['the look failed without a reason'];
+    const tasks = loadCurrent().tasks.filter((t) => t.checkpoint === cp.id);
+    const named = new Set<string>();
+    for (const reason of reasons) {
+      const head = reason.split(':')[0].trim();
+      const t = tasks.find((x) => x.id === head);
+      if (t) named.add(t.id);
+    }
+    const blamed = named.size > 0 ? [...named] : tasks.map((t) => t.id);
+    st.look = 'failed';
+    st.blamed = blamed;
+    for (const id of blamed) addNote(id, `the look failed:\n${reasons.join('\n')}`);
+  };
+
   const useStep = async (deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     const r = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
     if (r.code === 0) { st.use = 'passed'; return; }
@@ -415,6 +472,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     st.proof = 'todo';
     st.review = 'todo';
     st.use = 'todo';
+    st.look = lookNeeded ? 'todo' : 'passed';
     st.blamed = [];
   };
 
@@ -474,6 +532,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       case 'prove': await proveStep(move.deadlineMs, st, cp); return 'continue';
       case 'review': await reviewStep(move.level, move.deadlineMs, st, cp); return 'continue';
       case 'use': await useStep(move.deadlineMs, st, cp); return 'continue';
+      case 'look': await lookStep(move.level, move.deadlineMs, st, cp); return 'continue';
       case 'commit': commitCheckpoint(st, cp); return 'restart';
       case 'step-up': stepUp(move.tasks, st); return 'continue';
       case 're-plan': return (await replan(st, cp)) ?? 'continue';
@@ -490,7 +549,8 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     if (!cp) return { state: 'done' };
     currentCp = cp.id;
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
-    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0);
+    lookNeeded = needsLook(tasks.flatMap((t) => t.owns));
+    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0, lookNeeded);
     // The replies unread at the start of this checkpoint. Only the first `all.length` replies are marked read after the lead saw them.
     const all = readReplies(root, planId);
     const waiting = unusedReplies(all);
