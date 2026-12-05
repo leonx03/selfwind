@@ -527,7 +527,7 @@ test('principles run lead: a re-plan whose reply ends with a principles block wr
   });
 });
 
-test('principles not ok: a session that is not ok writes no principle line, whatever its text holds', async () => {
+test('principles not ok: a session that is not ok writes no principle line', async () => {
   await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
     const calls: Call[] = [];
     const start = fakeStart(calls, (c) => {
