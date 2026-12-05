@@ -88,8 +88,7 @@ test('record check no plan', () => {
   withDir(['- a, replaced by 0009: one is gone.'], [], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
-    assert.ok(errors[0].includes('which names no plan file'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a is replaced by 0009, which names no plan file'), errors[0]);
   });
 });
 
@@ -97,8 +96,7 @@ test('record check two plans', () => {
   withDir(['- a, replaced by 0002: one is gone.'], [['0002-other.md', replacer('a.txt')]], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
-    assert.ok(errors[0].includes('which names more than one plan file'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a is replaced by 0002, which names more than one plan file'), errors[0]);
   });
 });
 
@@ -118,7 +116,7 @@ test('record check named twice', () => {
   withDir(['- a, replaced by 0002-new: one is gone.', '- a, replaced by 0003-newer: one is gone again.'], [], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('named twice'), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a is named twice'), errors[0]);
   });
 });
 
@@ -126,7 +124,7 @@ test('record check unknown criterion', () => {
   withDir(['- z, replaced by 0002-new: z is gone.'], [], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md: z '), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: z is not a criterion of this plan'), errors[0]);
   });
 });
 
@@ -143,7 +141,7 @@ test('record check unreadable replacer', () => {
   withDir(['- a, replaced by 0006-bad: one is gone.'], [['0006-bad.md', '# not a plan']], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a is replaced by 0006-bad, which cannot be read'), errors[0]);
   });
 });
 
@@ -151,7 +149,7 @@ test('record check owner', () => {
   withDir(['- a, replaced by 0004-other: one is gone.'], [['0004-other.md', replacer('b.txt')]], (dir) => {
     const errors = recordErrors(dir);
     assert.equal(errors.length, 1);
-    assert.ok(errors[0].includes('0001-old.md: a '), errors[0]);
+    assert.ok(errors[0].includes('0001-old.md: a is replaced by 0004-other, and no task of that plan owns a.txt'), errors[0]);
   });
 });
 
