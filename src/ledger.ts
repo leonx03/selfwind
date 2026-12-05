@@ -97,7 +97,16 @@ export interface RouteLine { kind: 'route'; at: number; plan: string; route: 'sh
 // One step outside the sessions: its plan, its checkpoint (empty for the suite and the merge of a ship), its start time and wall clock, and its outcome.
 export interface Step { kind: 'step'; at: number; plan: string; checkpoint: string; step: 'prove' | 'use' | 'suite' | 'merge' | 'heal'; wall_ms: number; outcome: 'ok' | 'failed' | 'timeout' }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed | Miss | Candidate | Unused | RouteLine | Step;
+// One regrade of a checkpoint passed on the short route: the pair that passed it, the pair that graded it again, the verdict and the reasons.
+export interface Regrade { kind: 'regrade'; at: number; plan: string; checkpoint: string; passed_by: string; graded_by: string; verdict: 'pass' | 'fail'; reasons: string }
+
+// The short route stopped: more than 2 of the last regrade lines failed. `failed` and `of` are the failed lines and the lines in that window.
+export interface ShortStop { kind: 'short-stop'; at: number; failed: number; of: number }
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed | Miss | Candidate | Unused | RouteLine | Step | Regrade | ShortStop;
+
+// The regrade lines the tally looks back over.
+export const REGRADE_WINDOW = 10;
 
 // The first moment a human touch is learned. The touches before it were read by hand.
 export const LEARN_FROM = Date.UTC(2026, 11, 5);
@@ -132,6 +141,8 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   unused: { at: 'num', name: 'str', goal: 'str' },
   route: { at: 'num', plan: 'str', route: 'str', tasks: 'num' },
   step: { at: 'num', plan: 'str', checkpoint: 'str', step: 'str', wall_ms: 'num', outcome: 'str' },
+  regrade: { at: 'num', plan: 'str', checkpoint: 'str', passed_by: 'str', graded_by: 'str', verdict: 'str', reasons: 'str' },
+  'short-stop': { at: 'num', failed: 'num', of: 'num' },
 };
 
 const ROUTES: readonly string[] = ['short', 'normal', 'short to normal'];
@@ -181,6 +192,8 @@ export function valid(value: unknown): value is Entry {
   if (kind === 'learn') return fieldsHold(rec, SCHEMA.learn) && typeof rec.verdict === 'string' && LEARN_VERDICTS.includes(rec.verdict);
   if (kind === 'route') return fieldsHold(rec, SCHEMA.route) && typeof rec.route === 'string' && ROUTES.includes(rec.route);
   if (kind === 'step') return fieldsHold(rec, SCHEMA.step) && STEPS.includes(rec.step as string) && STEP_OUTCOMES.includes(rec.outcome as string);
+  if (kind === 'regrade') return fieldsHold(rec, SCHEMA.regrade) && (rec.verdict === 'pass' || rec.verdict === 'fail');
+  if (kind === 'short-stop') return fieldsHold(rec, SCHEMA['short-stop']);
   if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'principle' && kind !== 'miss' && kind !== 'candidate' && kind !== 'unused' && kind !== 'released') return false;
   if (!fieldsHold(rec, SCHEMA[kind])) return false;
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
@@ -229,6 +242,20 @@ export function read(file: string): Entry[] {
     if (valid(parsed)) entries.push(parsed);
   }
   return entries;
+}
+
+// The regrade counts of the ledger: every pass and fail, the failures among the last REGRADE_WINDOW regrade lines, and whether a short-stop line stands.
+export function regradeTally(entries: Entry[]): { passed: number; failed: number; recent: number; recentFailed: number; stopped: boolean } {
+  const regrades = entries.filter((e): e is Regrade => e.kind === 'regrade');
+  const recentLines = regrades.slice(-REGRADE_WINDOW);
+  const failed = regrades.filter((e) => e.verdict === 'fail').length;
+  return {
+    passed: regrades.length - failed,
+    failed,
+    recent: recentLines.length,
+    recentFailed: recentLines.filter((e) => e.verdict === 'fail').length,
+    stopped: entries.some((e) => e.kind === 'short-stop'),
+  };
 }
 
 // The newest learn line of a touch: the one with the touch's plan, what and time. Null when the touch is not learned.
