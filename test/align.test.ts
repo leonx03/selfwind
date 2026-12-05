@@ -46,7 +46,7 @@ function planText(tasks: unknown[], cps: unknown[], crits: unknown[]): string {
   return lines.join('\n');
 }
 
-const TASK = { id: 't1', checkpoint: 'c1', title: 'Task', owns: ['src/a.ts'], waits: [], why: '' };
+const TASK = { id: 't1', checkpoint: 'c1', title: 'Task', owns: ['src/a.ts'], waits: [], why: '', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] };
 const CP = { id: 'c1', title: 'Checkpoint', delivers: 'Something', use: ['node', 'x.ts'], status: 'open', commit: null, evidence: null };
 const CRIT = { id: 'c1-a', task: 't1', claim: 'Claim.', test: ['node', '--test'], mutation: { file: 'src/a.ts', intent: 'Break it.', find: 'a', replace: 'b' }, status: 'failed', evidence: null };
 
@@ -657,4 +657,22 @@ test('questions stop field: a valid stop reads and is kept by addQuestions, a ba
 
   const r = readReply(JSON.stringify([{ id: 'q1', question: 'Q?', recommendation: 'R.', stop }]), false);
   assert.deepEqual(r, { kind: 'refused', errors: ['q1: unknown field stop'] });
+});
+
+// new plan use
+test('new plan use: checkNewPlan refuses a use under a test folder, and a use that starts with the suite it is given', () => {
+  const under = planText([TASK], [{ ...CP, use: ['node', '--test', 'test/x.test.ts'] }], [CRIT]);
+  assert.ok(checkNewPlan(under).some((e) => e.startsWith('c1: use names test/x.test.ts under a test folder')));
+  const suite = planText([TASK], [{ ...CP, use: ['npm', 'test', '--', 'x'] }], [CRIT]);
+  assert.ok(checkNewPlan(suite, ['npm', 'test']).some((e) => e.startsWith('c1: use runs the suite command')));
+  assert.deepEqual(checkNewPlan(suite), []);
+});
+
+// new plan use broken
+test('new plan use broken: checkNewPlan gives the load errors for a checkpoint without use and does not throw', () => {
+  const { use: _use, ...noUse } = CP;
+  const text = planText([TASK], [noUse], [CRIT]);
+  const errors = checkNewPlan(text, ['npm', 'test']);
+  assert.deepEqual(errors, loadPlan(text).errors);
+  assert.equal(errors.some((e) => e.includes('suite')), false);
 });

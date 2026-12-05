@@ -4,13 +4,16 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { heal, lastShip, release, revertShip } from '../src/heal.ts';
-import { ledgerFile, read } from '../src/ledger.ts';
+import { append, ledgerFile, read } from '../src/ledger.ts';
+import type { Step } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 
 const FENCE = '```';
+const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'selfwind.ts');
 const RED = [process.execPath, '-e', "console.log('boom'); process.exit(require('node:fs').existsSync('feature.txt') ? 1 : 0)"];
 const GREEN = [process.execPath, '-e', 'process.exit(0)'];
 const ALWAYS_RED = [process.execPath, '-e', 'console.log("nope"); process.exit(1)'];
@@ -658,6 +661,33 @@ test('flaky: a main suite red once then green is not reverted', async () => {
   }
 });
 
+test('flaky goal heal: selfwind heal on a flaky main for a test already in the ledger starts one high bug goal', async () => {
+  const repo = makeRepo();
+  const counter = outFile();
+  const script = scriptFile(FLAKY_NAMED);
+  try {
+    const { root } = repo;
+    ship(repo);
+    writeFile(join(root, 'selfwind.config.json'), JSON.stringify({ suite: [process.execPath, script, counter] }));
+    append(ledgerFile(root), { kind: 'flaky', at: 1000, plan: 'p1', where: 'heal', tests: 'the flaky one' });
+    const res = spawnSync(process.execPath, [CLI, 'heal'], { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(res.stdout.includes('green '));
+    const m = /^flaky goal (\S+): the flaky one$/m.exec(res.stdout);
+    assert.ok(m, res.stdout);
+    const plan = m[1];
+    const goals = readdirSync(join(root, 'plans')).filter((n) => n.endsWith('.goal.txt'));
+    const naming = goals.filter((n) => readFileSync(join(root, 'plans', n), 'utf8').includes('the flaky one'));
+    assert.deepEqual(naming, [`${plan}.goal.txt`]);
+    assert.equal(readFileSync(join(root, 'plans', `${plan}.priority`), 'utf8').trim(), 'high');
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'flaky-goal').length, 1);
+  } finally {
+    repo.cleanup();
+    rmSync(counter, { force: true });
+    rmSync(script, { force: true });
+  }
+});
+
 test('flaky unnamed: a main suite red once with no test name logs no test named', async () => {
   const repo = makeRepo();
   const counter = outFile();
@@ -832,5 +862,41 @@ test('red twice: the heal log file holds the output of both runs', async () => {
     repo.cleanup();
     rmSync(counter, { force: true });
     rmSync(script, { force: true });
+  }
+});
+
+test('heal step: a heal that runs the suite writes one heal step line per run, with the plan of the last ship and an empty checkpoint', async () => {
+  const repo = makeRepo();
+  try {
+    const { root } = repo;
+    ship(repo);
+    const res = await heal({ root, config: cfg() });
+    assert.equal(res.state, 'reverted');
+    const steps = read(ledgerFile(root)).filter((e): e is Step => e.kind === 'step' && e.step === 'heal');
+    assert.deepEqual(steps.map((s) => [s.plan, s.checkpoint, s.outcome]), [['p1', '', 'failed'], ['p1', '', 'failed']]);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test('heal step none: a heal that skips the suite or has no suite writes no step line', async () => {
+  const skipped = makeRepo();
+  try {
+    const { root } = skipped;
+    ship(skipped);
+    const passed = { commit: head(root), tree: sh(root, ['rev-parse', 'HEAD^{tree}']).trim() };
+    await heal({ root, config: cfg(), passed });
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'step').length, 0);
+  } finally {
+    skipped.cleanup();
+  }
+  const none = makeRepo();
+  try {
+    const { root } = none;
+    ship(none);
+    assert.deepEqual(await heal({ root, config: cfg({ suite: null }) }), { state: 'no-suite' });
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'step').length, 0);
+  } finally {
+    none.cleanup();
   }
 });

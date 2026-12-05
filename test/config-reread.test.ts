@@ -31,7 +31,7 @@ function json(value: unknown): string {
 
 // One checkpoint c1, one task t1 and one criterion: a plan that passes the check.
 function planOne(): string {
-  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test' }];
+  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] }];
   const cps = [{
     id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: ['node', '-e', 'process.exit(0)'],
     status: 'open', commit: null, evidence: null,
@@ -138,7 +138,7 @@ test('config reread: a planner that waits for a seat reads the config again, and
       writeFileSync(join(root, CONFIG_FILE), configFile({ planner: [['claude-sonnet-5-5', 'high']], reviewer: [['rev-new', 'low']], builder: [['b-new', 'low']] }));
     };
     await assert.rejects(carry({ root, planId: plan, start, seats: SEAT, now: () => clock, sleep }));
-    assert.deepEqual(calls.slice(1).map((c) => `${c.role}:${c.model}`), ['lead:claude-sonnet-5-5', 'reviewer:rev-new', 'builder:b-new']);
+    assert.deepEqual(calls.slice(1).map((c) => `${c.role}:${c.model}`), ['lead:claude-sonnet-5-5', 'builder:b-new']);
   });
 });
 

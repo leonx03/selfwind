@@ -8,10 +8,12 @@ import type { Asked, Question } from '../align.ts';
 import { fence, leadBrief } from '../brief.ts';
 import { modelsOf, readConfig } from '../config.ts';
 import type { Config } from '../config.ts';
-import { append, ledgerFile, read, summary as ledgerSummary } from '../ledger.ts';
+import { append, ledgerFile, modelTime, read, summary as ledgerSummary } from '../ledger.ts';
+import { appendPrinciples } from '../principles.ts';
 import { isHighGoal, priorityFile } from '../priority.ts';
 import { loadPlan } from '../plan.ts';
 import { buildBegun, reviewPlan } from '../planreview.ts';
+import { setRoute } from '../route.ts';
 import { runPlan, skillBody } from '../run.ts';
 import type { Start } from '../run.ts';
 import { limitLine, loadSeats, pickModel, seatFile } from '../seats.ts';
@@ -22,6 +24,8 @@ import { markRepliesUsed, readReplies, repliesFile, unusedReplies, writeReplies 
 import { git } from '../tree.ts';
 import { copyImages, withImages } from '../attachments.ts';
 import { shipPlan } from './ship.ts';
+import { regradePlan } from '../regrade.ts';
+import { fixSuite } from '../shipfix.ts';
 
 export const summary = 'start "<goal>": write a goal down for the queue';
 
@@ -47,7 +51,7 @@ export function outOfTime(tries: number, planMs: number): Asked {
   };
 }
 
-export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void }
+export interface Deps { start?: Start; seats?: Seat[]; config?: Config; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void; useCheckMs?: number }
 export type CarryResult = { state: 'shipped' } | { state: 'parked'; questions: Question[] } | { state: 'stopped' } | { state: 'requeued' };
 
 interface Resolved { start: Start; seats: Seat[]; config: Config; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void }
@@ -185,7 +189,9 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
       append(ledger, {
         kind: 'session', at, plan: planId, checkpoint: '', task: '', role: 'planner', seat: seat.name, model: runModel, effort: runEffort,
         in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
+        ...modelTime(r),
       });
+      if (r.ok) appendPrinciples(ledger, r.text, { at, plan: planId, role: `planner` });
       if (!r.limited) break;
       append(ledger, limitLine(seat.name, runModel, r, d.now()));
     }
@@ -204,7 +210,7 @@ async function align(root: string, planId: string, d: Resolved, ledger: string, 
       note = got.errors.join('\n');
       continue;
     }
-    const errors = checkNewPlan(got.text);
+    const errors = checkNewPlan(got.text, d.config.suite);
     errors.push(...bugGoalErrors(goal, got.text));
     if (errors.length > 0) {
       note = errors.join('\n');
@@ -224,17 +230,28 @@ async function shipIt(root: string, planId: string, d: Resolved, ledger: string)
   const planFile = `plans/${planId}.md`;
   const given = approvals(readQuestions(root, planId));
   const approved = given.map((a) => a.gate);
-  const seen = { shipped: false, requeued: false, question: null as string | null, recommendation: null as string | null };
+  const seen = { shipped: false, requeued: false, question: null as string | null, recommendation: null as string | null, red: null as string | null };
   const prefix = `parked ${planId}: `;
   const requeuedPrefix = `requeued ${planId}: `;
+  const redLine = `red ${planId}: the suite fails on selfwind/${planId}`;
+  let redNext = false;
   const out = (line: string): void => {
     d.log(line);
+    if (redNext) {
+      seen.red = line;
+      redNext = false;
+    }
+    if (line === redLine) redNext = true;
     if (line.startsWith('shipped ')) seen.shipped = true;
     else if (line.startsWith(requeuedPrefix)) seen.requeued = true;
     else if (line.startsWith(prefix)) seen.question = line.slice(prefix.length);
     else if (line.startsWith('recommendation: ')) seen.recommendation = line.slice('recommendation: '.length);
   };
-  const code = await shipPlan({ root, planFile, approved, out });
+  let code = await shipPlan({ root, planFile, approved, out });
+  if (code !== 0 && seen.red !== null) {
+    const fix = await fixSuite({ log: d.log, root, planId, output: seen.red, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep });
+    if (fix.state === 'fixed') code = await shipPlan({ root, planFile, approved, out });
+  }
   const spent = seen.shipped ? given.map((a) => a.id) : [];
   if (spent.length > 0) writeQuestions(root, planId, markUsed(readQuestions(root, planId), spent, d.now()));
   if (code === 0) {
@@ -274,18 +291,41 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
     writeFileSync(join(root, goalFile(planId)), `${originalGoal(root, planId, readFileSync(join(root, planFile), 'utf8'))}\n`);
     d.log(`replan ${planId}: replies`);
   }
-  if (!existsSync(join(root, planFile)) || (existsSync(join(root, goalFile(planId))) && !buildBegun(root, planId))) {
-    let got = await align(root, planId, d, ledger, { level: 0, note: null, everyTimeout: true });
-    while (typeof got === 'object') {
-      await d.sleep(Math.max(0, got.wait - d.now()));
-      if (opts.config === undefined) d.config = readCfg(root);
-      got = await align(root, planId, d, ledger, got.from);
+  let note: string | null = null;
+  let sentBack = false;
+  for (;;) {
+    if (!existsSync(join(root, planFile)) || (existsSync(join(root, goalFile(planId))) && !buildBegun(root, planId))) {
+      let got = await align(root, planId, d, ledger, { level: 0, note, everyTimeout: true });
+      while (typeof got === 'object') {
+        await d.sleep(Math.max(0, got.wait - d.now()));
+        if (opts.config === undefined) d.config = readCfg(root);
+        got = await align(root, planId, d, ledger, got.from);
+      }
+      if (got === 'parked') return parkedState(root, planId, d.log);
     }
-    if (got === 'parked') return parkedState(root, planId, d.log);
+    askPlanActions(root, planId, d.now());
+    if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
+    if (buildBegun(root, planId)) break;
+    const set = await setRoute({ root, planId, ledger, now: d.now, log: d.log, useCheckMs: opts.useCheckMs });
+    if (set.hung === null) {
+      if (set.route === 'normal') await reviewPlan({ root, planId, ledger, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log });
+      break;
+    }
+    writeFileSync(join(root, goalFile(planId)), `${originalGoal(root, planId, readFileSync(join(root, planFile), 'utf8'))}
+`);
+    if (sentBack) {
+      const asked: Asked = {
+        id: 'use-hangs',
+        question: `${set.hung} The planner had this fact once and its new plan has the same fault. What should change?`,
+        recommendation: 'Give each checkpoint a use command that ends on its own within a minute, for example with a timeout of its own, and answer this question: the planner then tries again.',
+      };
+      writeQuestions(root, planId, addQuestions(readQuestions(root, planId), [asked], d.now()));
+      return parkedState(root, planId, d.log);
+    }
+    sentBack = true;
+    d.log(`replan ${planId}: use command still running`);
+    note = set.hung;
   }
-  askPlanActions(root, planId, d.now());
-  if (openQuestions(readQuestions(root, planId)).length > 0) return parkedState(root, planId, d.log);
-  if (!buildBegun(root, planId)) await reviewPlan({ root, planId, ledger, start: d.start, seats: d.seats, config: d.config, now: d.now, sleep: d.sleep, log: d.log });
 
   const parks = parkAnswers(readQuestions(root, planId));
   const last = parks[parks.length - 1];
@@ -300,7 +340,18 @@ export async function carry(opts: { root: string; planId: string } & Deps): Prom
   askPlanActions(root, planId, d.now());
   const waiting = openQuestions(readQuestions(root, planId));
   if (waiting.length > 0) return parkedState(root, planId, d.log);
-  return shipIt(root, planId, d, ledger);
+  const shipped = await shipIt(root, planId, d, ledger);
+  if (shipped.state === 'shipped') {
+    try {
+      await regradePlan({
+        root, planId, start: d.start, seats: d.seats, config: d.config, now: d.now,
+        log: d.log,
+      });
+    } catch (e) {
+      d.log(`regrade ${planId}: ${(e as Error).message}`);
+    }
+  }
+  return shipped;
 }
 
 // Writes the goal down and starts nothing: the queue carries the plan on.

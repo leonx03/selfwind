@@ -48,15 +48,17 @@ function run(args: string[]) {
 // A module of the package, loaded from where it stands.
 const fromPackage = (rel: string) => import(pathToFileURL(join(pkg, rel)).href);
 
-test('package files: the package holds each file of bin and src as .js, the skills, the README, the license and a package.json, and nothing else', () => {
+test('package files: the package holds each file of bin and src as .js, the skills, the principles, the README, the license and a package.json, and nothing else', () => {
   const code = codeOfRepo();
   // bin and src hold TypeScript only. A file of another kind there would not reach the package: this line says so first.
   assert.deepEqual(code.filter((f) => !f.endsWith('.ts')), []);
   const skills = filesIn(join(ROOT, 'skills')).map((f) => `skills/${f}`);
   assert.ok(skills.includes('skills/lead/SKILL.md'));
-  const want = [...code.map((f) => `${f.slice(0, -3)}.js`), ...skills, 'LICENSE', 'README.md', 'package.json'].sort();
+  const principles = filesIn(join(ROOT, 'principles')).map((f) => `principles/${f}`);
+  assert.ok(principles.includes('principles/prove-it-works.md'));
+  const want = [...code.map((f) => `${f.slice(0, -3)}.js`), ...skills, ...principles, 'LICENSE', 'README.md', 'package.json'].sort();
   assert.deepEqual(filesIn(pkg), want);
-  for (const f of [...skills, 'LICENSE', 'README.md']) assert.equal(readFileSync(join(pkg, f), 'utf8'), readFileSync(join(ROOT, f), 'utf8'), f);
+  for (const f of [...skills, ...principles, 'LICENSE', 'README.md']) assert.equal(readFileSync(join(pkg, f), 'utf8'), readFileSync(join(ROOT, f), 'utf8'), f);
 });
 
 test('package json: the package has the name, the version, the description, the type, the license, the repository and the engines of the repo, and its bin is bin/selfwind.js', () => {
@@ -163,6 +165,7 @@ test('other files: of a small repo of its own, build writes the .ts files of bin
     'src/deep/n.ts': 'export const n: number = 1;\n',
     'src/notes.txt': 'no code\n',
     'skills/a/SKILL.md': '# A\n',
+    'principles/a.md': '# A\n',
     'README.md': '# Small\n',
     'LICENSE': 'MIT\n',
     'package.json': '{"name":"small","version":"1.2.3","private":true,"type":"module","license":"MIT","engines":{"node":">=24"}}\n',
@@ -174,7 +177,7 @@ test('other files: of a small repo of its own, build writes the .ts files of bin
   const out = join(top, 'small-package');
   assert.equal(existsSync(out), false);
   assert.deepEqual(build(root, out), { files: 2 });
-  assert.deepEqual(filesIn(out), ['LICENSE', 'README.md', 'bin/tool.js', 'package.json', 'skills/a/SKILL.md', 'src/deep/n.js']);
+  assert.deepEqual(filesIn(out), ['LICENSE', 'README.md', 'bin/tool.js', 'package.json', 'principles/a.md', 'skills/a/SKILL.md', 'src/deep/n.js']);
   assert.equal(readFileSync(join(out, 'bin/tool.js'), 'utf8'), "import { n } from '../src/deep/n.js';\nconsole.log(n);\n");
   assert.equal(JSON.parse(readFileSync(join(out, 'package.json'), 'utf8')).version, '1.2.3');
 });

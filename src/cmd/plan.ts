@@ -5,6 +5,7 @@ import { openSession } from '../adapters/claude-code-open.ts';
 import { modelsOf, readConfig } from '../config.ts';
 import { DIRECTION_SHAPE, directionOf, directionText } from '../direction.ts';
 import { BIN } from '../self.ts';
+import { principlesIndex } from '../principles.ts';
 
 export const summary = 'plan "<idea>" [--print]: open a plan session for an idea';
 
@@ -45,7 +46,7 @@ export function opening(root: string, idea: string): string {
     `- Show command: node ${bin} plan --show .selfwind/direction.json`,
     `- Start command: node ${bin} start "<goal>"`,
   ];
-  return `${bodyOf(skill)}\n\n${brief.join('\n')}\n`;
+  return `${bodyOf(skill)}\n\n${principlesIndex()}\n\n${brief.join('\n')}\n`;
 }
 
 // Opens the session, or prints its first message. Returns the exit code.
@@ -69,12 +70,13 @@ function showDirection(file: string): number {
   try {
     text = readFileSync(file, 'utf8');
   } catch (e) {
-    process.stderr.write(`${(e as Error).message}\n`);
+    const reason = (e as Error).message;
+    process.stderr.write(`${reason}\n`);
     return 1;
   }
   const got = directionOf(text);
   if ('error' in got) {
-    process.stderr.write(`the direction does not pass the check: ${got.error}\n`);
+    process.stderr.write(`the direction does not pass the check: ${got.error}\nFix only what failed in the direction file, keep the rest as it is, and run the show command again.\n`);
     return 1;
   }
   process.stdout.write(`${directionText(got.direction)}\n`);

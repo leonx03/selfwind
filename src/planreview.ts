@@ -10,8 +10,9 @@ import { fence, planFixBrief, planReviewBrief } from './brief.ts';
 import { bodyOf } from './cmd/plan.ts';
 import { modelsOf } from './config.ts';
 import type { Config } from './config.ts';
-import { append, read } from './ledger.ts';
+import { append, modelTime, read } from './ledger.ts';
 import { loadPlan } from './plan.ts';
+import { appendPrinciples, principlesIndex } from './principles.ts';
 import { skillBody } from './run.ts';
 import type { Start } from './run.ts';
 import { limitLine, pickModel } from './seats.ts';
@@ -83,7 +84,9 @@ async function attempt(o: ReviewOpts, as: 'plan-reviewer' | 'lead', prompt: stri
       kind: 'session', at, plan: o.planId, checkpoint: '', task: '', role: as, seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+      ...modelTime(r),
     });
+    if (r.ok) appendPrinciples(o.ledger, r.text, { at, plan: o.planId, role: as });
     if (!r.limited) return r;
     append(o.ledger, limitLine(seat.name, model, r, o.now()));
   }
@@ -103,7 +106,7 @@ async function rewrite(o: ReviewOpts, planFile: string, text: string, reasons: s
     const got = readReply(r.text, true);
     if (got.kind !== 'plan') continue;
     if (got.text === text) continue;
-    if (checkNewPlan(got.text).length > 0) continue;
+    if (checkNewPlan(got.text, o.config.suite).length > 0) continue;
     if (isBugPlan(text) && !isBugPlan(got.text)) continue;
     writeFileSync(join(o.root, planFile), got.text);
     git(o.root, ['add', '--', planFile]);
@@ -164,7 +167,7 @@ export async function reviewPlan(o: ReviewOpts): Promise<PlanReview> {
     return 'no-verdict';
   }
   const [model, effort] = modelsOf(o.config, 'reviewer')[0];
-  const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan-reviewer', 'SKILL.md'), 'utf8'));
+  const skill = `${bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan-reviewer', 'SKILL.md'), 'utf8'))}\n\n${principlesIndex()}`;
   const text = readFileSync(join(o.root, planFile), 'utf8').replace(/\r\n/g, '\n');
   const owned = ownedFiles(o.root, text);
   o.log(`plan review round 1: files shown ${owned.shown.length}, not there yet ${owned.fresh.length}, not shown ${owned.left.length}`);

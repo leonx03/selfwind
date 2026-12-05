@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { startSession } from '../adapters/claude-code.ts';
 import type { Role } from '../adapters/claude-code.ts';
-import { append, ledgerFile, read } from '../ledger.ts';
+import { append, ledgerFile, modelTime, read } from '../ledger.ts';
 import { limitLine, loadSeats, pickSeat, seatFile, WINDOW_MS } from '../seats.ts';
 
 export const summary = 'session: run one session on a picked seat and log it (--role, --prompt)';
@@ -94,6 +94,7 @@ export async function main(args: string[]): Promise<number> {
     kind: 'session' as const, at, plan: '', checkpoint: '', task: '', role: o.role, seat: seat.name,
     model: o.model, effort: o.effort, in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write,
     wall_ms: result.wallMs, outcome,
+    ...modelTime(result),
   };
   append(ledger, sessionLine);
   if (result.limited) {

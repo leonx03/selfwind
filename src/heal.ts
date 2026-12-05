@@ -4,7 +4,8 @@ import { readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
-import { append, ledgerFile } from './ledger.ts';
+import { flakyGoals } from './flakygoal.ts';
+import { append, ledgerFile, stepOutcome } from './ledger.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import { safePath } from './paths.ts';
 import { run } from './proof.ts';
@@ -141,11 +142,19 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
     return { state: 'green', main };
   }
   const dir = join(root, '.selfwind', 'heal');
+  const plan = lastShip(root)?.plan ?? '';
+  const stepLine = (at: number, r: Run): void => {
+    append(ledgerFile(root), { kind: 'step', at, plan, checkpoint: '', step: 'heal', wall_ms: now() - at, outcome: stepOutcome(r) });
+  };
   log(`heal ${main} suite`);
+  const firstAt = now();
   const first = await runAt(root, dir, sha, config.suite, config.deadlines.suite);
+  stepLine(firstAt, first);
   if (first.code === 0) return { state: 'green', main };
 
+  const secondAt = now();
   const second = await runAt(root, dir, sha, config.suite, config.deadlines.suite);
+  stepLine(secondAt, second);
   const logRel = `.selfwind/heal-${short}.log`;
   mkdirSync(join(root, '.selfwind'), { recursive: true });
   writeFileSync(join(root, logRel), `# run 1 exit ${first.code}\n${whole(first.output)}# run 2 exit ${second.code}\n${whole(second.output)}`);
@@ -154,6 +163,7 @@ export async function heal(opts: HealOpts): Promise<HealResult> {
   if (second.code === 0) {
     log(`heal ${main} flaky: ${tests.length > 0 ? tests.join('; ') : 'no test named'}`);
     append(ledgerFile(root), { kind: 'flaky', at: now(), plan: lastShip(root)?.plan ?? '', where: 'heal', tests: tests.join('; ') });
+    await flakyGoals(root, now(), log);
     return { state: 'green', main };
   }
 

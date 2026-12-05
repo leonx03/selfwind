@@ -2963,3 +2963,50 @@ test('glance script: the panel form opens, cancels, sends text and reloads the p
   assert.equal(r.plans.length, plansBefore + 1);
   assert.equal(r.plans[r.plans.length - 1].url, `/plan?repo=${encodeURIComponent('C:\\r')}&id=0002-b`);
 });
+
+test('glance idea lines: the direction card keeps the owner line breaks and shows at most 4 lines', async () => {
+  const r = boardRig();
+  const dir = (idea: string) => JSON.stringify({ title: 't', summary: 's', idea });
+  const quote = async (rec: unknown) => {
+    const [box] = await drawEach(r, [rec]);
+    return classed(box, 'dir-idea')[0];
+  };
+  const cases: [string, string][] = [
+    ['first line\nsecond line\n\nfourth line', 'Your idea: “first line\nsecond line\n\nfourth line”'],
+    ['a\r\nb\rc', 'Your idea: “a\nb\nc”'],
+    ['l1\nl2\nl3\nl4\nl5\nl6', 'Your idea: “l1\nl2\nl3\nl4…”'],
+    ['l1\nl2\nl3\nl4', 'Your idea: “l1\nl2\nl3\nl4”'],
+    ['a\nb\nc\n\ne\nf', 'Your idea: “a\nb\nc…”'],
+  ];
+  for (const [idea, want] of cases) {
+    const p = await quote(intakeRec({ id: 'L', idea, state: 'waiting', direction: dir(idea) }));
+    assert.equal(p.textContent, want);
+    assert.ok(treeOf(p).every((n) => n.innerHTML === ''));
+  }
+  const none = await quote(intakeRec({ id: 'L2', idea: 'one\ntwo\n\n', state: 'waiting', direction: JSON.stringify({ title: 't', summary: 's' }) }));
+  assert.equal(none.textContent, 'Your idea: “one\ntwo”');
+});
+
+test('glance idea cut: each shown line of the idea is cut at 120 characters', async () => {
+  const r = boardRig();
+  const dir = (idea: string) => JSON.stringify({ title: 't', summary: 's', idea });
+  const idea1 = 'short\n' + 'abcd '.repeat(40).trim();
+  const [box1] = await drawEach(r, [intakeRec({ id: 'C1', idea: idea1, state: 'waiting', direction: dir(idea1) })]);
+  assert.equal(classed(box1, 'dir-idea')[0].textContent, 'Your idea: “short\n' + 'abcd '.repeat(23) + 'abcd…”');
+  const idea2 = 'a\nb\nc\n' + 'x'.repeat(130) + '\ne';
+  const [box2] = await drawEach(r, [intakeRec({ id: 'C2', idea: idea2, state: 'waiting', direction: dir(idea2) })]);
+  const text = classed(box2, 'dir-idea')[0].textContent;
+  assert.equal(text, 'Your idea: “a\nb\nc\n' + 'x'.repeat(120) + '…”');
+  assert.equal(text.split('…').length - 1, 1);
+});
+
+test('glance idea css: the idea line keeps its line breaks on the page', () => {
+  const line = '.dir-idea { font-size: 13px; font-style: italic; color: var(--muted); border-left: 4px solid var(--muted); padding-left: 10px; white-space: pre-line; margin: 0; }';
+  const page = pageHtml('tok');
+  assert.equal(page.split(line).length - 1, 1);
+});
+
+test('glance idea artboard: the idea quote of the Board artboard keeps its line breaks', () => {
+  const art = readFileSync(join(process.cwd(), 'design', 'project', 'Board.dc.html'), 'utf8');
+  assert.equal(art.split('padding-left: 10px; white-space: pre-line; margin: 0">Your idea: “').length - 1, 1);
+});

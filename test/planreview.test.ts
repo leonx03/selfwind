@@ -8,6 +8,8 @@ import type { SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { ledgerFile, read } from '../src/ledger.ts';
+import { principlesIndex } from '../src/principles.ts';
+import { checkNewPlan } from '../src/align.ts';
 import { buildBegun, reviewPlan } from '../src/planreview.ts';
 import type { ReviewOpts } from '../src/planreview.ts';
 import type { Start } from '../src/run.ts';
@@ -43,7 +45,7 @@ function json(value: unknown): string {
 
 // A plan with one checkpoint c1, one task t1 and one criterion, all open and failed. `goal` is the text of its Goal.
 function planOne(goal: string = 'First goal.'): string {
-  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: '' }];
+  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: '', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] }];
   const cps = [{ id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: ['node', '-e', 'process.exit(0)'], status: 'open', commit: null, evidence: null }];
   const criteria = [{
     id: 't1-run', task: 't1', claim: 'returns one',
@@ -255,6 +257,24 @@ test('plan rewrite: the plan a lead rewrites is committed, with nothing else in 
   });
 });
 
+test('principles review ledger: the plan reviewer and the lead that rewrites the plan each write the principles their reply names under their role', async () => {
+  await withRepo(async (root) => {
+    const failed = `${FENCE}json\n${JSON.stringify({
+      verdict: 'fail', reasons: ['t1: a rule has no test.'], principles: [{ name: 'prove-it-works', change: 'Read the rule of t1 against its test.' }],
+    })}\n${FENCE}`;
+    const block = `${FENCE}principles\n${JSON.stringify([{ name: 'fix-root-causes', change: 'Named the missing test of t1.' }])}\n${FENCE}`;
+    const h = harness([failed], [`${planOne('Second goal.')}\n${block}`]);
+    assert.equal(await reviewPlan(optsOf(root, h, [])), 'rewritten');
+    const principles = read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
+      ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : []));
+    assert.deepEqual(principles, [
+      { at: NOW, plan: 'p1', role: 'plan-reviewer', name: 'prove-it-works', change: 'Read the rule of t1 against its test.' },
+      { at: NOW, plan: 'p1', role: 'lead', name: 'fix-root-causes', change: 'Named the missing test of t1.' },
+    ]);
+    assert.equal(planOf(root), planOne('Second goal.'));
+  });
+});
+
 test('refused rewrite: a lead that is not ok, a reply that is no plan, a plan the check rejects and the plan as it stands each go up one level', async () => {
   await withRepo(async (root) => {
     const rejected = planOne('Rejected goal.').replace('"status": "failed"', '"status": "passed"');
@@ -267,6 +287,22 @@ test('refused rewrite: a lead that is not ok, a reply that is no plan, a plan th
       'plan review: no rewrite, building as it is',
     ]);
     assert.deepEqual(h.calls.slice(1).map((c) => `${c.role} ${c.model}/${c.effort}`), ['lead haiku/low', 'lead sonnet/high', 'lead opus/high', 'lead opus/max']);
+    assert.equal(head(root), before);
+    assert.equal(planOf(root), planOne());
+    assert.equal(git(root, ['status', '--porcelain']), '');
+  });
+});
+
+test('rewrite use suite: a rewrite whose use is the suite is not taken', async () => {
+  await withRepo(async (root) => {
+    // The rewrite's use is the suite of the config, so the check refuses it on every level.
+    const suite = ['node', '-e', 'process.exit(0)'];
+    const config: Config = { ...CONFIG, suite };
+    assert.ok(checkNewPlan(planOne('Second goal.'), suite).some((e) => e.startsWith('c1:')));
+    assert.deepEqual(checkNewPlan(planOne('Second goal.'), null), []);
+    const h = harness([verdict(false, ['t1: a rule has no test.'])], [planOne('Second goal.'), planOne('Second goal.'), planOne('Second goal.'), planOne('Second goal.')]);
+    const before = head(root);
+    assert.equal(await reviewPlan(optsOf(root, h, [], { config })), 'failed');
     assert.equal(head(root), before);
     assert.equal(planOf(root), planOne());
     assert.equal(git(root, ['status', '--porcelain']), '');
@@ -331,7 +367,7 @@ test('build begun: a plan with a park question or with its branch has begun, a p
 
 // A plan with one task per entry, each in the checkpoint it names and owning the files it names.
 function planWith(tasks: { id: string; cp: string; owns: string[] }[]): string {
-  const records = tasks.map((t) => ({ id: t.id, checkpoint: t.cp, title: `Task ${t.id}`, owns: t.owns, waits: [], why: '' }));
+  const records = tasks.map((t) => ({ id: t.id, checkpoint: t.cp, title: `Task ${t.id}`, owns: t.owns, waits: [], why: '', rules: [{ rule: `The module of ${t.id} returns one.`, test: `${t.id} returns one` }] }));
   const cps = [...new Set(tasks.map((t) => t.cp))].map((id) => ({
     id, title: `Checkpoint ${id}`, delivers: 'x', use: ['node', '-e', 'process.exit(0)'], status: 'open', commit: null, evidence: null,
   }));
@@ -490,4 +526,33 @@ test('rewrite on the planner: the lead that rewrites a plan runs on each pair of
     assert.deepEqual(read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [`${e.role} ${e.model}/${e.effort}`] : [])),
       ['plan-reviewer sonnet/high', 'lead p1/high', 'lead p2/xhigh']);
   });
+});
+
+test('principles plan review: the prompt of the plan reviewer holds the index after its skill', async () => {
+  await withRepo(async (root) => {
+    const h = harness([verdict(true, [])]);
+    const lines: string[] = [];
+    assert.equal(await reviewPlan(optsOf(root, h, lines)), 'passed');
+    const prompt = h.calls[0].prompt;
+    assert.ok(prompt.startsWith('# Plan reviewer\n'), prompt.slice(0, 80));
+    assert.ok(prompt.includes(`\n\n${principlesIndex()}\n\n# Plan review brief\n`));
+  });
+});
+
+test('plan review model time: the plan review session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRepo(async (root) => {
+      const h = harness([verdict(true, [])]);
+      const lines: string[] = [];
+      const start: Start = async (o) => {
+        const r = await h.start(o);
+        return ms === null ? r : { ...r, apiMs: ms };
+      };
+      assert.equal(await reviewPlan(optsOf(root, h, lines, { start })), 'passed');
+      const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'plan-reviewer');
+      assert.ok(line?.kind === 'session');
+      assert.equal(line.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in line, false);
+    });
+  }
 });

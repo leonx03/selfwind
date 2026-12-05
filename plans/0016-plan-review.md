@@ -1047,5 +1047,8 @@ Next plans, in order. Each is planned when its turn comes:
 
 ## Replaced
 
+- planreview-refused, replaced by 0067-each-checkpoint-used-through: A rewrite that the plan check rejects, run with the suite of the config, is not taken.
 - planreview-still-failing, replaced by 0018-read-once: A plan that fails its read is rewritten once, and no session reads the rewrite, as review-one-read holds.
+- carry-review-first, replaced by 0079-give-small-plan-short: A new plan of three or more tasks is read by the plan review before its first builder, and a plan of one or two tasks is not, as normal-route-carry and short-route-carry hold.
+- carry-review-skipped, replaced by 0079-give-small-plan-short: A plan whose build has begun gets no new route, no use check and no plan review, as the test plan review skipped still checks.
 - readme-plan-review, replaced by 0018-read-once: A new plan is read once, and nobody reads the rewrite, as review-one-read of plan 0018 holds.

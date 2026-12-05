@@ -11,11 +11,12 @@ import { startGoal } from './cmd/start.ts';
 import { attachmentsDir, listImages, readImages, saveImages, withImages } from './attachments.ts';
 import { bodyOf } from './cmd/plan.ts';
 import { fence } from './brief.ts';
+import { principlesIndex } from './principles.ts';
 import { choicesOf, directionOf, DIRECTION_SHAPE } from './direction.ts';
 import type { Choice } from './direction.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
-import { append, ledgerFile, read } from './ledger.ts';
+import { append, ledgerFile, modelTime, read } from './ledger.ts';
 import type { Start } from './run.ts';
 import { readRepos, sameRepo } from './repos.ts';
 import { limitLine, loadSeats, pickModel, seatFile } from './seats.ts';
@@ -150,7 +151,7 @@ export function intakeDeps(home: string, deps: IntakeDeps): IntakeResolved {
 }
 
 function skillText(): string {
-  return bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'));
+  return `${bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'))}\n\n${principlesIndex()}`;
 }
 
 function briefOf(root: string, idea: string): string[] {
@@ -179,6 +180,11 @@ export function goalsPrompt(root: string, idea: string, direction: string, answe
     ...BOARD_GOALS,
   ];
   return `${skillText()}\n\n${parts.join('\n')}\n`;
+}
+
+// The prompt of the one retry of a direction: the opening, the rejected reply, its errors and the request to fix only what failed.
+export function retryPrompt(prompt: string, reply: string, error: string): string {
+  return `${prompt}\n## Your last reply\n\n${fence(reply)}\n\nIt did not pass the check: ${error}\n\nFix only what failed and keep the rest as it is. Reply again with the whole direction in one fenced block with the info word json, and nothing else.\n`;
 }
 
 // The goals of a reply: the last fenced block with the info word json, read as a list of 1 to 9 single-line strings.
@@ -269,6 +275,7 @@ async function runSession(root: string, id: string, prompt: string, d: IntakeRes
     append(ledger, {
       kind: 'session', at, plan: '', checkpoint: '', task: id, role: 'intake', seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
+      ...modelTime(r),
     });
     if (!r.limited) return r;
     append(ledger, limitLine(seat.name, model, r, d.now()));
@@ -299,7 +306,7 @@ async function direction(home: string, root: string, id: string, idea: string, d
   }
   let got = directionOf(first.text);
   if ('error' in got) {
-    const again = await runSession(root, id, `${prompt}\n## Your last reply\n\nIt did not pass the check: ${got.error}\n\nReply again with the whole direction in one fenced block with the info word json, and nothing else.\n`, d);
+    const again = await runSession(root, id, retryPrompt(prompt, first.text, got.error), d);
     if (again === 'aborted' || d.signal?.aborted) return;
     if (!again.ok) {
       settle(home, root, id, { state: 'failed', error: `the intake session ended with ${outcomeOf(again)}` }, d);

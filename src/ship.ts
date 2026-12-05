@@ -5,7 +5,8 @@ import { readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
-import { append, ledgerFile, read } from './ledger.ts';
+import { flakyGoals } from './flakygoal.ts';
+import { append, ledgerFile, read, stepOutcome } from './ledger.ts';
 import { loadPlan } from './plan.ts';
 import { safePath } from './paths.ts';
 import { run } from './proof.ts';
@@ -73,6 +74,12 @@ function shipOn(root: string, mainRef: string, subject: string): string | null {
   const after = gitOut(root, ['log', '--first-parent', '--format=%B', `${hash}..${mainRef}`]) ?? '';
   if (after.includes(`This reverts commit ${hash}`)) return null;
   return hash;
+}
+
+// The principle files the branch adds or deletes since it left main, in the order of their paths.
+function principleFiles(root: string, mainRef: string, branch: string): string[] {
+  const out = git(root, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=AD', mainRef + '...refs/heads/' + branch, '--', 'principles']);
+  return out.split('\n').map((l) => l.trim()).filter((l) => /^principles\/[^/]+\.md$/.test(l)).sort();
 }
 
 function readCfg(root: string): Config {
@@ -144,48 +151,68 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
   }
   const tested = git(work, ['rev-parse', 'HEAD^{tree}']).trim();
   log(`ship ${planId} suite`);
+  const suiteAt = now();
   const suiteRun = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
+  append(ledgerFile(root), { kind: 'step', at: suiteAt, plan: planId, checkpoint: '', step: 'suite', wall_ms: now() - suiteAt, outcome: stepOutcome(suiteRun) });
   if (suiteRun.code !== 0) {
     // A red run is proof only when the same suite on the same work tree is red again.
+    const againAt = now();
     const again = await run(config.suite, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.suite });
+    append(ledgerFile(root), { kind: 'step', at: againAt, plan: planId, checkpoint: '', step: 'suite', wall_ms: now() - againAt, outcome: stepOutcome(again) });
     if (again.code !== 0) return { state: 'red', output: `${suiteRun.output}\n${again.output}` };
     const names = failingTests(suiteRun.output).join('; ');
     log(`ship ${planId} flaky: ${names === '' ? 'no test named' : names}`);
     append(ledgerFile(root), { kind: 'flaky', at: now(), plan: planId, where: 'ship', tests: names });
+    await flakyGoals(root, now(), log);
   }
 
   // 5. The gate. A plan shipped before and reverted merges again only when a human says so.
   const ledgerPath = ledgerFile(root);
   const shippedBefore = read(ledgerPath).some((e) => e.kind === 'shipped' && e.plan === planId);
-  if (!approved.includes('merge') && (config.gates.includes('merge') || shippedBefore)) {
-    return shippedBefore
-      ? {
+  const changed = principleFiles(root, mainRef, branch);
+  if (!approved.includes('merge') && (config.gates.includes('merge') || shippedBefore || changed.length > 0)) {
+    if (shippedBefore) {
+      return {
         state: 'parked',
         question: `Plan ${planId} was shipped before and its branch is not in ${main}. Merge it again?`,
         recommendation: 'Yes, if the revert was understood and the suite is green on this branch.',
-      }
-      : {
-        state: 'parked',
-        question: `Merge plan ${planId} into ${main}?`,
-        recommendation: 'Yes: the suite is green and every checkpoint is done.',
       };
+    }
+    if (changed.length > 0) {
+      return {
+        state: 'parked',
+        question: `Plan ${planId} adds or removes a principle: ${changed.join(', ')}. A principle is learned or removed only when the owner says yes. Merge it into ${main}?`,
+        recommendation: 'Yes, when every session should work by this from now on: the suite is green and every checkpoint is done.',
+      };
+    }
+    return {
+      state: 'parked',
+      question: `Merge plan ${planId} into ${main}?`,
+      recommendation: 'Yes: the suite is green and every checkpoint is done.',
+    };
   }
 
   // 6. The merge, by the remote.
   log(`ship ${planId} merge`);
+  const mergeAt = now();
+  const mergeStep = (outcome: 'ok' | 'failed'): void => {
+    append(ledgerFile(root), { kind: 'step', at: mergeAt, plan: planId, checkpoint: '', step: 'merge', wall_ms: now() - mergeAt, outcome });
+  };
   let pushed = false;
   if (github) {
     log(`ship ${planId} push`);
     const p = gitCapture(root, ['push', '--force', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
-    if (p.code !== 0) return { state: 'failed', step: 'push', detail: p.output };
+    if (p.code !== 0) { mergeStep('failed'); return { state: 'failed', step: 'push', detail: p.output }; }
     const created = hub(['pr', 'create', '--base', main, '--head', branch, '--title', subject, '--body', body], root);
     if (created.code !== 0 && !created.output.includes('already exists')) {
+      mergeStep('failed');
       return { state: 'failed', step: 'pull-request', detail: created.output };
     }
     const merged = hub(['pr', 'merge', branch, '--merge', '--subject', subject, '--body', body], root);
-    if (merged.code !== 0) return { state: 'failed', step: 'pull-request', detail: merged.output };
+    if (merged.code !== 0) { mergeStep('failed'); return { state: 'failed', step: 'pull-request', detail: merged.output }; }
     const pull = gitCapture(root, ['pull', '--ff-only', 'origin', main]);
     if (pull.code !== 0 || !succeeds(root, ['merge-base', '--is-ancestor', branch, main])) {
+      mergeStep('failed');
       return { state: 'failed', step: 'pull', detail: pull.output || `${branch} is not in ${main}` };
     }
     gitCapture(root, ['push', 'origin', '--delete', `refs/heads/${branch}`]);
@@ -194,15 +221,17 @@ export async function ship(opts: ShipOpts): Promise<ShipResult> {
     const m = gitCapture(root, ['merge', '--no-ff', '-m', subject, '-m', body, branch]);
     if (m.code !== 0) {
       gitCapture(root, ['merge', '--abort']);
+      mergeStep('failed');
       return { state: 'failed', step: 'merge', detail: m.output };
     }
     if (remote) {
       log(`ship ${planId} push`);
       const p = gitCapture(root, ['push', 'origin', `${mainRef}:${mainRef}`]);
-      if (p.code !== 0) return { state: 'failed', step: 'push', detail: p.output };
+      if (p.code !== 0) { mergeStep('failed'); return { state: 'failed', step: 'push', detail: p.output }; }
       pushed = true;
     }
   }
+  mergeStep('ok');
 
   // 7. The ledger: the wall clock runs from the first line of the plan.
   const at = now();

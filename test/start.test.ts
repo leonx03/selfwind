@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { approvals, bugGoalErrors, checkNewPlan, goalFile, parkAnswers, questionsFile, readQuestions } from '../src/align.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { claim, endpointName } from '../src/endpoint.ts';
-import { ledgerFile, read } from '../src/ledger.ts';
+import { append, ledgerFile, read } from '../src/ledger.ts';
+import type { Entry, Regrade, Session } from '../src/ledger.ts';
+import { openQuestions } from '../src/align.ts';
 import { writeRepos } from '../src/repos.ts';
 import { readReplies, writeReplies } from '../src/replies.ts';
 import { loadPlan } from '../src/plan.ts';
@@ -54,7 +56,7 @@ function json(value: unknown): string {
 
 // One checkpoint c1, one task t1 and one criterion, all open and failed.
 function planOne(done = false): string {
-  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test' }];
+  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] }];
   const cps = [{
     id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: ['node', '-e', 'process.exit(0)'],
     status: done ? 'done' : 'open', commit: done ? 'abc1234' : null, evidence: done ? 'old' : null,
@@ -224,7 +226,7 @@ test('a goal is carried from the lead to a shipped change', async () => {
     ]);
     const last = lines[lines.length - 1];
     assert.ok(last.startsWith('tokens '), last);
-    assert.ok(last.includes('sessions 4'), last);
+    assert.ok(last.includes('sessions 3'), last);
     assert.ok(last.includes('human touches 0'), last);
     assert.equal(subject(root), `selfwind: ship ${id}`);
     assert.ok(git(root, ['log', '--format=%s']).split('\n').includes(`selfwind: plan ${id}`));
@@ -247,6 +249,23 @@ test('a goal is carried from the lead to a shipped change', async () => {
       },
       { seat: 'a', model: 'haiku', effort: 'low', task: '', outcome: 'ok', wall_ms: 100, in: 10, out: 5, cache_read: 2, cache_write: 1 },
     );
+  });
+});
+
+test('principles planner: the lead that plans a goal writes the principles its reply names under the role planner, and the committed plan holds no principles block', async () => {
+  const s = settings();
+  await withRepo(s.files, async (root) => {
+    const block = `${'```'}principles\n${JSON.stringify([{ name: 'test-behaviour-not-implementation', change: 'Named the behaviour of t1.' }])}\n${'```'}`;
+    const h = harness([`${planOne()}\n${block}`]);
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, [], {}) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const planner = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'planner');
+    assert.deepEqual(
+      read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
+        ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : [])),
+      [{ at: planner?.at, plan: id, role: 'planner', name: 'test-behaviour-not-implementation', change: 'Named the behaviour of t1.' }],
+    );
+    assert.ok(!git(root, ['show', `HEAD:plans/${id}.md`]).includes('```principles'));
   });
 });
 
@@ -569,7 +588,7 @@ test('planner deadline: a planner that runs past deadlines.plan is killed at tha
 
   const long = settings({ deadlines: { ...defaults().deadlines, plan: 600000, review: 120000 } }, ONE_LEVEL);
   await withRepo(long.files, async (root) => {
-    const h = slowPlanner(harness([planOne()]));
+    const h = slowPlanner(harness([planThree()]));
     const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, long.config, []) });
     assert.deepEqual(result, { state: 'shipped' });
     assert.deepEqual(leadCalls(h).map((c) => c.deadlineMs), [600000]);
@@ -1037,6 +1056,256 @@ test('stopped: a red suite stops the line and writes no questions', async () => 
   });
 });
 
+// A suite that is red while `cond` holds in its working directory: it prints a failing line and exits 1.
+function redWhile(cond: string): string[] {
+  return [process.execPath, '-e', `const fs = require('node:fs'); if (${cond}) { console.log('✖ old test breaks (1ms)'); process.exit(1); }`];
+}
+
+// Red until the fix writes fix.txt, while src/t1.js exists.
+const RED_UNTIL_FIX = redWhile("fs.existsSync('src/t1.js') && !fs.existsSync('fix.txt')");
+const GOAL = 'Add a thing';
+const isFix = (c: Call): boolean => c.prompt.includes('# Ship fix brief');
+const fixCalls = (h: Harness): Call[] => h.calls.filter((c) => c.role === 'builder' && isFix(c));
+const lastAttempt = (c: Call): string => {
+  const i = c.prompt.indexOf('## Last attempt');
+  return i < 0 ? '' : c.prompt.slice(i);
+};
+const subjectsOf = (root: string, ref = 'HEAD'): string[] => git(root, ['log', '--format=%s', ref]).split('\n');
+// Fix sessions run `fix`; every other build runs buildOk.
+function fixing(fix: (c: Call) => SessionResult): (c: Call) => SessionResult {
+  return (c) => (isFix(c) ? fix(c) : buildOk(c));
+}
+
+test('ship fix green: a plan whose branch breaks an existing test gets one builder task at the ship and ships once the suite is green', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing((c) => {
+      writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+      return reply('');
+    }));
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 1);
+    assert.equal(resolve(fixes[0].cwd), resolve(root, '.selfwind', 'work', id));
+    assert.ok(fixes[0].prompt.includes('old test breaks'));
+    inOrder(lines, [`red ${id}: the suite fails on selfwind/${id}`, `ship fix ${id}: green`, `shipped ${id} `]);
+    assert.ok(subjectsOf(root).includes(`selfwind: ${id} ship fix`));
+    assert.equal(existsSync(join(root, questionsFile(id))), false);
+    const session = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.task === 'ship-fix');
+    assert.ok(session?.kind === 'session');
+    assert.equal(session.role, 'builder');
+    assert.equal(session.outcome, 'ok');
+  });
+});
+
+test('ship fix fails: a fix that leaves the suite red climbs the builder ladder and the plan stops after the top level', async () => {
+  const s = settings({ suite: redWhile('true') }, TWO_LEVELS);
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing((c) => {
+      writeFileSync(join(c.cwd, 'half.txt'), 'half\n');
+      return reply('');
+    }));
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.deepEqual(fixes.map((c) => c.model), ['haiku', 'sonnet']);
+    assert.ok(lines.includes(`ship fix ${id}: failed on every level`));
+    assert.equal(subject(root), `selfwind: plan ${id}`);
+    assert.equal(subjectsOf(root, `selfwind/${id}`).some((x) => x.includes('ship fix')), false);
+    assert.equal(git(join(root, '.selfwind', 'work', id), ['status', '--porcelain']), '');
+  });
+});
+
+test('ship fix protected: a fix that changes a protected path is not taken', async () => {
+  // The marker is joined at run time: the suite is stored in selfwind.config.json, which must not hold the marker itself.
+  const s = settings({ suite: redWhile("!fs.readFileSync('selfwind.config.json', 'utf8').includes('pat' + 'ched')") });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) {
+        const file = join(c.cwd, 'selfwind.config.json');
+        writeFileSync(file, `${readFileSync(file, 'utf8')} patched`);
+      }
+      return reply('');
+    }));
+    const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+    assert.ok(lastAttempt(fixCalls(h)[1]).includes('changed a protected path: selfwind.config.json'), id);
+  });
+});
+
+test("ship fix plan file: a fix that changes the plan's own file is not taken", async () => {
+  const s = settings({ suite: redWhile(`!fs.readdirSync('plans').some((f) => f.endsWith('.md') && fs.readFileSync('plans/' + f, 'utf8').includes('patched'))`) });
+  await withRepo(s.files, async (root) => {
+    const id = planIdFor(root, GOAL);
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) {
+        const file = join(c.cwd, 'plans', `${id}.md`);
+        writeFileSync(file, `${readFileSync(file, 'utf8')} patched`);
+      }
+      return reply('');
+    }));
+    const { plan: planned, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.equal(planned, id);
+    assert.deepEqual(result, { state: 'stopped' });
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+    assert.equal(readFileSync(join(root, 'plans', `${id}.md`), 'utf8').includes('patched'), false);
+  });
+});
+
+test("ship fix note: the next level's brief holds why the level before failed", async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing(() => reply('')));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.ok(fixes[1].prompt.includes('## Last attempt'));
+    assert.ok(lastAttempt(fixes[1]).includes('the fix session changed nothing'));
+  });
+});
+
+test("ship fix not ok: a fix session that ends with an error is reset and the next level's brief names that outcome", async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) {
+        writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+        return reply('', { ok: false });
+      }
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.ok(lastAttempt(fixes[1]).includes('the fix session ended with error'));
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+  });
+});
+
+test('ship fix findings: a green fix whose staged change holds a secret-shaped line is not taken', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  const key = `AKIA${'ABCDEFGHIJKLMNOP'}`;
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) writeFileSync(join(c.cwd, 'fix.txt'), `key = ${key}\n`);
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    assert.ok(lastAttempt(fixCalls(h)[1]).includes('fix.txt:1 aws-access-key-id'));
+    assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+  });
+});
+
+test('ship fix limit: a limited fix session writes a limit line and the same level runs again', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) return reply('', { ok: false, limited: true });
+      writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, [], { seats: TWO_SEATS, now: () => 1000000 }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.deepEqual(fixes.map((c) => c.model), ['haiku', 'haiku']);
+    assert.deepEqual(fixes.map((c) => c.seat), ['b', 'a']);
+    assert.ok(read(ledgerFile(root)).some((e) => e.kind === 'limit' && e.seat === 'b'));
+  });
+});
+
+test('ship fix wait: while no seat is free the fix sleeps until a seat frees and then runs', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let clock = 1000000;
+    const slept: number[] = [];
+    const sleep = async (ms: number): Promise<void> => { slept.push(ms); clock += ms; };
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) return reply('', { ok: false, limited: true, resetAt: clock + 5000 });
+      writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, [], { now: () => clock, sleep }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.ok(slept.includes(5000));
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.equal(fixes[1].model, 'haiku');
+  });
+});
+
+test("ship fix red note: after a red fix the next level's brief says the suite is still red and names the failing tests", async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  await withRepo(s.files, async (root) => {
+    let n = 0;
+    const h = harness([planOne()], fixing((c) => {
+      n++;
+      if (n === 1) writeFileSync(join(c.cwd, 'half.txt'), 'half\n');
+      return reply('');
+    }));
+    const { result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'stopped' });
+    const fixes = fixCalls(h);
+    assert.equal(fixes.length, 2);
+    assert.ok(lastAttempt(fixes[1]).includes('the suite is still red'));
+    assert.ok(lastAttempt(fixes[1]).includes('old test breaks'));
+  });
+});
+
+test('ship fix quiet log: no line the fix logs holds suite output', async () => {
+  const suite = [process.execPath, '-e', "console.log('✖ old test breaks (1ms)'); console.log('suite-marker-output'); process.exit(1)"];
+  const s = settings({ suite });
+  await withRepo(s.files, async (root) => {
+    const h = harness([planOne()], fixing((c) => {
+      writeFileSync(join(c.cwd, 'half.txt'), 'half\n');
+      return reply('');
+    }));
+    const lines: string[] = [];
+    const { plan: id } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines) });
+    assert.ok(lines.includes(`ship fix ${id} level 0: red`));
+    assert.equal(lines.filter((l) => l.includes('suite-marker-output')).length, 1);
+  });
+});
+
+test('ship fix once: a second red ship after a green fix stops the plan without another fix', async () => {
+  await withDir(async (dir) => {
+    const flag = join(dir, 'flag').replace(/\\/g, '/');
+    const suite = [process.execPath, '-e', `const fs = require('node:fs'); if (fs.existsSync('fix.txt') && !fs.existsSync('${flag}')) { fs.writeFileSync('${flag}', 'x'); process.exit(0); } console.log('✖ old test breaks (1ms)'); process.exit(1);`];
+    const s = settings({ suite });
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()], fixing((c) => {
+        writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+        return reply('');
+      }));
+      const { plan: id, result } = await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, []) });
+      assert.deepEqual(result, { state: 'stopped' });
+      assert.equal(fixCalls(h).length, 1);
+      assert.ok(subjectsOf(root, `selfwind/${id}`).some((x) => x.includes('ship fix')));
+      assert.equal(subjectsOf(root).some((x) => x.includes('ship fix')), false);
+    });
+  });
+});
+
 test('--plan carries a plan that is committed to shipped, with no lead session', async () => {
   const s = settings();
   await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
@@ -1267,24 +1536,24 @@ function slowPlanner(h: Harness): Harness {
 
 test('plan review first: a new plan is read by one review session before its first builder', async () => {
   const s = settings();
-  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planThree() }, async (root) => {
     const h = harness([]);
     const lines: string[] = [];
     const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
     assert.deepEqual(result, { state: 'shipped' });
-    assert.deepEqual(h.calls.map((c) => c.role), ['reviewer', 'builder', 'reviewer']);
+    assert.deepEqual(h.calls.map((c) => c.role), ['reviewer', 'builder', 'builder', 'builder', 'reviewer']);
     assert.equal(planReviews(h).length, 1);
     assert.equal(planReviews(h)[0], h.calls[0]);
     assert.equal(h.calls[0].cwd, root);
-    inOrder(lines, ['plan review round 1', 'plan review passed', 'c1 start-tasks t1']);
+    inOrder(lines, ['plan review round 1', 'plan review passed', 'c1 start-tasks']);
     const sessions = read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [`${e.role} ${e.plan}`] : []));
     assert.equal(sessions[0], 'plan-reviewer 0001-manual');
   });
   await withRepo(s.files, async (root) => {
-    const h = harness([planOne()]);
+    const h = harness([planThree()]);
     const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
     assert.deepEqual(result, { state: 'shipped' });
-    assert.deepEqual(h.calls.map((c) => c.role), ['lead', 'reviewer', 'builder', 'reviewer']);
+    assert.deepEqual(h.calls.map((c) => c.role), ['lead', 'reviewer', 'builder', 'builder', 'builder', 'reviewer']);
     assert.equal(planReviews(h)[0], h.calls[1]);
   });
 });
@@ -1300,6 +1569,8 @@ test('plan review skipped: a plan whose branch exists and a plan with a park que
     assert.equal(planReviews(h).length, 0);
     assert.equal(lines.some((l) => l.startsWith('plan review')), false);
     assert.equal(h.calls[0].role, 'builder');
+    assert.deepEqual(routeLines(root, '0001-manual'), []);
+    assert.equal(lines.some((l) => l.startsWith('route ') || l.startsWith('use check')), false);
   });
   const spent = { id: 'park-c1', question: 'Which?', recommendation: 'A', answer: 'split t1', asked_at: 1, answered_at: 2, used_at: 3 };
   await withRepo({ ...s.files, 'plans/p1.md': planOne(), 'plans/p1.questions.json': JSON.stringify([spent]) }, async (root) => {
@@ -1310,18 +1581,20 @@ test('plan review skipped: a plan whose branch exists and a plan with a park que
     assert.equal(planReviews(h).length, 0);
     assert.equal(lines.some((l) => l.startsWith('plan review')), false);
     assert.equal(h.calls[0].role, 'builder');
+    assert.deepEqual(routeLines(root, 'p1'), []);
+    assert.equal(lines.some((l) => l.startsWith('route ') || l.startsWith('use check')), false);
   });
 });
 
 test('plan review rewrite: the plan a lead rewrote after a failed review is the plan that is built', async () => {
   const s = settings();
-  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
-    const rewritten = planOne().replace('Test goal.', 'Rewritten goal.');
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planThree() }, async (root) => {
+    const rewritten = planThree().replace('Test goal.', 'Rewritten goal.');
     const h = failingPlanReview(harness([rewritten]), ['t1: a rule has no test.']);
     const lines: string[] = [];
     const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
     assert.deepEqual(result, { state: 'shipped' });
-    inOrder(lines, ['plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan rewritten after review', 'c1 start-tasks t1']);
+    inOrder(lines, ['plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan rewritten after review', 'c1 start-tasks']);
     assert.equal(lines.some((l) => l.startsWith('plan review round 2') || l.startsWith('plan review passed')), false);
     assert.equal(planReviews(h).length, 1);
     assert.ok(builderCalls(h)[0].prompt.includes('Rewritten goal.'));
@@ -1332,17 +1605,17 @@ test('plan review rewrite: the plan a lead rewrote after a failed review is the 
 
 test('plan review is no gate: a plan that fails its review and gets no rewrite is still built and ships', async () => {
   const s = settings();
-  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planThree() }, async (root) => {
     const h = failingPlanReview(harness(['I cannot fix this.', 'Neither can I.']), ['t1: a rule has no test.']);
     const lines: string[] = [];
     const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
     assert.deepEqual(result, { state: 'shipped' });
     inOrder(lines, [
       'plan review round 1', 'plan review failed (1)', 'plan fix level 0', 'plan fix level 1',
-      'plan review: no rewrite, building as it is', 'c1 start-tasks t1', 'shipped 0001-manual ',
+      'plan review: no rewrite, building as it is', 'c1 start-tasks', 'shipped 0001-manual ',
     ]);
     assert.equal(planReviews(h).length, 1);
-    assert.equal(builderCalls(h).length, 1);
+    assert.equal(builderCalls(h).length, 3);
     assert.equal(git(root, ['log', '--format=%s']).split('\n').includes('selfwind: plan 0001-manual after review'), false);
     const failed = read(ledgerFile(root)).filter((e) => e.kind === 'review');
     assert.equal(failed.length, 1);
@@ -1362,6 +1635,21 @@ test('planner plans: the lead that plans a goal runs on the pair of plan when th
     assert.deepEqual(leadPairs(h), ['p0/max']);
     const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'planner' && e.plan === id);
     assert.equal(line?.kind === 'session' ? `${line.model}/${line.effort}` : '', 'p0/max');
+  });
+});
+
+test('align use suite: a lead plan whose use is the suite goes back to the lead with the reason', async () => {
+  const s = settings({ models: { planner: [['p0', 'max']] } });
+  await withRepo(s.files, async (root) => {
+    // The first "node" in the text is the use of c1; it is replaced with the suite's own executable.
+    const suiteUse = planOne().replace('"node",', `${JSON.stringify(OK_SUITE[0])},`);
+    assert.ok(checkNewPlan(suiteUse, OK_SUITE).some((e) => e.startsWith('c1:')));
+    const h = harness([suiteUse, planOne()]);
+    const { result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(leadPairs(h), ['p0/max', 'p0/max']);
+    assert.ok(leadCalls(h)[1].prompt.includes('## Last attempt'));
+    assert.ok(leadCalls(h)[1].prompt.includes(checkNewPlan(suiteUse, OK_SUITE).join('\n')));
   });
 });
 
@@ -1403,10 +1691,14 @@ function bugOne(): string {
   return planOne().replace('# Plan p1', '# Bug: p1').replace('"id": "t1-run"', '"id": "reproduce"');
 }
 
+function bugThree(): string {
+  return planThree().replace('# Plan p3', '# Bug: p1').replace('"id": "t1-run"', '"id": "reproduce"');
+}
+
 // A builder for bugOne: it builds and pins reproduce correctly.
 function bugBuild(c: Call): SessionResult {
   writeBuild(c.cwd, c.task, moduleSource(1));
-  return reply(json([{ id: 'reproduce', find: 'return 1;', replace: 'return 2;' }]));
+  return reply(json([{ id: c.task === 't1' ? 'reproduce' : `${c.task}-run`, find: 'return 1;', replace: 'return 2;' }]));
 }
 
 test('bug goal plan: the plan of a bug goal without the bug mark goes back to the lead with the error, and a bug plan with reproduce ships', async () => {
@@ -1425,8 +1717,8 @@ test('bug goal plan: the plan of a bug goal without the bug mark goes back to th
 
 test('bug rewrite: a rewrite after a failed review that drops the bug mark is not taken', async () => {
   const s = settings();
-  await withRepo({ ...s.files, 'plans/0001-bug.md': bugOne() }, async (root) => {
-    const r = bugOne().replace('# Bug: p1', '# Plan p1').replace('Test goal.', 'Rewritten goal.');
+  await withRepo({ ...s.files, 'plans/0001-bug.md': bugThree() }, async (root) => {
+    const r = bugThree().replace('# Bug: p1', '# Plan p1').replace('Test goal.', 'Rewritten goal.');
     const h = failingPlanReview(harness([r, r], bugBuild), ['t1: a rule has no test.']);
     const lines: string[] = [];
     const result = await carry({ root, planId: '0001-bug', ...depsOf(h, s.config, lines) });
@@ -1620,5 +1912,290 @@ test('board image goal file: startGoal with images copies them as goal-1 and goa
     assert.equal(bare.plan, '0002-another-thing');
     assert.equal(readFileSync(join(dir, goalFile(bare.plan)), 'utf8'), 'Another thing\n');
     assert.equal(existsSync(join(dir, '.selfwind', 'attachments', bare.plan)), false);
+  });
+});
+
+// One checkpoint c1 with three tasks t1, t2 and t3, each with its own module, test and criterion.
+function planThree(): string {
+  const tasks = ['t1', 't2', 't3'].map((id) => ({ id, checkpoint: 'c1', title: `Task ${id}`, owns: [`src/${id}.js`, `test/${id}.test.js`], waits: [], why: 'test', rules: [{ rule: `The module of ${id} returns one.`, test: `${id} returns one` }] }));
+  const cps = [{ id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: ['node', '-e', 'process.exit(0)'], status: 'open', commit: null, evidence: null }];
+  const criteria = ['t1', 't2', 't3'].map((id) => ({
+    id: `${id}-run`, task: id, claim: 'returns one',
+    test: ['node', '--test', '--test-name-pattern', `${id} returns`, `test/${id}.test.js`],
+    mutation: { file: `src/${id}.js`, intent: 'return two', find: '', replace: '' },
+    status: 'failed', evidence: null,
+  }));
+  return [
+    '# Plan p3', '## Goal', '', 'Test goal.', '', '## Read first', '', 'Nothing.', '',
+    '## Tasks', '', json(tasks), '', '## Checkpoints', '', json(cps), '',
+    '## How it runs', '', 'Test.', '', '## The proof', '', json(criteria), '',
+    '## Review and hand over', '', 'Test.', '',
+  ].join('\n');
+}
+
+const THREE_LEVELS: [string, string][] = [['haiku', 'low'], ['sonnet', 'high'], ['opus', 'max']];
+const routeLines = (root: string, planId: string): string[] =>
+  read(ledgerFile(root)).flatMap((e) => (e.kind === 'route' && e.plan === planId ? [`${e.route} ${e.tasks}`] : []));
+const sessionRoles = (root: string): string[] => read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e.role] : []));
+
+test('short route carry: a plan of one task ships with a route line short with 1 task, no plan-reviewer session and no plan fix, its first builder on the second builder pair', async () => {
+  const s = settings({}, THREE_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(routeLines(root, '0001-manual'), ['short 1']);
+    const roles = sessionRoles(root);
+    assert.equal(roles.includes('plan-reviewer'), false);
+    assert.equal(roles.includes('lead'), false);
+    assert.equal(planReviews(h).length, 0);
+    assert.equal(lines.some((l) => l.startsWith('plan review') || l.startsWith('plan fix')), false);
+    assert.equal(builderCalls(h)[0].model, 'sonnet');
+  });
+});
+
+test('normal route carry: a plan of three tasks is read by the plan review before its first builder, which runs on the first builder pair', async () => {
+  const s = settings({}, THREE_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planThree() }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(routeLines(root, '0001-manual'), ['normal 3']);
+    assert.equal(planReviews(h).length, 1);
+    inOrder(lines, ['plan review round 1', 'plan review passed', 'c1 start-tasks']);
+    assert.equal(h.calls[0], planReviews(h)[0]);
+    assert.equal(builderCalls(h)[0].model, 'haiku');
+  });
+});
+
+test('short route climbs: a short-route plan whose first review fails ships as a normal plan, with route lines short and short to normal', async () => {
+  const s = settings({}, THREE_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    let reviews = 0;
+    const start: Start = async (o) => {
+      if (o.role === 'reviewer' && !o.prompt.includes('# Plan review brief')) {
+        reviews++;
+        if (reviews === 1) {
+          h.calls.push({ role: o.role, task: '', cwd: o.cwd, prompt: o.prompt, model: o.model, effort: o.effort, seat: o.seat.name, deadlineMs: o.deadlineMs });
+          return reply(verdict(false, ['t1: not good.']));
+        }
+      }
+      return h.start(o);
+    };
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf({ calls: h.calls, start }, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.deepEqual(routeLines(root, '0001-manual'), ['short 1', 'short to normal 1']);
+    assert.equal(planReviews(h).length, 0);
+    assert.deepEqual(builderCalls(h).map((c) => c.model), ['sonnet', 'opus']);
+  });
+});
+
+const HANG_USE = [process.execPath, '-e', 'setInterval(() => {}, 1000)'];
+function hangingPlan(title: string): string {
+  return planOne()
+    .replace('# Plan p1', title)
+    .replace('"node",', `${JSON.stringify(HANG_USE[0])},`)
+    .replace('"process.exit(0)"', JSON.stringify(HANG_USE[2]));
+}
+
+test('use hang carry: a short-route plan whose use command never ends logs the replan and goes back to the planner with that fact before any builder starts', async () => {
+  const s = settings({}, THREE_LEVELS);
+  await withRepo(s.files, async (root) => {
+    const h = harness([hangingPlan('# Plan hang one'), planOne()]);
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines, { useCheckMs: 300 }) });
+    assert.ok(lines.includes(`replan ${id}: use command still running`), lines.join('\n'));
+    const leads = leadCalls(h);
+    assert.equal(leads.length, 2);
+    assert.ok(leads[1].prompt.includes('still running'));
+    assert.ok(leads[1].prompt.includes('c1'));
+    assert.ok(builderCalls(h).length > 0);
+    assert.ok(h.calls.indexOf(builderCalls(h)[0]) > h.calls.indexOf(leads[1]));
+    assert.deepEqual(result, { state: 'shipped' });
+  });
+});
+
+test('use hang twice: a new plan whose use command never ends either parks the goal with the question use-hangs and starts no builder', async () => {
+  const s = settings({}, THREE_LEVELS);
+  await withRepo(s.files, async (root) => {
+    const h = harness([hangingPlan('# Plan hang one'), hangingPlan('# Plan hang two')]);
+    const lines: string[] = [];
+    const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines, { useCheckMs: 300 }) });
+    assert.equal(result.state, 'parked');
+    assert.ok(readQuestions(root, id).some((q) => q.id === 'use-hangs'));
+    assert.equal(builderCalls(h).length, 0);
+    assert.equal(leadCalls(h).length, 2);
+  });
+});
+
+// Wraps the fake start so that every session reports the model time given, or none when null.
+function withApiMs(h: Harness, ms: number | null): Start {
+  return async (o) => {
+    const r = await h.start(o);
+    return ms === null ? r : { ...r, apiMs: ms };
+  };
+}
+
+test('planner model time: the planner session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  const s = settings();
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()]);
+      const lines: string[] = [];
+      const { plan: id, result } = await startAndCarry({ root, goal: 'Add a thing', ...depsOf(h, s.config, lines, { start: withApiMs(h, ms) }) });
+      assert.deepEqual(result, { state: 'shipped' });
+      const line = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'planner' && e.plan === id);
+      assert.ok(line?.kind === 'session');
+      assert.equal(line.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in line, false);
+    });
+  }
+});
+
+test('ship fix model time: the ship-fix session line holds api_ms when the session gives its model time, and no such field when it gives none', async () => {
+  const s = settings({ suite: RED_UNTIL_FIX });
+  for (const [ms, want] of [[4200, 4200], [null, undefined]] as const) {
+    await withRepo(s.files, async (root) => {
+      const h = harness([planOne()], fixing((c) => {
+        writeFileSync(join(c.cwd, 'fix.txt'), 'fixed\n');
+        return reply('');
+      }));
+      const lines: string[] = [];
+      await startAndCarry({ root, goal: GOAL, ...depsOf(h, s.config, lines, { start: withApiMs(h, ms) }) });
+      const session = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.task === 'ship-fix');
+      assert.ok(session?.kind === 'session');
+      assert.equal(session.api_ms, want);
+      if (want === undefined) assert.equal('api_ms' in session, false);
+    });
+  }
+});
+
+// Four pairs: the short route builds on pair 2, its first review runs on pair 3 and its regrade runs on pair 4.
+const FOUR_LEVELS: [string, string][] = [['haiku', 'low'], ['sonnet', 'low'], ['sonnet', 'high'], ['opus', 'max']];
+const regradeLines = (root: string): Entry[] => read(ledgerFile(root)).filter((e) => e.kind === 'regrade');
+const reviewsOn = (h: Harness, model: string, effort: string): Call[] => h.calls.filter((c) => c.role === 'reviewer' && c.model === model && c.effort === effort);
+
+// A harness whose reviewer on `model` is answered by `reply` (or throws), and every other call goes to `h`.
+function reviewerOn(h: Harness, model: string, answer: SessionResult | Error): Start {
+  return async (o) => {
+    if (o.role !== 'reviewer' || o.model !== model) return h.start(o);
+    h.calls.push({ role: o.role, task: '', cwd: o.cwd, prompt: o.prompt, model: o.model, effort: o.effort, seat: o.seat.name, deadlineMs: o.deadlineMs });
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+}
+
+test('regrade after ship: a one-task plan on four pairs ships and leaves one regrade line passed by pair 3 and graded by pair 4 from a reviewer session on pair 4', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const grades = regradeLines(root);
+    assert.equal(grades.length, 1);
+    const [g] = grades as Regrade[];
+    assert.equal(g.plan, '0001-manual');
+    assert.equal(g.checkpoint, 'c1');
+    assert.equal(g.passed_by, 'sonnet/high');
+    assert.equal(g.graded_by, 'opus/max');
+    assert.equal(g.verdict, 'pass');
+    const sessions = read(ledgerFile(root)).filter((e): e is Session => e.kind === 'session' && e.task === 'regrade');
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].model, 'opus');
+    assert.equal(reviewsOn(h, 'opus', 'max').length, 1);
+    assert.equal(subject(root), `selfwind: ship 0001-manual`);
+  });
+});
+
+test('regrade same brief: the regrade prompt equals the prompt of the review that passed c1', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const [passed] = reviewsOn(h, 'sonnet', 'high');
+    const [graded] = reviewsOn(h, 'opus', 'max');
+    assert.ok(passed, 'the review on pair 3 ran');
+    assert.ok(graded, 'the regrade on pair 4 ran');
+    // The data fences carry a random nonce per call; the text between them is what must match.
+    const nonce = (text: string): string => text.replace(/DATA [0-9a-f]{16}/g, 'DATA N');
+    assert.equal(nonce(graded.prompt), nonce(passed.prompt));
+  });
+});
+
+test('regrade fail after ship: a failing regrade leaves the result shipped, main on the ship merge, and no open question', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const start = reviewerOn(h, 'opus', reply(verdict(false, ['t1: the regrade says no.'])));
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, [], { start }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    const [g] = regradeLines(root) as Regrade[];
+    assert.equal(g.verdict, 'fail');
+    assert.equal(subject(root), 'selfwind: ship 0001-manual');
+    assert.equal(git(root, ['status', '--porcelain']).trim(), '');
+    assert.equal(openQuestions(readQuestions(root, '0001-manual')).length, 0);
+  });
+});
+
+test('regrade normal route: a plan of three tasks ships with no regrade session and no regrade line', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planThree() }, async (root) => {
+    const h = harness([]);
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, []) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.equal(regradeLines(root).length, 0);
+    assert.equal(h.calls.filter((c) => c.task === 'regrade').length, 0);
+    assert.equal(reviewsOn(h, 'opus', 'max').length, 0);
+  });
+});
+
+test('regrade no ship: a one-task plan on four pairs whose carry does not ship starts no regrade session and writes no regrade line', async () => {
+  const s = settings({ gates: ['merge'] }, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, []) });
+    assert.equal(result.state, 'parked');
+    assert.equal(reviewsOn(h, 'opus', 'max').length, 0);
+    assert.equal(regradeLines(root).length, 0);
+  });
+});
+
+test('regrade error after ship: a regrade that throws is logged and the result stays shipped', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne() }, async (root) => {
+    const h = harness([]);
+    const lines: string[] = [];
+    const start = reviewerOn(h, 'opus', new Error('boom'));
+    const result = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, lines, { start }) });
+    assert.deepEqual(result, { state: 'shipped' });
+    assert.ok(lines.includes('regrade 0001-manual: boom'), lines.join('\n'));
+    assert.equal(subject(root), 'selfwind: ship 0001-manual');
+  });
+});
+
+test('regrade stops the step up: the third failed regrade among the last 10 leaves a short-stop line and the next short-route plan starts its first builder on pair 1', async () => {
+  const s = settings({}, FOUR_LEVELS);
+  await withRepo({ ...s.files, 'plans/0001-manual.md': planOne(), 'plans/0002-second.md': planOne().replace('# Plan p1', '# Plan p2') }, async (root) => {
+    const seeded = Array.from({ length: 9 }, (_, i) => ({
+      kind: 'regrade' as const, at: i + 1, plan: '0000-seed', checkpoint: 'c0', passed_by: 'sonnet/high', graded_by: 'opus/max',
+      verdict: i < 2 ? 'fail' as const : 'pass' as const, reasons: 'seed',
+    }));
+    for (const e of seeded) append(ledgerFile(root), e);
+    const h = harness([]);
+    const start = reviewerOn(h, 'opus', reply(verdict(false, ['t1: no.'])));
+    const first = await carry({ root, planId: '0001-manual', ...depsOf(h, s.config, [], { start }) });
+    assert.deepEqual(first, { state: 'shipped' });
+    const stops = read(ledgerFile(root)).filter((e) => e.kind === 'short-stop');
+    assert.equal(stops.length, 1);
+    const second = await carry({ root, planId: '0002-second', ...depsOf(h, s.config, [], { start }) });
+    assert.deepEqual(second, { state: 'shipped' });
+    assert.equal(builderCalls(h).at(-1)?.model, 'haiku');
+    assert.equal(read(ledgerFile(root)).filter((e) => e.kind === 'short-stop').length, 1);
   });
 });

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openSession } from '../src/adapters/claude-code-open.ts';
 import { bodyOf, main, opening, planSession } from '../src/cmd/plan.ts';
 import { DIRECTION_SHAPE, directionOf, directionText } from '../src/direction.ts';
+import { principlesIndex } from '../src/principles.ts';
 
 const SELFWIND = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(SELFWIND, 'bin', 'selfwind.ts');
@@ -378,7 +379,7 @@ test('intake entry: selfwind plan --print prints the plan skill and then a brief
   assert.equal(r.status, 0, r.stderr);
   const skill = bodyOf(readFileSync(join(SELFWIND, 'skills', 'plan', 'SKILL.md'), 'utf8'));
   const head = ['# Session brief', '', '## Idea', '', 'my idea', '', '## Direction shape', '', ...DIRECTION_SHAPE, '', '## This repo', '', '- Root: '].join('\n');
-  const marker = `${skill}\n\n${head}`;
+  const marker = `${skill}\n\n${principlesIndex()}\n\n${head}`;
   assert.ok(r.stdout.startsWith(marker), r.stdout);
   const tail = r.stdout.slice(marker.length).split('\n');
   assert.equal(tail.length, 5, r.stdout);
@@ -418,7 +419,10 @@ test('show entry: a file that fails the check exits 1 with the reason on stderr 
   writeTree(root, { 'direction.md': '# Direction\n\nSome text.\n' });
   const r = spawnSync(process.execPath, [BIN, 'plan', '--show', join(root, 'direction.md')], { cwd: root, encoding: 'utf8', timeout: 120000 });
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'the direction does not pass the check: the json does not parse\n');
+  assert.equal(
+    r.stderr,
+    'the direction does not pass the check: the json does not parse\nFix only what failed in the direction file, keep the rest as it is, and run the show command again.\n',
+  );
   assert.equal(r.stdout, '');
 });
 
@@ -428,6 +432,17 @@ test('show entry: a path that does not exist exits 1 with stderr and nothing on 
   assert.equal(r.status, 1);
   assert.ok(r.stderr.length > 0);
   assert.equal(r.stdout, '');
+});
+
+test('show entry: a file that cannot be read writes only its own message, without the fix line', () => {
+  const root = tempDir();
+  const r = spawnSync(process.execPath, [BIN, 'plan', '--show', join(root, 'none.json')], { cwd: root, encoding: 'utf8', timeout: 120000 });
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.ok(r.stderr.length > 0);
+  assert.ok(r.stderr.endsWith('\n'));
+  assert.equal(r.stderr.slice(0, -1).includes('\n'), false, r.stderr);
+  assert.ok(!r.stderr.includes('Fix only what failed'), r.stderr);
 });
 
 test('show entry: --show with the wrong arguments exits 2 with the usage on stderr', () => {

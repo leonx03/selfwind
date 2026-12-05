@@ -513,3 +513,19 @@ test('killed session: a session that printed usage and is killed at its deadline
     direct.cleanup();
   }
 });
+
+test('session model time: selfwind session writes api_ms from the result line of its harness, and no api_ms when the harness prints no result line', () => {
+  const sb = sandbox();
+  try {
+    const out = join(sb.root, 'h.json');
+    const ok = run(sb, ['session', '--role', 'builder', '--prompt', 'hello', '--bin', bin(out, 'ok')]);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(ledgerRows(sb)[0].api_ms, 3);
+    const garbage = run(sb, ['session', '--role', 'builder', '--prompt', 'hello', '--bin', bin(join(sb.root, 'g.json'), 'garbage')]);
+    const row = ledgerRows(sb)[1];
+    assert.equal(row.kind, 'session');
+    assert.equal('api_ms' in row, false);
+  } finally {
+    sb.cleanup();
+  }
+});

@@ -18,6 +18,7 @@ export interface Session {
   wall_ms: number;
   outcome: 'ok' | 'error' | 'timeout' | 'limited';
   turns?: number;
+  api_ms?: number;
 }
 
 export interface Limit {
@@ -64,11 +65,58 @@ export interface Flaky {
   tests: string;
 }
 
-export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky;
+export interface FlakyGoal {
+  kind: 'flaky-goal';
+  at: number;
+  plan: string;
+  test: string;
+}
+
+// What a session said about a human touch: its verdict, the cause, the prevention, and the open goal that covers it or the goal Selfwind started.
+export interface Learn {
+  kind: 'learn'; at: number; plan: string; what: string; touch_at: number;
+  verdict: 'needed' | 'avoidable' | 'unread';
+  cause: string; prevention: string; covered: string; goal: string;
+}
+
+// One principle a session named in its reply: the time, plan and role of its session line, the name and the change it made.
+export interface PrincipleUsed {
+  kind: 'principle'; at: number; plan: string; role: string; name: string; change: string;
+}
+
+// One kind of miss that a failed review showed. An empty name marks a review whose sort gave no kind.
+export interface Miss { kind: 'miss'; at: number; plan: string; checkpoint: string; review_at: number; name: string; what: string; principle: string }
+// One kind that was due, with what became of it: its verdict and the plan of the goal it started, or empty.
+export interface Candidate { kind: 'candidate'; at: number; name: string; what: string; plans: string; verdict: string; reason: string; goal: string }
+// One principle that got a removal goal, with the plan id of that goal.
+export interface Unused { kind: 'unused'; at: number; name: string; goal: string }
+
+// The route a plan takes after its check. A plan built before the route change has no route line and runs as normal.
+export interface RouteLine { kind: 'route'; at: number; plan: string; route: 'short' | 'normal' | 'short to normal'; tasks: number }
+
+// One step outside the sessions: its plan, its checkpoint (empty for the suite and the merge of a ship), its start time and wall clock, and its outcome.
+export interface Step { kind: 'step'; at: number; plan: string; checkpoint: string; step: 'prove' | 'use' | 'suite' | 'merge' | 'heal'; wall_ms: number; outcome: 'ok' | 'failed' | 'timeout' }
+
+// One regrade of a checkpoint passed on the short route: the pair that passed it, the pair that graded it again, the verdict and the reasons.
+export interface Regrade { kind: 'regrade'; at: number; plan: string; checkpoint: string; passed_by: string; graded_by: string; verdict: 'pass' | 'fail'; reasons: string }
+
+// The short route stopped: more than 2 of the last regrade lines failed. `failed` and `of` are the failed lines and the lines in that window.
+export interface ShortStop { kind: 'short-stop'; at: number; failed: number; of: number }
+
+export type Entry = Session | Limit | Touch | Shipped | ReviewFailed | Released | Flaky | FlakyGoal | Learn | PrincipleUsed | Miss | Candidate | Unused | RouteLine | Step | Regrade | ShortStop;
+
+// The regrade lines the tally looks back over.
+export const REGRADE_WINDOW = 10;
+
+// The first moment a human touch is learned. The touches before it were read by hand.
+export const LEARN_FROM = Date.UTC(2026, 11, 5);
+const LEARN_VERDICTS: readonly string[] = ['needed', 'avoidable', 'unread'];
 
 type Field = 'str' | 'num' | 'outcome';
 
 const OUTCOMES: readonly string[] = ['ok', 'error', 'timeout', 'limited'];
+const STEPS: readonly string[] = ['prove', 'use', 'suite', 'merge', 'heal'];
+const STEP_OUTCOMES: readonly string[] = ['ok', 'failed', 'timeout'];
 
 const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   session: {
@@ -82,18 +130,47 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
   review: { at: 'num', plan: 'str', checkpoint: 'str', reasons: 'str' },
   released: { at: 'num', plan: 'str' },
   flaky: { at: 'num', plan: 'str', where: 'str', tests: 'str' },
+  'flaky-goal': { at: 'num', plan: 'str', test: 'str' },
+  principle: { at: 'num', plan: 'str', role: 'str', name: 'str', change: 'str' },
+  learn: {
+    at: 'num', plan: 'str', what: 'str', touch_at: 'num', verdict: 'str',
+    cause: 'str', prevention: 'str', covered: 'str', goal: 'str',
+  },
+  miss: { at: 'num', plan: 'str', checkpoint: 'str', review_at: 'num', name: 'str', what: 'str', principle: 'str' },
+  candidate: { at: 'num', name: 'str', what: 'str', plans: 'str', verdict: 'str', reason: 'str', goal: 'str' },
+  unused: { at: 'num', name: 'str', goal: 'str' },
+  route: { at: 'num', plan: 'str', route: 'str', tasks: 'num' },
+  step: { at: 'num', plan: 'str', checkpoint: 'str', step: 'str', wall_ms: 'num', outcome: 'str' },
+  regrade: { at: 'num', plan: 'str', checkpoint: 'str', passed_by: 'str', graded_by: 'str', verdict: 'str', reasons: 'str' },
+  'short-stop': { at: 'num', failed: 'num', of: 'num' },
 };
+
+const ROUTES: readonly string[] = ['short', 'normal', 'short to normal'];
+
+// The model time of a session line: `api_ms` when the harness reported a number of 0 or more, else no field.
+export function modelTime(r: { apiMs?: number | null }): { api_ms?: number } {
+  const n = r.apiMs;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? { api_ms: n } : {};
+}
+
+// The outcome of a step that ran a command: timeout when it timed out, ok for exit code 0, else failed.
+export function stepOutcome(r: { code: number | null; timedOut: boolean }): Step['outcome'] {
+  if (r.timedOut) return 'timeout';
+  return r.code === 0 ? 'ok' : 'failed';
+}
+
+// The outcome of a prove step: ok when the proof passed, timeout when its run timed out, else failed.
+export function proveOutcome(passed: boolean, r: { timedOut: boolean }): Step['outcome'] {
+  if (passed) return 'ok';
+  return r.timedOut ? 'timeout' : 'failed';
+}
 
 export function ledgerFile(root: string): string {
   return join(root, '.selfwind', 'ledger.jsonl');
 }
 
-export function valid(value: unknown): value is Entry {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const rec = value as Record<string, unknown>;
-  const kind = rec.kind;
-  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'released') return false;
-  const fields = SCHEMA[kind];
+// True when every field of the schema holds its type.
+function fieldsHold(rec: Record<string, unknown>, fields: Record<string, Field>): boolean {
   for (const name of Object.keys(fields)) {
     const want = fields[name];
     const got = rec[name];
@@ -105,9 +182,26 @@ export function valid(value: unknown): value is Entry {
       return false;
     }
   }
+  return true;
+}
+
+export function valid(value: unknown): value is Entry {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  const kind = rec.kind;
+  if (kind === 'learn') return fieldsHold(rec, SCHEMA.learn) && typeof rec.verdict === 'string' && LEARN_VERDICTS.includes(rec.verdict);
+  if (kind === 'route') return fieldsHold(rec, SCHEMA.route) && typeof rec.route === 'string' && ROUTES.includes(rec.route);
+  if (kind === 'step') return fieldsHold(rec, SCHEMA.step) && STEPS.includes(rec.step as string) && STEP_OUTCOMES.includes(rec.outcome as string);
+  if (kind === 'regrade') return fieldsHold(rec, SCHEMA.regrade) && (rec.verdict === 'pass' || rec.verdict === 'fail');
+  if (kind === 'short-stop') return fieldsHold(rec, SCHEMA['short-stop']);
+  if (kind !== 'session' && kind !== 'limit' && kind !== 'touch' && kind !== 'shipped' && kind !== 'review' && kind !== 'flaky' && kind !== 'flaky-goal' && kind !== 'principle' && kind !== 'miss' && kind !== 'candidate' && kind !== 'unused' && kind !== 'released') return false;
+  if (!fieldsHold(rec, SCHEMA[kind])) return false;
   // A session line may hold the turns the harness counted. When it does, they are a number of 0 or more.
   const turns = rec.turns;
   if (kind === 'session' && turns !== undefined && (typeof turns !== 'number' || !Number.isFinite(turns) || turns < 0)) return false;
+  // A session line may hold the model time the harness reported. When it does, it is a number of 0 or more.
+  const apiMs = rec.api_ms;
+  if (kind === 'session' && apiMs !== undefined && (typeof apiMs !== 'number' || !Number.isFinite(apiMs) || apiMs < 0)) return false;
   // A limit line may name the model that hit its limit. When it does, the name is a non-empty string; without one the limit is the seat's.
   const model = rec.model;
   if (kind === 'limit' && model !== undefined && (typeof model !== 'string' || model === '')) return false;
@@ -148,6 +242,29 @@ export function read(file: string): Entry[] {
     if (valid(parsed)) entries.push(parsed);
   }
   return entries;
+}
+
+// The regrade counts of the ledger: every pass and fail, the failures among the last REGRADE_WINDOW regrade lines, and whether a short-stop line stands.
+export function regradeTally(entries: Entry[]): { passed: number; failed: number; recent: number; recentFailed: number; stopped: boolean } {
+  const regrades = entries.filter((e): e is Regrade => e.kind === 'regrade');
+  const recentLines = regrades.slice(-REGRADE_WINDOW);
+  const failed = regrades.filter((e) => e.verdict === 'fail').length;
+  return {
+    passed: regrades.length - failed,
+    failed,
+    recent: recentLines.length,
+    recentFailed: recentLines.filter((e) => e.verdict === 'fail').length,
+    stopped: entries.some((e) => e.kind === 'short-stop'),
+  };
+}
+
+// The newest learn line of a touch: the one with the touch's plan, what and time. Null when the touch is not learned.
+export function learnOf(entries: Entry[], touch: Touch): Learn | null {
+  let found: Learn | null = null;
+  for (const e of entries) {
+    if (e.kind === 'learn' && e.plan === touch.plan && e.what === touch.what && e.touch_at === touch.at) found = e;
+  }
+  return found;
 }
 
 // True when the newest line of the plan among `shipped` and `released` is a `released` line.

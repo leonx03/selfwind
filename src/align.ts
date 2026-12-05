@@ -4,8 +4,10 @@ import { checkActions, planActions } from './actions.ts';
 import type { Action } from './actions.ts';
 import { loadPlan } from './plan.ts';
 import type { Plan } from './plan.ts';
+import { useErrors } from './usecheck.ts';
 import { checkStop } from './stop.ts';
 import type { Stop } from './stop.ts';
+import { withoutPrinciples } from './principles.ts';
 
 export interface Question { id: string; question: string; recommendation: string; answer: string | null; asked_at: number; answered_at: number | null; used_at?: number; action?: Action; stop?: Stop }
 export interface Asked { id: string; question: string; recommendation: string; action?: Action; stop?: Stop }
@@ -245,7 +247,7 @@ function checkRound(items: unknown[]): { questions: Asked[] } | { errors: string
 export function readReply(reply: string, answered: boolean): Reply {
   try {
     if (!isStr(reply)) return { kind: 'refused', errors: [NEITHER] };
-    const text = reply.replace(/\r\n/g, '\n').trim();
+    const text = withoutPrinciples(reply.replace(/\r\n/g, '\n')).trim();
     const list = parseList(text);
     if (list !== null) {
       if (answered) return { kind: 'refused', errors: ['the one round of questions is used: reply with the plan'] };
@@ -268,7 +270,7 @@ export function readReply(reply: string, answered: boolean): Reply {
 const MAX_CHECKPOINTS = 2;
 const MAX_TASKS = 5;
 
-export function checkNewPlan(text: string): string[] {
+export function checkNewPlan(text: string, suite: string[] | null = null): string[] {
   const { plan, errors: loadErrors } = loadPlan(text);
   if (plan === null) return loadErrors;
   const errors: string[] = [...loadErrors];
@@ -284,6 +286,10 @@ export function checkNewPlan(text: string): string[] {
   }
   for (const e of planActions(text).errors) errors.push(`actions: ${e}`);
   if (isBugPlan(text)) errors.push(...bugPlanErrors(plan));
+  for (const t of plan.tasks) {
+    if (!('rules' in t)) errors.push(`${t.id}: a new plan gives each task its rules`);
+  }
+  if (loadErrors.length === 0) errors.push(...useErrors(plan, suite));
   const limitErrors: string[] = [];
   if (plan.checkpoints.length > MAX_CHECKPOINTS) {
     limitErrors.push(`a new plan has ${plan.checkpoints.length} checkpoints; the limit is ${MAX_CHECKPOINTS}`);

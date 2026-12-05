@@ -35,7 +35,9 @@ export function parseVerdict(text: string): Verdict {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return unreadable();
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record).sort();
-    if (keys.length !== 2 || keys[0] !== 'reasons' || keys[1] !== 'verdict') return unreadable();
+    const plain = keys.length === 2 && keys[0] === 'reasons' && keys[1] === 'verdict';
+    const withPrinciples = keys.length === 3 && keys[0] === 'principles' && keys[1] === 'reasons' && keys[2] === 'verdict' && Array.isArray(record.principles);
+    if (!plain && !withPrinciples) return unreadable();
     const verdict = record.verdict;
     const reasons = record.reasons;
     if (verdict !== 'pass' && verdict !== 'fail') return unreadable();
@@ -46,7 +48,7 @@ export function parseVerdict(text: string): Verdict {
   }
 }
 
-function fencedBlocks(lines: string[]): string[][] {
+export function fencedBlocks(lines: string[]): string[][] {
   const blocks: string[][] = [];
   let current: string[] | null = null;
   for (const line of lines) {

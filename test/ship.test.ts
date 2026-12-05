@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { append, ledgerFile, read } from '../src/ledger.ts';
-import type { Entry, Session } from '../src/ledger.ts';
+import type { Entry, Session, Step } from '../src/ledger.ts';
 import { isGitHub, ship } from '../src/ship.ts';
 import type { Hub, ShipOpts } from '../src/ship.ts';
 
@@ -713,6 +713,20 @@ test('flaky: a ship suite red once then green merges', () => withRepo(async (f) 
   assert.deepEqual(flaky, [{ kind: 'flaky', at: 9000, plan: 'p1', where: 'ship', tests: 'the flaky one' }]);
 }));
 
+test('flaky goal ship: a ship whose suite is flaky for a test already in the ledger starts one high bug goal', () => withRepo(async (f) => {
+  makeBranch(f);
+  const counter = join(f.dir, 'counter.txt');
+  append(ledgerFile(f.root), { kind: 'flaky', at: 1, plan: '', where: 'ship', tests: 'the flaky one' });
+  const r = await ship(opts(f, { config: cfg(flakySuite(counter)), now: () => 9000 }));
+  assert.equal(r.state, 'shipped');
+  const goals = readdirSync(join(f.root, 'plans')).filter((n) => n.endsWith('.goal.txt'));
+  const naming = goals.filter((n) => readFileSync(join(f.root, 'plans', n), 'utf8').includes('the flaky one'));
+  assert.equal(naming.length, 1);
+  const plan = naming[0].replace(/\.goal\.txt$/, '');
+  assert.equal(readFileSync(join(f.root, 'plans', `${plan}.priority`), 'utf8').trim(), 'high');
+  assert.equal(read(ledgerFile(f.root)).filter((e) => e.kind === 'flaky-goal').length, 1);
+}));
+
 test('flaky unnamed: a ship suite red once with no test name logs no test named', () => withRepo(async (f) => {
   makeBranch(f);
   const counter = join(f.dir, 'counter.txt');
@@ -737,3 +751,228 @@ test('red twice: a ship suite red twice is red with the output of both runs', ()
   assert.ok(r.output.indexOf('run-2') > r.output.indexOf('run-1'));
   assert.equal(mainHead(f), before);
 }));
+
+// Files that main holds before a branch begins, committed on main.
+function onMain(f: Fixture, files: Record<string, string>): void {
+  for (const [rel, text] of Object.entries(files)) write(f.root, rel, text);
+  git(f.root, ['add', '-A']);
+  git(f.root, ['commit', '-q', '-m', 'main files']);
+}
+
+const PRINCIPLE_RECOMMENDATION = 'Yes, when every session should work by this from now on: the suite is green and every checkpoint is done.';
+
+test('principle gate add: a branch that adds a principle file parks with the principle question and main does not move', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  const before = mainHead(f);
+  const r = await ship(opts(f));
+  assert.deepEqual(r, {
+    state: 'parked',
+    question: `Plan p1 adds or removes a principle: principles/x.md. A principle is learned or removed only when the owner says yes. Merge it into ${f.main}?`,
+    recommendation: PRINCIPLE_RECOMMENDATION,
+  });
+  assert.equal(mainHead(f), before);
+}));
+
+test('principle gate delete: a branch that deletes a principle file parks with the principle question', () => withRepo(async (f) => {
+  onMain(f, { 'principles/a.md': 'Rule a.\n' });
+  makeBranch(f);
+  git(f.root, ['checkout', '-q', 'selfwind/p1']);
+  git(f.root, ['rm', '-q', 'principles/a.md']);
+  git(f.root, ['commit', '-q', '-m', 'drop principle']);
+  git(f.root, ['checkout', '-q', f.main]);
+  const before = mainHead(f);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.includes('principles/a.md'));
+  assert.ok(r.question.startsWith('Plan p1 adds or removes a principle: principles/a.md.'));
+  assert.equal(mainHead(f), before);
+}));
+
+test('principle gate approved: an approved merge ships a branch that adds a principle file', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  const before = mainHead(f);
+  const r = await ship(opts(f, { approved: ['merge'] }));
+  assert.equal(r.state, 'shipped');
+  assert.notEqual(mainHead(f), before);
+}));
+
+test('principle gate edit: a branch that only edits a principle file ships with no approval', () => withRepo(async (f) => {
+  onMain(f, { 'principles/a.md': 'Rule a.\n' });
+  makeBranch(f, { extra: { 'principles/a.md': 'Rule a, changed.\n' } });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+}));
+
+test('principle gate other: a file in a subfolder, with another ending or in another principles folder does not make the merge wait', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/notes.txt': 'n\n', 'principles/deep/x.md': 'x\n', 'docs/principles/x.md': 'x\n' } });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+}));
+
+test('principle gate files: the question names each added and deleted principle file in the order of the paths', () => withRepo(async (f) => {
+  onMain(f, { 'principles/a.md': 'Rule a.\n' });
+  makeBranch(f, { extra: { 'principles/c.md': 'c\n', 'principles/b.md': 'b\n' } });
+  git(f.root, ['checkout', '-q', 'selfwind/p1']);
+  git(f.root, ['rm', '-q', 'principles/a.md']);
+  git(f.root, ['commit', '-q', '-m', 'drop principle']);
+  git(f.root, ['checkout', '-q', f.main]);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.includes('principles/a.md, principles/b.md, principles/c.md'));
+}));
+
+test('principle gate main moved: a principle that main gained after the branch began does not make the merge wait', () => withRepo(async (f) => {
+  makeBranch(f);
+  onMain(f, { 'principles/b.md': 'b\n' });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+}));
+
+test('principle gate shipped before: a plan shipped before keeps the question about merging again', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  append(ledgerFile(f.root), { kind: 'shipped', at: 1, plan: 'p1', started_at: 1 });
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.startsWith('Plan p1 was shipped before'));
+}));
+
+test('principle gate with gates: the principle question comes before the question of the merge gate', () => withRepo(async (f) => {
+  makeBranch(f, { extra: { 'principles/x.md': 'Rule x.\n' } });
+  const r = await ship(opts(f, { config: cfg(SUITE_GREEN, ['merge']) }));
+  assert.equal(r.state, 'parked');
+  if (r.state !== 'parked') return;
+  assert.ok(r.question.startsWith('Plan p1 adds or removes a principle: principles/x.md.'));
+  assert.equal(r.recommendation, PRINCIPLE_RECOMMENDATION);
+}));
+
+// The step lines of a plan's ship with the name `step`.
+function stepsOf(f: Fixture, step: string): Step[] {
+  return read(ledgerFile(f.root)).filter((e): e is Step => e.kind === 'step' && e.step === step);
+}
+
+test('ship steps: a ship writes a suite step line and then a merge step line, both of the plan with an empty checkpoint and outcome ok, before its shipped line', () => withRepo(async (f) => {
+  makeBranch(f);
+  const r = await ship(opts(f));
+  assert.equal(r.state, 'shipped');
+  const entries = read(ledgerFile(f.root));
+  const steps = entries.filter((e): e is Step => e.kind === 'step');
+  assert.deepEqual(steps.map((s) => s.step), ['suite', 'merge']);
+  for (const s of steps) {
+    assert.equal(s.plan, 'p1');
+    assert.equal(s.checkpoint, '');
+    assert.equal(s.outcome, 'ok');
+  }
+  const merge = entries.findIndex((e) => e.kind === 'step' && e.step === 'merge');
+  const shipped = entries.findIndex((e) => e.kind === 'shipped');
+  assert.ok(merge >= 0 && shipped > merge);
+}));
+
+test('ship steps red: a suite that is red twice writes two suite step lines with outcome failed and no merge step line', () => withRepo(async (f) => {
+  makeBranch(f);
+  const r = await ship(opts(f, { config: cfg(SUITE_RED) }));
+  assert.equal(r.state, 'red');
+  const steps = read(ledgerFile(f.root)).filter((e): e is Step => e.kind === 'step');
+  assert.deepEqual(steps.map((s) => [s.step, s.outcome]), [['suite', 'failed'], ['suite', 'failed']]);
+}));
+
+test('ship steps merge failed: a merge conflict, a failed push to a plain remote, and a failed push, pr create, pr merge or pull on GitHub each write one merge step line with outcome failed', async () => {
+  await withRepo(async (f) => {
+    makeBranch(f, { extra: { 'shared.txt': 'branch\n' } });
+    write(f.root, 'shared.txt', 'main\n');
+    git(f.root, ['add', '-A']);
+    git(f.root, ['commit', '-q', '-m', 'main change']);
+    assert.equal((await ship(opts(f))).state, 'failed');
+    assert.deepEqual(stepsOf(f, 'merge').map((s) => s.outcome), ['failed']);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    addBare(f);
+    git(f.root, ['remote', 'add', 'origin', join(f.dir, 'missing.git')]);
+    assert.equal((await ship(opts(f))).state, 'failed');
+    assert.deepEqual(stepsOf(f, 'merge').map((s) => s.outcome), ['failed']);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    git(f.root, ['config', `url.${join(f.dir, 'missing.git').replace(/\\/g, '/')}.insteadOf`, GITHUB_URL]);
+    git(f.root, ['remote', 'add', 'origin', GITHUB_URL]);
+    assert.equal((await ship(opts(f, { hub: () => ({ code: 0, output: '' }) }))).state, 'failed');
+    assert.deepEqual(stepsOf(f, 'merge').map((s) => s.outcome), ['failed']);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    githubRemote(f);
+    const hub: Hub = () => ({ code: 1, output: 'HTTP 500' });
+    assert.equal((await ship(opts(f, { hub }))).state, 'failed');
+    assert.deepEqual(stepsOf(f, 'merge').map((s) => s.outcome), ['failed']);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    githubRemote(f);
+    const hub: Hub = (args) => (args[1] === 'merge' ? { code: 1, output: 'merge refused' } : { code: 0, output: '' });
+    assert.equal((await ship(opts(f, { hub }))).state, 'failed');
+    assert.deepEqual(stepsOf(f, 'merge').map((s) => s.outcome), ['failed']);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    githubRemote(f);
+    write(f.root, 'local.txt', 'local\n');
+    git(f.root, ['add', '-A']);
+    git(f.root, ['commit', '-q', '-m', 'local change']);
+    const hub: Hub = (args) => {
+      if (args[1] === 'merge') playGitHubMerge(f);
+      return { code: 0, output: '' };
+    };
+    assert.equal((await ship(opts(f, { hub }))).state, 'failed');
+    assert.deepEqual(stepsOf(f, 'merge').map((s) => s.outcome), ['failed']);
+  });
+});
+
+test('ship steps merge time: on GitHub, a pr merge during which the clock moves 5000 ms gives a merge step line with a wall clock of 5000 ms or more', () => withRepo(async (f) => {
+  makeBranch(f);
+  githubRemote(f);
+  let t = 1000;
+  const now = (): number => (t += 1);
+  const hub: Hub = (args) => {
+    if (args[1] === 'merge') {
+      playGitHubMerge(f);
+      t += 5000;
+    }
+    return { code: 0, output: '' };
+  };
+  const r = await ship(opts(f, { hub, now }));
+  assert.equal(r.state, 'shipped');
+  const merge = stepsOf(f, 'merge');
+  assert.equal(merge.length, 1);
+  assert.ok((merge[0]?.wall_ms ?? 0) >= 5000);
+}));
+
+test('ship steps none: a ship that is not ready, already shipped or has no suite writes no step line, and one parked at the gate writes no merge step line', async () => {
+  const stepCount = (f: Fixture): number => read(ledgerFile(f.root)).filter((e) => e.kind === 'step').length;
+  await withRepo(async (f) => {
+    makeBranch(f, { status: 'open' });
+    assert.equal((await ship(opts(f))).state, 'not-ready');
+    assert.equal(stepCount(f), 0);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    assert.equal((await ship(opts(f, { config: cfg(null) }))).state, 'parked');
+    assert.equal(stepCount(f), 0);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    assert.equal((await ship(opts(f))).state, 'shipped');
+    const before = stepCount(f);
+    assert.equal((await ship(opts(f))).state, 'shipped');
+    assert.equal(stepCount(f), before);
+  });
+  await withRepo(async (f) => {
+    makeBranch(f);
+    const r = await ship(opts(f, { config: cfg(SUITE_GREEN, ['merge']) }));
+    assert.equal(r.state, 'parked');
+    assert.deepEqual(stepsOf(f, 'suite').map((s) => s.outcome), ['ok']);
+    assert.equal(stepsOf(f, 'merge').length, 0);
+  });
+});

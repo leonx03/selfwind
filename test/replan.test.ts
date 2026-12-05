@@ -208,3 +208,26 @@ test('ticket reply replan answer: with an answer and replies, the replies stand 
   assert.equal(brief.trimEnd().split('\n').pop(), plainLast);
   assert.ok(brief.trimEnd().endsWith(ANSWER_LAST));
 });
+
+test('use brief: with the use output the brief holds it in a fence under its own heading, and its last line names the failed use command', () => {
+  const plan = planWith();
+  const brief = replanBrief(plan, 'c2', 'Notes.', undefined, [], 'use-out-marker');
+  const failed = brief.indexOf('## What failed');
+  const useAt = brief.indexOf("## The use command's output");
+  assert.ok(failed > 0 && failed < useAt);
+  const data = dataBodies(brief);
+  assert.equal(data.length, 3);
+  assert.equal(data[2].body, 'use-out-marker');
+  assert.ok(brief.indexOf('use-out-marker') > useAt);
+  assert.ok(brief.trimEnd().split('\n').pop()?.startsWith('The use command of checkpoint c2 failed'));
+});
+
+test('use brief none: without the use output the brief is what it was', () => {
+  const plan = planWith();
+  // Each fence draws its own random marker, so the markers are set alike before the briefs are compared.
+  const unmarked = (s: string): string => s.replace(/[0-9a-f]{16}/g, 'MARK');
+  const plain = replanBrief(plan, 'c2', 'Notes.');
+  assert.equal(unmarked(replanBrief(plan, 'c2', 'Notes.', undefined, [], undefined)), unmarked(plain));
+  assert.ok(!plain.includes("## The use command's output"));
+  assert.ok(plain.endsWith('\n\nCheckpoint c2 failed at the top of the ladder. Reply with the whole corrected plan file.\n'));
+});

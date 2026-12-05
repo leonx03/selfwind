@@ -10,16 +10,20 @@ import { builderBrief, fence, reviewerBrief } from './brief.ts';
 import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
-import { append, ledgerFile, read, summary as ledgerSummary } from './ledger.ts';
+import { append, ledgerFile, modelTime, proveOutcome, read, regradeTally, stepOutcome, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
+import { appendPrinciples, principlesIndex } from './principles.ts';
 import { safePath } from './paths.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import type { Checkpoint, Plan } from './plan.ts';
+import { currentRoute } from './route.ts';
 import { filesSection, readFiles } from './planreview.ts';
 import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
+import type { Run } from './proof.ts';
+import { checkRules } from './rules.ts';
 import { acceptReplan, replanBrief } from './replan.ts';
 import { markRepliesUsed, readReplies, unusedReplies, writeReplies } from './replies.ts';
 import { scanDiff } from './scan.ts';
@@ -28,7 +32,7 @@ import type { Seat, SeatEvent } from './seats.ts';
 import { BIN } from './self.ts';
 import { catchUp } from './catchup.ts';
 import { ownDiff } from './own.ts';
-import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, stage } from './tree.ts';
+import { commit, dropScratch, ensureWork, git, makeScratch, resetWork, restoreUnowned, stage } from './tree.ts';
 import { parseActions, parsePins, parseSkipped, parseVerdict } from './verdict.ts';
 
 export type Start = (opts: {
@@ -62,7 +66,7 @@ export function skillBody(role: Role): string {
   const lines = text.split('\n');
   let seen = 0;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i] === '---' && ++seen === 2) return lines.slice(i + 1).join('\n').trim();
+    if (lines[i] === '---' && ++seen === 2) return `${lines.slice(i + 1).join('\n').trim()}\n\n${principlesIndex()}`;
   }
   throw new Error(`no front matter in the ${role} skill`);
 }
@@ -158,8 +162,10 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       kind: 'session', at, plan: planId, checkpoint: cpId, task, role, seat: seat.name, model, effort,
       in: u.in, out: u.out, cache_read: u.cache_read, cache_write: u.cache_write, wall_ms: r.wallMs, outcome: outcomeOf(r),
       ...(typeof r.turns === 'number' ? { turns: r.turns } : {}),
+      ...modelTime(r),
       ...readingFields(r.limits),
     });
+    if (r.ok) appendPrinciples(ledger, r.text, { at, plan: planId, role });
     if (r.limited) append(ledger, limitLine(seat.name, model, r, now()));
   };
 
@@ -177,6 +183,8 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   const skipped = new Map<string, string[]>();
   const replansBy = new Map<string, number>();
   let reviewLevel = 0;
+  // The output of the last use command that failed, which the lead of a re-plan reads.
+  let lastUse = '';
   let answerUsed = false;
   let currentCp = '';
 
@@ -274,7 +282,18 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     }
   };
 
+  // The prove step: its wall clock covers the prove run and the rule check, and it writes its step line on every exit.
   const proveStep = async (deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
+    const at = now();
+    const last: { r: Run } = { r: { code: null, timedOut: false, ms: 0, output: '' } };
+    try {
+      await proveChecks(deadlineMs, st, cp, last);
+    } finally {
+      append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'prove', wall_ms: now() - at, outcome: proveOutcome(st.proof === 'passed', last.r) });
+    }
+  };
+
+  const proveChecks = async (deadlineMs: number, st: State, cp: Checkpoint, last: { r: Run }): Promise<void> => {
     const plan = loadCurrent();
     const ids = new Set(plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => t.id));
     const count = plan.criteria.filter((c) => ids.has(c.task)).length;
@@ -282,7 +301,19 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const r = await runProcess([process.execPath, bin, 'prove', planFile, cp.id], {
       cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs * 2 * count + PROVE_SLACK_MS,
     });
+    last.r = r;
     const failed = loadCurrent().criteria.filter((c) => ids.has(c.task) && c.status !== 'passed');
+    const misses = await checkRules(work, plan.tasks.filter((t) => t.checkpoint === cp.id), { env: cleanEnv(process.env), timeoutMs: config.deadlines.test });
+    if (misses.length > 0) {
+      st.proof = 'failed';
+      st.blamed = [...new Set([...failed.map((c) => c.task), ...misses.map((m) => m.task)])];
+      for (const task of st.blamed) {
+        const names = failed.filter((c) => c.task === task).map((c) => c.id).join(', ');
+        if (names !== '') addNote(task, `not proved: ${names}\n${r.output}`);
+      }
+      for (const m of misses) addNote(m.task, `rule not held: ${m.rule} (test "${m.test}"): ${m.reason}`);
+      return;
+    }
     if (failed.length === 0 && r.code === 0) { st.proof = 'passed'; return; }
     if (failed.length === 0) {
       // Every criterion passed, but prove exited with another code (a PINNED line of another plan, for one).
@@ -299,14 +330,25 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     }
   };
 
+  // The commit a checkpoint's changes start from: the commit of the checkpoint before it, or else the fork point from the root's HEAD.
+  const baseOf = (plan: Plan, cpId: string): string => {
+    const idx = plan.checkpoints.findIndex((c) => c.id === cpId);
+    const prev = idx > 0 ? plan.checkpoints[idx - 1] : undefined;
+    return prev?.commit ?? git(work, ['merge-base', 'HEAD', git(root, ['rev-parse', 'HEAD']).trim()]).trim();
+  };
+  // Where a re-plan puts unowned files back to: the newest merge of main after the base, so main's files stay.
+  const ownBase = (plan: Plan, cpId: string): string => {
+    const base = baseOf(plan, cpId);
+    const merge = git(work, ['rev-list', '--first-parent', '--merges', '-n', '1', `${base}..HEAD`]).trim();
+    return merge === '' ? base : merge;
+  };
+
   const reviewStep = async (level: number, deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     st.seatsFreeAt = null;
     const picked = pick(reviewers, level);
     if (!('seat' in picked)) { st.seatsFreeAt = picked.waitUntil; return; }
     const plan = loadCurrent();
-    const idx = plan.checkpoints.findIndex((c) => c.id === cp.id);
-    const prev = idx > 0 ? plan.checkpoints[idx - 1] : undefined;
-    const base = prev?.commit ?? git(work, ['merge-base', 'HEAD', git(root, ['rev-parse', 'HEAD']).trim()]).trim();
+    const base = baseOf(plan, cp.id);
     const { diff, names } = ownDiff(work, base, planFile);
     const files = readFiles(work, names);
     const shown = filesSection(files, 'The files the diff names, as they stand after the build.', 'Not there any more');
@@ -348,9 +390,12 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   };
 
   const useStep = async (deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
+    const at = now();
     const r = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
+    append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - at, outcome: stepOutcome(r) });
     if (r.code === 0) { st.use = 'passed'; return; }
     st.use = 'failed';
+    lastUse = r.output;
     st.blamed = [];
     for (const t of loadCurrent().tasks.filter((x) => x.checkpoint === cp.id)) {
       addNote(t.id, `the use command failed\n${r.output}`);
@@ -406,7 +451,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
   const replan = async (
     st: State, cp: Checkpoint, answered?: { question: string; answer: string },
-    replies: { text: string; at: number }[] = [],
+    replies: { text: string; at: number }[] = [], use?: string,
   ): Promise<'restart' | void> => {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
@@ -423,7 +468,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         const [model, effort] = leads[picked.level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
           read: attachmentsRead(root, planId),
@@ -435,8 +480,11 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         if (outcome === 'ok') {
           const accepted = acceptReplan(text, r.text);
           if ('text' in accepted) {
+            const base = ownBase(loadCurrent(), cp.id);
             resetWork(work);
             saveText(accepted.text);
+            const keep = [planFile, ...(loadPlan(accepted.text).plan?.tasks ?? []).flatMap((t) => t.owns)];
+            restoreUnowned(work, base, keep);
             stage(work, [planFile]);
             commit(work, `selfwind: ${planId} ${cp.id} re-plan`);
             notes.clear();
@@ -461,7 +509,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       case 'use': await useStep(move.deadlineMs, st, cp); return 'continue';
       case 'commit': commitCheckpoint(st, cp); return 'restart';
       case 'step-up': stepUp(move.tasks, st); return 'continue';
-      case 're-plan': return (await replan(st, cp)) ?? 'continue';
+      case 're-plan': return (await replan(st, cp, undefined, [], st.use === 'failed' ? lastUse : undefined)) ?? 'continue';
       case 'park':
         dropAllScratch();
         return { state: 'parked', checkpoint: cp.id, tasks: move.tasks, question: move.question, recommendation: move.recommendation };
@@ -480,8 +528,12 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       const { question, recommendation } = caught;
       return { state: 'parked', checkpoint: cp.id, tasks: [], question, recommendation };
     }
+    let short = currentRoute(read(ledger), planId) === 'short';
+    const first = short ? Math.min(1, builders.length - 1) : 0;
+    const from = first > 0 && regradeTally(read(ledger)).stopped ? 0 : first;
+    if (short) log(`short route ${cp.id}: builders start on level ${from}`);
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
-    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0);
+    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0, from);
     // The replies unread at the start of this checkpoint. Only the first `all.length` replies are marked read after the lead saw them.
     const all = readReplies(root, planId);
     const waiting = unusedReplies(all);
@@ -509,6 +561,11 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     let step: Step = 'continue';
     while (step === 'continue') {
       const move = nextMove(st, now(), { builder: builders, reviewer: reviewers, deadlines: config.deadlines });
+      if (short && (move.kind === 'step-up' || move.kind === 're-plan' || move.kind === 'park')) {
+        append(ledger, { kind: 'route', at: now(), plan: planId, route: 'short to normal', tasks: plan.tasks.length });
+        log(`route ${planId}: short to normal at ${cp.id}`);
+        short = false;
+      }
       log(`${cp.id} ${move.kind}${detailOf(move)}`);
       step = await carry(move, st, cp);
     }

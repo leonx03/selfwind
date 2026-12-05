@@ -155,3 +155,14 @@ export function mergeMain(root: string, planId: string, opts: { keep?: boolean }
   if (!opts.keep) runGit(work, ['merge', '--abort']);
   return { state: 'conflict', files };
 }
+
+// Puts every file changed between base and HEAD that keep does not name back to its content at base, and stages it.
+export function restoreUnowned(work: string, base: string, keep: string[]): void {
+  const changed = git(work, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '-z', base, 'HEAD'])
+    .split('\0').filter((name) => name !== '');
+  for (const path of changed) {
+    if (keep.includes(path)) continue;
+    if (succeeds(work, ['cat-file', '-e', `${base}:${path}`])) git(work, ['checkout', base, '--', path]);
+    else git(work, ['rm', '-q', '--', path]);
+  }
+}

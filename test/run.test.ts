@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
-import { ledgerFile, read } from '../src/ledger.ts';
+import { append, ledgerFile, read } from '../src/ledger.ts';
 import type { ReviewFailed } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 import { pinsSection, runPlan, skillBody } from '../src/run.ts';
@@ -29,7 +29,7 @@ const TWO_SEATS: Seat[] = [
 const SECRET = ['gh', 'p_', 'a'.repeat(36)].join('');
 
 interface Call { role: Role; task: string; cwd: string; prompt: string; model: string; effort: string; seat: string; attempt: number }
-interface Spec { cps: { id: string; status?: 'open' | 'done'; use?: string[] }[]; tasks: { id: string; cp: string; waits?: string[] }[] }
+interface Spec { cps: { id: string; status?: 'open' | 'done'; use?: string[] }[]; tasks: { id: string; cp: string; waits?: string[]; rules?: { rule: string; test: string }[] }[] }
 
 function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -49,6 +49,7 @@ function json(value: unknown): string {
 function planFor(spec: Spec): string {
   const tasks = spec.tasks.map((t) => ({
     id: t.id, checkpoint: t.cp, title: `Task ${t.id}`, owns: [`src/${t.id}.js`, `test/${t.id}.test.js`], waits: t.waits ?? [], why: 'test',
+    ...(t.rules ? { rules: t.rules } : {}),
   }));
   const cps = spec.cps.map((c) => ({
     id: c.id, title: `Checkpoint ${c.id}`, delivers: 'x', use: c.use ?? ['node', '-e', 'process.exit(0)'],
@@ -331,6 +332,52 @@ test('a failed proof steps the task up one level with the proof output as its no
   });
 });
 
+const RULED: Spec = { ...ONE_CP, tasks: [{ id: 't1', cp: 'c1', rules: [{ rule: 't1 keeps its rule', test: 't1 holds its rule' }] }] };
+
+// A build whose test file also holds the named test of the rule.
+function holds(c: Call): SessionResult {
+  writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
+  writeFileSync(join(c.cwd, 'test', `${c.task}.test.js`), testSource(c.task) + `\ntest('t1 holds its rule', () => {});\n`);
+  return reply(pins(c.task));
+}
+
+test('rules run back: a build whose named test is missing goes back to the builder before any review, with the rule named in its note', async () => {
+  await withRepo({ [PLAN]: planFor(RULED) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'builder' && c.attempt === 1 ? holds(c) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const firstReview = calls.findIndex((c) => c.role === 'reviewer');
+    const secondBuild = calls.findIndex((c) => c.role === 'builder' && c.attempt === 1);
+    assert.ok(secondBuild >= 0 && (firstReview < 0 || secondBuild < firstReview));
+    assert.ok(calls[secondBuild].prompt.includes('rule not held: t1 keeps its rule (test "t1 holds its rule")'));
+  });
+});
+
+test('rules run both: a build that fails a criterion and misses a named test goes back once with both notes', async () => {
+  await withRepo({ [PLAN]: planFor(RULED) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) {
+        writeBuild(c.cwd, c.task, moduleSource(c.task, 2));
+        return reply(pins(c.task));
+      }
+      if (c.role === 'builder' && c.attempt === 1) return holds(c);
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const firstReview = calls.findIndex((c) => c.role === 'reviewer');
+    const secondBuild = calls.findIndex((c) => c.role === 'builder' && c.attempt === 1);
+    assert.ok(secondBuild >= 0 && (firstReview < 0 || secondBuild < firstReview));
+    const buildsBeforeReview = calls.slice(0, firstReview < 0 ? calls.length : firstReview).filter((c) => c.role === 'builder' && c.task === 't1');
+    assert.equal(buildsBeforeReview.length, 2);
+    const prompt = calls[secondBuild].prompt;
+    assert.ok(prompt.includes('not proved: t1-run'));
+    assert.ok(prompt.includes('rule not held: t1 keeps its rule (test "t1 holds its rule")'));
+  });
+});
+
 test('a task that fails at the top of the ladder is re-planned, and a lead with no plan parks the checkpoint', async () => {
   await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
     const calls: Call[] = [];
@@ -425,6 +472,114 @@ test('a re-plan that the lead gives is accepted, and the checkpoint starts again
     assert.ok(lead?.prompt.includes('the build session ended with error'));
     assert.ok(git(root, ['log', '--format=%s', 'selfwind/p1']).includes('selfwind: p1 c1 re-plan'));
     assert.ok(git(root, ['show', `selfwind/p1:${PLAN}`]).includes('Test goal, re-planned.'));
+  });
+});
+
+const USE_FAILS = ['node', '-e', 'console.log("use-out-7"); process.exit(1)'];
+const USE_PASSES = ['node', '-e', 'process.exit(0)'];
+
+test("use replan run: a checkpoint whose use command fails gets one lead session and no builder session before its next build, and the lead's prompt holds the use output", async () => {
+  const failing: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
+  const fixed = planFor({ ...failing, cps: [{ id: 'c1', use: USE_PASSES }] });
+  await withRepo({ [PLAN]: planFor(failing) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(fixed) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.deepEqual(r, { state: 'done' });
+    const roles = calls.map((c) => c.role);
+    assert.deepEqual(roles.slice(0, 3), ['builder', 'reviewer', 'lead']);
+    assert.equal(roles.filter((x) => x === 'lead').length, 1);
+    assert.equal(roles[3], 'builder');
+    const lead = calls.find((c) => c.role === 'lead');
+    assert.ok(lead !== undefined);
+    const at = lead.prompt.indexOf("## The use command's output");
+    assert.ok(at >= 0);
+    assert.ok(lead.prompt.slice(at).includes('use-out-7'));
+  });
+});
+
+test('use climbs run: after a re-plan a failing use command steps the task up the builder ladder and parks at the top with no second lead session', async () => {
+  const spec: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
+  const kept = planFor(spec).replace('Test goal.', 'Test goal, re-planned.');
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => (c.role === 'lead' ? reply(kept) : normal(c)));
+    const r = await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.deepEqual(r.tasks, ['t1']);
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+    const lead = calls.findIndex((c) => c.role === 'lead');
+    const after = calls.slice(lead + 1).filter((c) => c.role === 'builder').map((c) => c.model);
+    assert.deepEqual(after, ['haiku', 'sonnet']);
+  });
+});
+
+function principleLines(root: string): { at: number; plan: string; role: string; name: string; change: string }[] {
+  return read(ledgerFile(root)).flatMap((e) => (e.kind === 'principle'
+    ? [{ at: e.at, plan: e.plan, role: e.role, name: e.name, change: e.change }] : []));
+}
+
+test('principles run: the reply of a builder and the verdict of a reviewer that name principles each write one principle line per name under their role', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder') {
+        writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
+        return reply(json({
+          pins: [{ id: `${c.task}-run`, find: 'return 1;', replace: 'return 2;' }], skipped: [],
+          principles: [{ name: 'fix-root-causes', change: 'Fixed the return value at its source.' }],
+        }));
+      }
+      if (c.role === 'reviewer') {
+        return reply(json({
+          verdict: 'pass', reasons: [], principles: [{ name: 'prove-it-works', change: 'Ran the test of t1.' }],
+        }));
+      }
+      return reply('no plan here');
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL))), { state: 'done' });
+    const entries = read(ledgerFile(root));
+    const builderAt = entries.find((e) => e.kind === 'session' && e.role === 'builder')?.at;
+    const reviewerAt = entries.find((e) => e.kind === 'session' && e.role === 'reviewer')?.at;
+    assert.deepEqual(principleLines(root), [
+      { at: builderAt, plan: 'p1', role: 'builder', name: 'fix-root-causes', change: 'Fixed the return value at its source.' },
+      { at: reviewerAt, plan: 'p1', role: 'reviewer', name: 'prove-it-works', change: 'Ran the test of t1.' },
+    ]);
+  });
+});
+
+test('principles run lead: a re-plan whose reply ends with a principles block writes one principle line per name under the role lead', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const newPlan = planFor(ONE_CP).replace('Test goal.', 'Test goal, re-planned.');
+    const block = `${FENCE}principles\n${JSON.stringify([{ name: 'subtract-before-you-add', change: 'Dropped the extra task.' }])}\n${FENCE}`;
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) return reply('boom', { ok: false });
+      if (c.role === 'lead') return reply(`${newPlan}\n${block}`);
+      return normal(c);
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL))), { state: 'done' });
+    const lead = read(ledgerFile(root)).find((e) => e.kind === 'session' && e.role === 'lead');
+    assert.deepEqual(principleLines(root), [
+      { at: lead?.at, plan: 'p1', role: 'lead', name: 'subtract-before-you-add', change: 'Dropped the extra task.' },
+    ]);
+    assert.ok(!git(root, ['show', `selfwind/p1:${PLAN}`]).includes(`${FENCE}principles`));
+  });
+});
+
+test('principles not ok: a session that is not ok writes no principle line', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder' && c.attempt === 0) {
+        return reply(json({ pins: [], skipped: [], principles: [{ name: 'never-weaken-a-test', change: 'Did not finish.' }] }), { ok: false });
+      }
+      if (c.role === 'lead') return reply(planFor(ONE_CP).replace('Test goal.', 'Test goal, re-planned.'));
+      return normal(c);
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL))), { state: 'done' });
+    assert.deepEqual(principleLines(root), []);
   });
 });
 
@@ -774,6 +929,53 @@ test('an accepted re-plan leaves no scratch behind when the checkpoint starts ag
   assert.equal(scratchAtRestart, false);
 });
 
+const RESTORE_NEXT: Spec = { cps: [{ id: 'c1' }], tasks: [{ id: 't2', cp: 'c1' }] };
+const LATER: Spec = { cps: [{ id: 'c1' }, { id: 'c2' }], tasks: [{ id: 't1', cp: 'c1' }, { id: 't2', cp: 'c1' }, { id: 't3', cp: 'c2' }] };
+const LATER_NEXT: Spec = { cps: [{ id: 'c1' }, { id: 'c2' }], tasks: [{ id: 't2', cp: 'c1' }, { id: 't1', cp: 'c2' }, { id: 't3', cp: 'c2' }] };
+
+// Runs a checkpoint whose first round builds the tasks of firstBuilds, fails its review on t1, and re-plans to next. Returns the re-plan commit.
+async function replanCommit(root: string, next: Spec, firstBuilds: Record<string, string>): Promise<string> {
+  let replanned = false;
+  const start = fakeStart([], (c) => {
+    const source = firstBuilds[c.task];
+    if (c.role === 'builder' && !replanned && source !== undefined) {
+      writeBuild(c.cwd, c.task, source);
+      return reply(pins(c.task));
+    }
+    if (c.role === 'reviewer' && !replanned) return reply(verdict(false, ['t1: wrong scope']));
+    if (c.role === 'lead') { replanned = true; return reply(planFor(next)); }
+    return normal(c);
+  });
+  const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+  assert.deepEqual(r, { state: 'done' });
+  const line = git(root, ['log', '--format=%H %s', 'selfwind/p1']).split('\n')
+    .find((l) => l.endsWith(' selfwind: p1 c1 re-plan'));
+  assert.ok(line, 'the re-plan commit is on the plan branch');
+  return line.split(' ')[0];
+}
+
+test('re-plan restore: a file that the first round changed and no task of the new plan owns has its content from the checkpoint start in the re-plan commit', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_TASKS), 'src/t1.js': moduleSource('t1', 0) }, async (root) => {
+    const sha = await replanCommit(root, RESTORE_NEXT, { t2: moduleSource('t2', 1, '// first round\n') });
+    assert.equal(git(root, ['show', `${sha}:src/t1.js`]), moduleSource('t1', 0));
+    assert.equal(exists(root, `${sha}:test/t1.test.js`), false);
+  });
+});
+
+test('re-plan keep: a file that the first round changed and a task of the new plan owns keeps its change in the re-plan commit', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_TASKS), 'src/t1.js': moduleSource('t1', 0) }, async (root) => {
+    const sha = await replanCommit(root, RESTORE_NEXT, { t2: moduleSource('t2', 1, '// first round\n') });
+    assert.ok(git(root, ['show', `${sha}:src/t2.js`]).includes('// first round'));
+  });
+});
+
+test('re-plan keep later: a file that the first round changed and a task of a later checkpoint of the new plan owns keeps its change in the re-plan commit', async () => {
+  await withRepo({ [PLAN]: planFor(LATER), 'src/t1.js': moduleSource('t1', 0) }, async (root) => {
+    const sha = await replanCommit(root, LATER_NEXT, { t1: moduleSource('t1', 1, '// first round\n') });
+    assert.ok(git(root, ['show', `${sha}:src/t1.js`]).includes('// first round'));
+  });
+});
+
 function firstLead(calls: Call[], plan: string): string {
   return calls.filter((x) => x.role === "lead").length === 1 ? plan : "no plan here";
 }
@@ -896,6 +1098,76 @@ test('turns recorded: a session that gives its turns has them in its ledger line
   await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
     assert.deepEqual(await runPlan(runOpts(root, fakeStart([], normal), defaults())), { state: 'done' });
     assert.deepEqual(sessionsOf(root).map((e) => `${e.role} ${'turns' in e ? e.turns : 'none'}`), ['builder none', 'reviewer none']);
+  });
+});
+
+test('model time recorded: a session that gives its model time has api_ms in its ledger line, and one that gives none has no such field', async () => {
+  const sessionsOf = (root: string) => read(ledgerFile(root)).flatMap((e) => (e.kind === 'session' ? [e] : []));
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart([], (c) => (c.role === 'builder' ? { ...normal(c), apiMs: 4200 } : { ...normal(c), apiMs: null }));
+    assert.deepEqual(await runPlan(runOpts(root, start, defaults())), { state: 'done' });
+    assert.deepEqual(sessionsOf(root).map((e) => `${e.role} ${'api_ms' in e ? e.api_ms : 'none'}`), ['builder 4200', 'reviewer none']);
+  });
+});
+
+const stepsOf = (root: string) => read(ledgerFile(root)).flatMap((e) => (e.kind === 'step' ? [e] : []));
+
+test('step lines: a checkpoint that passes writes a prove step line and a use step line with its plan, its checkpoint, a start time, a wall clock and outcome ok', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    assert.deepEqual(await runPlan(runOpts(root, fakeStart([], normal), defaults())), { state: 'done' });
+    const steps = stepsOf(root);
+    assert.deepEqual(steps.map((s) => s.step).sort(), ['prove', 'use']);
+    for (const s of steps) {
+      assert.equal(s.plan, 'p1');
+      assert.equal(s.checkpoint, 'c1');
+      assert.equal(typeof s.at, 'number');
+      assert.ok(typeof s.wall_ms === 'number' && s.wall_ms >= 0);
+      assert.equal(s.outcome, 'ok');
+    }
+  });
+});
+
+test('step lines failed: a use command that fails writes a use step line with outcome failed', async () => {
+  const spec: Spec = { cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] };
+  const kept = planFor(spec).replace('Test goal.', 'Test goal, re-planned.');
+  await withRepo({ [PLAN]: planFor(spec) }, async (root) => {
+    const start = fakeStart([], (c) => (c.role === 'lead' ? reply(kept) : normal(c)));
+    await runPlan(runOpts(root, start, ladderCfg(TWO_LEVELS)));
+    const uses = stepsOf(root).filter((s) => s.step === 'use');
+    assert.ok(uses.length > 0);
+    assert.ok(uses.every((s) => s.outcome === 'failed'));
+  });
+});
+
+test('step lines prove failed: a proof that fails writes a prove step line with outcome failed', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const start = fakeStart([], (c) => {
+      if (c.role !== 'builder') return normal(c);
+      writeBuild(c.cwd, c.task, moduleSource(c.task, 2));
+      return reply(pins(c.task));
+    });
+    await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    const proves = stepsOf(root).filter((s) => s.step === 'prove');
+    assert.ok(proves.length > 0);
+    assert.ok(proves.every((s) => s.outcome === 'failed'));
+  });
+});
+
+test('step lines rule time: a rule test that waits 1500 ms gives the prove step line a wall clock of 1500 ms or more', async () => {
+  const spec: Spec = { ...ONE_CP, tasks: [{ id: 't1', cp: 'c1', rules: [{ rule: 't1 waits', test: 't1 slow rule' }] }] };
+  // The task owns a second test file, which holds the rule's test; the criterion's test stays in its own file. The wait is far longer than a prove run, so only the rule check can account for it.
+  const plan = planFor(spec).replace('"test/t1.test.js"', '"test/t1.test.js",\n      "test/rule.test.js"');
+  await withRepo({ [PLAN]: plan }, async (root) => {
+    const start = fakeStart([], (c) => {
+      if (c.role !== 'builder') return normal(c);
+      writeBuild(c.cwd, c.task, moduleSource(c.task, 1));
+      writeFileSync(join(c.cwd, 'test', 'rule.test.js'), `import { test } from 'node:test';\ntest('t1 slow rule', async () => {\n  await new Promise((r) => setTimeout(r, 8000));\n});\n`);
+      return reply(pins(c.task));
+    });
+    assert.deepEqual(await runPlan(runOpts(root, start, defaults())), { state: 'done' });
+    const prove = stepsOf(root).find((s) => s.step === 'prove');
+    assert.equal(prove?.outcome, 'ok');
+    assert.ok((prove?.wall_ms ?? 0) >= 8000, String(prove?.wall_ms));
   });
 });
 
@@ -1399,5 +1671,127 @@ test('answer from main: a plan that comes back after an answer is re-planned on 
     assert.equal(leadSaw, true);
     const subjects = git(root, ['log', '--format=%s', 'selfwind/p1']).split('\n');
     assert.ok(subjects.includes('selfwind: p1 merge main'));
+  });
+});
+
+// The route tests: a ladder of three pairs, so a builder list of two pairs and a reviewer list of two pairs.
+const THREE_LEVELS: [string, string][] = [['m0', 'low'], ['m1', 'mid'], ['m2', 'high']];
+const seedRoute = (root: string, route: 'short' | 'normal', tasks: number): void => {
+  append(ledgerFile(root), { kind: 'route', at: 1, plan: 'p1', route, tasks });
+};
+const routeLines = (root: string): string[] => read(ledgerFile(root)).flatMap((e) => (e.kind === 'route' ? [e.route] : []));
+
+test('short route start: a short-route plan starts its builders on the second builder pair and its first review on the second reviewer pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m1/mid']);
+  assert.deepEqual(pairsOf(calls, 'reviewer'), ['m2/high']);
+  assert.ok(lines.includes('short route c1: builders start on level 1'));
+});
+
+test('short route one pair: with one builder pair a short-route plan starts its builders on that pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(ONE_LEVEL)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['haiku/low']);
+  assert.ok(lines.includes('short route c1: builders start on level 0'));
+});
+
+test('short route fail: a short-route checkpoint whose first review fails writes a route line short to normal with the number of tasks, logs it, and its builders climb to the third pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  let routes: string[] = [];
+  let last: unknown = null;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    const start = fakeStart(calls, (c) => (c.role === 'reviewer' && c.attempt === 0 ? reply(verdict(false, ['t1: wrong'])) : normal(c)));
+    const opts = { ...runOpts(root, start, ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+    routes = routeLines(root);
+    last = read(ledgerFile(root)).filter((e) => e.kind === 'route').at(-1);
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m1/mid', 'm2/high']);
+  assert.deepEqual(routes, ['short', 'short to normal']);
+  assert.equal((last as { tasks: number }).tasks, 1);
+  assert.ok(lines.includes('route p1: short to normal at c1'));
+});
+
+test('short route later checkpoint: after short to normal the next checkpoint starts its builders on the first pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    seedRoute(root, 'short', 2);
+    const start = fakeStart(calls, (c) => (c.role === 'reviewer' && c.attempt === 0 ? reply(verdict(false, ['t1: wrong'])) : normal(c)));
+    const opts = { ...runOpts(root, start, ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.equal(calls.find((c) => c.role === 'builder' && c.task === 't2')?.model, 'm0');
+  assert.equal(lines.some((l) => l.startsWith('short route c2:')), false);
+});
+
+test('normal route start: a plan whose newest route line says normal, or with no route line, starts its builders on the first pair', async () => {
+  for (const withLine of [true, false]) {
+    const calls: Call[] = [];
+    const lines: string[] = [];
+    await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+      if (withLine) seedRoute(root, 'normal', 1);
+      const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+      assert.deepEqual(await runPlan(opts), { state: 'done' });
+    });
+    assert.deepEqual(pairsOf(calls, 'builder'), ['m0/low']);
+    assert.equal(lines.some((l) => l.startsWith('short route ')), false);
+  }
+});
+
+test('short route stopped: with a short-stop line a short-route plan starts its builders on the first pair, its first review on the first reviewer pair, and logs level 0', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    append(ledgerFile(root), { kind: 'short-stop', at: 2, failed: 3, of: 10 });
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m0/low']);
+  assert.deepEqual(pairsOf(calls, 'reviewer'), ['m1/mid']);
+  assert.ok(lines.includes('short route c1: builders start on level 0'));
+});
+
+test('short route not stopped: failed regrade lines without a short-stop line still start a short-route plan on the second builder pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    for (let i = 0; i < 3; i++) append(ledgerFile(root), { kind: 'regrade', at: 2 + i, plan: 'p0', checkpoint: 'c0', passed_by: 'm1/mid', graded_by: 'm2/high', verdict: 'fail', reasons: 'x' });
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m1/mid']);
+  assert.ok(lines.includes('short route c1: builders start on level 1'));
+});
+
+test('re-plan after catch-up: a re-plan in a later checkpoint keeps the files that main brought in', async () => {
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    let replanned = false;
+    const start = fakeStart([], (c) => {
+      if (c.role === 'builder' && c.task === 't1') mainCommit(root, 'main.txt', 'main\n');
+      if (c.role === 'reviewer' && !replanned && c.prompt.includes('src/t2.js')) return reply(verdict(false, ['t2: wrong scope']));
+      if (c.role === 'lead') { replanned = true; return reply(readFileSync(join(c.cwd, PLAN), 'utf8')); }
+      return normal(c);
+    });
+    const r = await runPlan(runOpts(root, start, ladderCfg(ONE_LEVEL)));
+    assert.deepEqual(r, { state: 'done' });
+    const line = git(root, ['log', '--format=%H %s', 'selfwind/p1']).split('\n').find((l) => l.endsWith(' selfwind: p1 c2 re-plan'));
+    assert.ok(line, 'the re-plan commit is on the plan branch');
+    assert.equal(git(root, ['show', `${line.split(' ')[0]}:main.txt`]), 'main\n');
   });
 });

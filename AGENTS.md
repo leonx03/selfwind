@@ -43,6 +43,8 @@ Every run logs all three. A change to Selfwind itself stays only if these number
 
 Four states: **Ready · Building · Needs answer · Shipped**. Ready work is picked up at once. Needs answer is the only place a human is asked for anything, and each question comes with a recommendation.
 
+The board shows its fixed labels and buttons in the owner's language. Their translations, in `src/boardwords.ts`, are the only text in another language in the source: an exception to rule 1 that improves Time, because an owner reads a label in their own language sooner.
+
 GitHub issues are the human's window, not the engine. The sync pushes state and questions out, and pulls new issues and the human's comments in: a conditional poll by default, a webhook where the server is reachable. An answer on the issue moves the item back to Ready.
 
 ## Attach
@@ -89,3 +91,4 @@ Open questions:
 - [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill): an empty environment with an allowlist instead of redaction, one writer for shared state, only allowlisted files leave an agent's scratch directory, zero-dependency validators for machine-readable records, and two end states only: done, or incomplete with its reason.
 - [Safely scaling multi-agent teams with Claude Fable 5.2](https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/): first claim owns the task, one branch per agent with a gated merge, an external check decides done, agents cannot read or change their own loop.
 - [`DietrichGebert/ponytail`](https://github.com/DietrichGebert/ponytail): solve the task with the least new code, reuse before writing, and say what was skipped. Written here in our own words.
+- The working principles in [`principles/`](principles/): never block on the human on reversible work, subtract before you add, fix root causes, prove it works, test behaviour not implementation, guard the context window and encode lessons in structure are ideas from a masterclass by Lauren Tan as shown by Kem Glitch (`kem_glitch` on Instagram), written here in our own words; no text of it is copied.

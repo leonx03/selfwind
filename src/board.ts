@@ -7,6 +7,7 @@ import type { Question } from './align.ts';
 import { endpointName, knock } from './endpoint.ts';
 import { seatsData } from './boardseats.ts';
 import type { SeatLine, SeatsView } from './boardseats.ts';
+import { CANVAS_PLAN, canvasBehind, canvasQuestion, canvasTitle } from './canvas.ts';
 import { viewRepo, viewRepoAsync } from './overview.ts';
 import type { RepoView } from './overview.ts';
 import { loadPlan } from './plan.ts';
@@ -17,6 +18,8 @@ import type { Repo } from './repos.ts';
 import { markOf, markText } from './priority.ts';
 import { KIND_LABEL, kindOf, whatLine } from './stop.ts';
 import { branchName, git, gitAsync } from './tree.ts';
+import { LANGUAGE_SCRIPT, NATIVE, wordsFor } from './boardwords.ts';
+import type { Language } from './boardwords.ts';
 
 export type Lane = 'Needs answer' | 'Ready' | 'Building';
 export const LANES: readonly Lane[] = ['Needs answer', 'Ready', 'Building'];
@@ -161,6 +164,12 @@ export async function boardData(home: string = os.homedir()): Promise<BoardData>
   await Promise.all(cards.map(async (c) => {
     if (c.state === 'Building') c.progress = await progressOfAsync(c.repo, c.id);
   }));
+  const behind = await Promise.all(views.map((v) => (v.error === null && v.branch === v.repo.branch ? canvasBehind(v.repo.path, v.repo.branch) : null)));
+  views.forEach((v, i) => {
+    const b = behind[i];
+    if (b === null) return;
+    cards.push({ repo: v.repo.path, id: CANVAS_PLAN, state: 'Needs answer', title: canvasTitle(b), note: b.link, questions: [canvasQuestion(b)], progress: null, now: false });
+  });
   return { builder, listError: null, repos: boardRepos, cards, seats: seatsData(home, repos.map((r) => r.path), now) };
 }
 
@@ -308,6 +317,9 @@ const CSS = [
   '.pill { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 12px; background: var(--card); border: 3px solid var(--text); border-radius: 10px; padding: 8px 12px; display: flex; gap: 8px; align-items: center; }',
   '.pill[data-off] .dot { background: var(--coral); }',
   '.new-goal { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 800; font-size: 13px; background: var(--yellow); color: var(--ground); border: 3px solid var(--text); border-radius: 10px; padding: 9px 14px; min-height: 40px; cursor: pointer; box-shadow: 4px 4px 0 var(--coral); }',
+  '.lang { display: flex; gap: 6px; margin-left: auto; }',
+  ".lang button { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; background: var(--card); color: var(--text); border: 3px solid var(--text); border-radius: 10px; padding: 8px 12px; min-height: 40px; cursor: pointer; }",
+  '.lang button[aria-pressed="true"] { background: var(--text); color: var(--ground); }',
   '.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); display: inline-block; }',
   '.repos { display: flex; flex-wrap: wrap; gap: 8px; }',
   '.repos a { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--text); background: transparent; border: 3px solid var(--text); border-radius: 999px; padding: 7px 14px; text-decoration: none; }',
@@ -452,7 +464,7 @@ const CSS = [
   '.dir-state { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; color: var(--yellow); border: 2px solid var(--yellow); border-radius: 999px; padding: 1px 9px; margin-left: auto; }',
   '.chip-plans { background: var(--sky); }',
   '.dir-title { font-family: \'Rubik\', system-ui, sans-serif; font-weight: 800; font-size: 22px; line-height: 1.2; margin: 0; }',
-  '.dir-idea { font-size: 13px; font-style: italic; color: var(--muted); border-left: 4px solid var(--muted); padding-left: 10px; margin: 0; }',
+  '.dir-idea { font-size: 13px; font-style: italic; color: var(--muted); border-left: 4px solid var(--muted); padding-left: 10px; white-space: pre-line; margin: 0; }',
   '.dir-summary { font-family: \'Rubik\', system-ui, sans-serif; font-size: 16px; line-height: 1.5; max-width: 760px; margin: 0; }',
   '.dir-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }',
   '.dir-head { font-family: \'IBM Plex Mono\', ui-monospace, Consolas, monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0; }',
@@ -886,6 +898,14 @@ const SCRIPT = [
   "  var at = head.lastIndexOf(' ');",
   "  return (at < 0 ? head : head.slice(0, at)) + '…';",
   '}',
+  'function cutLines(text) {',
+  "  var rows = text.replace(/\\r\\n?/g, '\\n').replace(/\\s+$/, '').split('\\n');",
+  '  var shown = [];',
+  '  for (var i = 0; i < rows.length && i < 4; i++) shown.push(cutIdea(rows[i]));',
+  "  var out = shown.join('\\n').replace(/\\s+$/, '');",
+  "  if (rows.length > 4 && out.slice(-1) !== '…') out += '…';",
+  '  return out;',
+  '}',
   'function inline(parent, text) {',
   "  var parts = plain(text).split('`');",
   '  if (parts.length % 2 === 0) {',
@@ -990,7 +1010,7 @@ const SCRIPT = [
   '  box.appendChild(row);',
   "  box.appendChild(el('h3', 'dir-title', view.title));",
   "  var idea = typeof view.idea === 'string' ? view.idea : plain(rec.idea);",
-  "  box.appendChild(el('p', 'dir-idea', 'Your idea: “' + cutIdea(idea) + '”'));",
+  "  box.appendChild(el('p', 'dir-idea', 'Your idea: “' + cutLines(idea) + '”'));",
   "  box.appendChild(el('p', 'dir-summary', view.summary));",
   '  var ba = view.beforeAfter;',
   '  if (isObj(ba) && isPic(ba.before) && isPic(ba.after)) {',
@@ -1354,14 +1374,19 @@ const SCRIPT = [
 ].join('\n');
 
 // The whole page: one document with the look, the banner and the script that listens for pushes and posts answers.
-export function pageHtml(token: string): string {
+export function pageHtml(token: string, language: Language = 'en'): string {
+  const picks = (Object.keys(NATIVE) as Language[])
+    .map((code) => `<button type="button" data-language="${code}" aria-pressed="${code === language}">${NATIVE[code]}</button>`)
+    .join('');
+  const picker = `<span id="language" class="lang" role="group" aria-label="Language">${picks}</span>`;
   return [
     '<!doctype html>',
-    '<html lang="en">',
+    `<html lang="${language}">`,
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<meta name="selfwind-token" content="${escapeHtml(token)}">`,
+    `<meta name="selfwind-words" content="${escapeHtml(JSON.stringify(wordsFor(language)))}">`,
     '<title>Selfwind board</title>',
     '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;600;800&family=IBM+Plex+Mono:wght@500;600&display=swap">',
     '<style>',
@@ -1372,6 +1397,7 @@ export function pageHtml(token: string): string {
     '<div class="wrap" id="page" data-view="board">',
     '<header class="top">',
     '<h1 class="brand">selfwind</h1>',
+    picker,
     '<div class="top-side"><span id="pill" class="pill"><span class="dot"></span><span id="pill-text">daemon running</span></span><button type="button" id="new-goal" class="new-goal">+ New goal</button></div>',
     '</header>',
     '<div class="views" role="tablist" aria-label="Views">',
@@ -1424,7 +1450,7 @@ export function pageHtml(token: string): string {
     '</section>',
     '</div>',
     '<script>',
-    SCRIPT,
+    SCRIPT + '\n' + LANGUAGE_SCRIPT,
     '</script>',
     '</body>',
     '</html>',

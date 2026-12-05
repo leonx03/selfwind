@@ -1,4 +1,4 @@
-// Makes the package of Selfwind in a folder: the code as plain JavaScript, the skills, the README, the license and a package.json.
+// Makes the package of Selfwind in a folder: the code as plain JavaScript, the skills, the principles, the README, the license and a package.json.
 //   node scripts/build.ts <folder>
 // Node runs the .ts files of a clone as they are, and refuses to do that for a file under node_modules. So the package holds
 // each file of bin/ and src/ as .js: its types taken out, and the .ts at the end of its import lines turned into .js.
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE = 'usage: node scripts/build.ts <folder> [version]';
 const CODE = ['bin', 'src'];
-const COPIED = ['skills', 'README.md', 'LICENSE'];
+const COPIED = ['skills', 'principles', 'README.md', 'LICENSE'];
 const FIELDS = ['name', 'version', 'description', 'type', 'license', 'repository', 'engines'];
 // Three whole numbers with a dot between them; no number has a zero in front of another digit.
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;

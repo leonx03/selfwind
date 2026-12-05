@@ -34,7 +34,7 @@ function json(value: unknown): string {
 
 // One checkpoint c1, one task t1 and one criterion, all open and failed.
 function planOne(done = false): string {
-  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test' }];
+  const tasks = [{ id: 't1', checkpoint: 'c1', title: 'Task t1', owns: ['src/t1.js', 'test/t1.test.js'], waits: [], why: 'test', rules: [{ rule: 'The module of t1 returns one.', test: 't1 returns one' }] }];
   const cps = [{
     id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: ['node', '-e', 'process.exit(0)'],
     status: done ? 'done' : 'open', commit: done ? 'abc1234' : null, evidence: done ? 'old' : null,
@@ -158,6 +158,19 @@ test('add: a relative file is read from the root, and an absolute path works too
     draft(root, '.selfwind/drafts/0002-b.md', planOne());
     assert.deepEqual(addPlan(root, abs), { ok: true, id: '0002-b', checkpoints: 1, tasks: 1, criteria: 1 });
     assert.ok(existsSync(join(root, 'plans/0002-b.md')));
+  });
+});
+
+test('add use suite: add refuses a plan whose use is the suite of the config', () => {
+  const suite = ['node', '-e', 'process.exit(0)'];
+  inRepo({ 'selfwind.config.json': `${JSON.stringify({ suite })}\n` }, (root) => {
+    draft(root, DRAFT, planOne());
+    const before = git(root, ['rev-parse', 'HEAD']);
+    const errors = checkNewPlan(planOne(), suite);
+    assert.ok(errors.some((e) => e.startsWith('c1:')));
+    assert.deepEqual(addPlan(root, DRAFT), { ok: false, errors });
+    assert.ok(!existsSync(join(root, 'plans')));
+    assert.equal(git(root, ['rev-parse', 'HEAD']), before);
   });
 });
 

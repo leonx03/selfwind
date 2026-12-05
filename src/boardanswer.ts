@@ -1,8 +1,10 @@
 // The board's answer: the same answer() that selfwind answer calls, behind the checks of a request from the board page.
 
 import { actionLines, answer, PLAN_ID } from './cmd/answer.ts';
+import { CANVAS_PLAN, CANVAS_QUESTION, recordPublish } from './canvas.ts';
 import { readyLine } from './signal.ts';
 import { readRepos, sameRepo } from './repos.ts';
+import { git } from './tree.ts';
 
 export type BoardReply = { ok: true; said: string; steps: string[] } | { ok: false; reason: string };
 
@@ -39,6 +41,21 @@ export function boardAnswer(home: string, body: unknown, wake: () => void, now?:
   }
   const listed = repos.find((r) => sameRepo(r.path, repo));
   if (listed === undefined) return { ok: false, reason: `not on the repo list: ${repo}` };
+
+  // The canvas card: Published, or accept, records the head commit; it never wakes the daemon.
+  if (plan === CANVAS_PLAN) {
+    if (question !== CANVAS_QUESTION) return { ok: false, reason: `unknown question: ${question}` };
+    const given = 'accept' in body || (body.text as string).trim().toLowerCase() === 'published';
+    if (!given) return { ok: false, reason: 'answer Published once the canvas shows design/' };
+    let head: string;
+    try {
+      head = git(listed.path, ['rev-parse', listed.branch]).trim();
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message };
+    }
+    recordPublish(listed.path, head);
+    return { ok: true, said: `recorded the canvas publish at ${head.slice(0, 7)}`, steps: [] };
+  }
 
   // The root is the listed path, never the posted text: the two can differ only in letter case.
   let r;

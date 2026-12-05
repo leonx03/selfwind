@@ -7,7 +7,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { limitsOf, settingsFor, startSession, parseReset, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
+import { apiMsOf, limitsOf, settingsFor, startSession, parseReset, toRulePath, turnsOf, usageSoFar } from '../src/adapters/claude-code.ts';
+import { PRINCIPLES_DIR } from '../src/principles.ts';
 import { removeDir } from './fixtures/rm.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-harness.ts', import.meta.url));
@@ -147,6 +148,20 @@ test('session seat: the session runs on the seat it was given', async () => {
   });
 });
 
+test('session memory: every session starts with Claude Code auto memory switched off, with or without a seat folder', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'ok'));
+    assert.equal(r.ok, true);
+    assert.equal(recorded(dir).env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  });
+  await inDir(async (dir) => {
+    const seatDir = join(dir, 'seat');
+    const r = await startSession(opts(dir, 'ok', 'reviewer', { seat: { name: 'seat-a', dir: seatDir } }));
+    assert.equal(r.ok, true);
+    assert.equal(recorded(dir).env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  });
+});
+
 test('read-only tools: a reviewer and a lead get no tool that writes or runs', async () => {
   for (const role of ['reviewer', 'lead'] as const) {
     await inDir(async (dir) => {
@@ -166,7 +181,22 @@ test('builder rules: a builder gets the write and run tools and allows Bash', as
     assert.deepEqual(argAfter(argv, '--tools').split(','), ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']);
     assert.equal(argAfter(argv, '--permission-mode'), 'acceptEdits');
     const settings = JSON.parse(argAfter(argv, '--settings'));
-    assert.deepEqual(settings.permissions.allow, ['Bash']);
+    assert.deepEqual(settings.permissions.allow, ['Bash', `Read(${toRulePath(PRINCIPLES_DIR)}/**)`]);
+  });
+});
+
+test('principles read: every session gets a Read allow rule for the principles folder, after the rules of its read folders', async () => {
+  const principles = `Read(${toRulePath(PRINCIPLES_DIR)}/**)`;
+  await inDir(async (dir) => {
+    await startSession(opts(dir, 'ok', 'reviewer'));
+    const allow = (JSON.parse(argAfter(recorded(dir).argv, '--settings')) as { permissions: { allow: string[] } }).permissions.allow;
+    assert.deepEqual(allow, [principles]);
+  });
+  await inDir(async (dir) => {
+    const folder = '/home/u/repo/.selfwind/attachments/p1';
+    await startSession(opts(dir, 'ok', 'builder', { read: [folder] }));
+    const allow = (JSON.parse(argAfter(recorded(dir).argv, '--settings')) as { permissions: { allow: string[] } }).permissions.allow;
+    assert.deepEqual(allow, ['Bash', 'Read(//home/u/repo/.selfwind/attachments/p1/**)', principles]);
   });
 });
 
@@ -402,6 +432,39 @@ test('session turns: a session gives the turns of its result line, and null when
   });
 });
 
+test('model time: a session gives duration_api_ms of its result line as apiMs, and null when it has no result line', async () => {
+  for (const mode of ['ok', 'stream', 'error'] as const) {
+    await inDir(async (dir) => {
+      assert.equal((await startSession(opts(dir, mode))).apiMs, 3, mode);
+    });
+  }
+  await inDir(async (dir) => {
+    assert.equal((await startSession(opts(dir, 'garbage'))).apiMs, null);
+  });
+});
+
+test('model time failed: a session whose command cannot start or that times out gives apiMs null', async () => {
+  await inDir(async (dir) => {
+    const r = await startSession({ ...opts(dir, 'ok'), bin: ['selfwind-no-such-command'] });
+    assert.equal(r.ok, false);
+    assert.equal(r.apiMs, null);
+  });
+  await inDir(async (dir) => {
+    const r = await startSession(opts(dir, 'hang', 'reviewer', { deadlineMs: 2000 }));
+    assert.equal(r.timedOut, true);
+    assert.equal(r.apiMs, null);
+  });
+});
+
+test('model time shapes: apiMsOf takes a number of 0 or more and gives null for anything else', () => {
+  assert.equal(apiMsOf({ duration_api_ms: 0 }), 0);
+  assert.equal(apiMsOf({ duration_api_ms: 2500 }), 2500);
+  for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, '3', null, undefined, [2]]) {
+    assert.equal(apiMsOf({ duration_api_ms: bad }), null, String(bad));
+  }
+  assert.equal(apiMsOf({}), null);
+});
+
 test('turn shapes: turnsOf takes a whole number of 0 or more and gives null for anything else', () => {
   assert.equal(turnsOf({ num_turns: 0 }), 0);
   assert.equal(turnsOf({ num_turns: 7 }), 7);
@@ -543,6 +606,6 @@ test('board image session read: a session given a read folder passes its rule in
     const folder = '/home/u/repo/.selfwind/attachments/p1';
     await startSession(opts(dir, 'ok', 'builder', { read: [folder] }));
     const allow = (JSON.parse(argAfter(recorded(dir).argv, '--settings')) as { permissions: { allow: string[] } }).permissions.allow;
-    assert.deepEqual(allow, ['Bash', 'Read(//home/u/repo/.selfwind/attachments/p1/**)']);
+    assert.deepEqual(allow, ['Bash', 'Read(//home/u/repo/.selfwind/attachments/p1/**)', `Read(${toRulePath(PRINCIPLES_DIR)}/**)`]);
   });
 });

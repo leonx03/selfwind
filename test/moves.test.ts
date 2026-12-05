@@ -66,6 +66,31 @@ test('re-plan then park: a failure at the top re-plans once, then parks with a q
   assert.ok(m.recommendation.length > 0);
 });
 
+test('use replan: a failed use before any re-plan re-plans every failing task, at any level', () => {
+  const mixed = withTasks(
+    [
+      { id: 'a', waits: [], level: 0, phase: 'promoted' },
+      { id: 'b', waits: [], level: 2, phase: 'promoted' },
+    ],
+    { proof: 'passed', review: 'passed', use: 'failed', blamed: [], replans: 0 },
+  );
+  assert.deepEqual(nextMove(mixed, 0, cfg), { kind: 're-plan', tasks: ['a', 'b'] });
+
+  const low = withTasks([{ id: 'a', waits: [], level: 0, phase: 'promoted' }], { proof: 'passed', review: 'passed', use: 'failed', blamed: [], replans: 0 });
+  assert.deepEqual(nextMove(low, 0, cfg), { kind: 're-plan', tasks: ['a'] });
+});
+
+test('use climbs: a failed use after a re-plan steps the failing tasks up one level, and parks at the top', () => {
+  const low = withTasks([{ id: 'a', waits: [], level: 0, phase: 'promoted' }], { proof: 'passed', review: 'passed', use: 'failed', blamed: [], replans: 1 });
+  assert.deepEqual(nextMove(low, 0, cfg), { kind: 'step-up', tasks: [{ id: 'a', level: 1 }] });
+
+  const top = withTasks([{ id: 'a', waits: [], level: 2, phase: 'promoted' }], { proof: 'passed', review: 'passed', use: 'failed', blamed: [], replans: 1 });
+  const m = nextMove(top, 0, cfg);
+  assert.equal(m.kind, 'park');
+  if (m.kind !== 'park') return;
+  assert.deepEqual(m.tasks, ['a']);
+});
+
 test('deadline: every move with a deadline carries the configured one, and a build past it steps up', () => {
   const s0 = initialState([{ id: 'a', waits: [] }]);
   const start = nextMove(s0, 0, cfg);
@@ -195,7 +220,7 @@ test('step up: a failed review or a failed use steps the blamed task up too', ()
   ];
   const r = withTasks(tasks, { review: 'failed', blamed: ['b'] });
   assert.deepEqual(nextMove(r, 0, cfg), { kind: 'step-up', tasks: [{ id: 'b', level: 1 }] });
-  const u = withTasks(tasks, { proof: 'passed', use: 'failed', blamed: ['a'] });
+  const u = withTasks(tasks, { proof: 'passed', use: 'failed', blamed: ['a'], replans: 1 });
   assert.deepEqual(nextMove(u, 0, cfg), { kind: 'step-up', tasks: [{ id: 'a', level: 1 }] });
 });
 

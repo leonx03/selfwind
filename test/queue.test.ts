@@ -42,7 +42,7 @@ function json(value: unknown): string {
 
 // A plan of one checkpoint c1, one task `task` and one criterion. Done when `done` and its commit is `commit`.
 function planFor(task: string, done = false, commit = 'abc1234'): string {
-  const tasks = [{ id: task, checkpoint: 'c1', title: `Task ${task}`, owns: [`src/${task}.js`, `test/${task}.test.js`], waits: [], why: 'test' }];
+  const tasks = [{ id: task, checkpoint: 'c1', title: `Task ${task}`, owns: [`src/${task}.js`, `test/${task}.test.js`], waits: [], why: 'test', rules: [{ rule: `The module of ${task} returns one.`, test: `${task} returns one` }] }];
   const cps = [{
     id: 'c1', title: 'Checkpoint c1', delivers: 'x', use: ['node', '-e', 'process.exit(0)'],
     status: done ? 'done' : 'open', commit: done ? commit : null, evidence: done ? 'old' : null,
@@ -147,8 +147,9 @@ function harness(leads: string[], builder: (c: Call) => SessionResult = buildOk)
       return reply(x);
     }
     if (o.role === 'builder') {
+      const fix = o.prompt.includes('# Ship fix brief');
       const n = built.get(task) ?? 0;
-      if (n > 0) throw new Error(`the task ${task} is built twice`);
+      if (!fix && n > 0) throw new Error(`the task ${task} is built twice`);
       built.set(task, n + 1);
       return builder(c);
     }
@@ -206,6 +207,7 @@ test('stop written: a red suite on the branch of a plan becomes its question, an
     assert.equal(qa[0].answer, null);
     assert.ok(qa[0].question.startsWith('Plan a stopped: '), qa[0].question);
     assert.ok(qa[0].question.includes('The suite fails on selfwind/a'), qa[0].question);
+    assert.ok(builderCalls(h).some((c) => c.prompt.includes('# Ship fix brief: a')));
     assert.equal(statusOf(root).find((p) => p.id === 'a')?.state, 'Needs answer');
   });
 });
