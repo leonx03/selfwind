@@ -51,6 +51,7 @@ test('board demo lanes: the demo home gives a card in each of the three lanes', 
   try {
     makeDemoHome(home);
     const data = await boardData(home);
+    assert.equal(data.repos.length, 2);
     const states: string[] = data.cards.map((c) => c.state);
     for (const lane of ['Needs answer', 'Ready', 'Building']) assert.ok(states.includes(lane), lane);
   } finally {
@@ -143,6 +144,7 @@ test('board cmd refuses: board --demo refuses a folder that is not empty and lea
     const r = spawnSync(process.execPath, [CLI, 'board', '--demo', folder], { cwd: ROOT, env: envFor(home), encoding: 'utf8', timeout: 30_000 });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /is not empty/);
+    assert.equal(r.stderr.trim().split('\n').length, 1);
     assert.deepEqual(readdirSync(folder), ['keep.txt']);
   } finally {
     drop(dir);
@@ -152,11 +154,16 @@ test('board cmd refuses: board --demo refuses a folder that is not empty and lea
 test('board cmd usage: board without --demo and one folder prints the usage line and exits 2', () => {
   const dir = scratch('board-usage-');
   const home = join(dir, 'home');
+  const folder = join(dir, 'demo');
   mkdirSync(home);
   try {
-    const r = spawnSync(process.execPath, [CLI, 'board'], { cwd: ROOT, env: envFor(home), encoding: 'utf8', timeout: 30_000 });
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /usage: selfwind board --demo <folder>/);
+    const cases: string[][] = [[], ['--demo'], ['x', folder], ['--demo', folder, 'extra']];
+    for (const args of cases) {
+      const r = spawnSync(process.execPath, [CLI, 'board', ...args], { cwd: ROOT, env: envFor(home), encoding: 'utf8', timeout: 30_000 });
+      assert.equal(r.status, 2, args.join(' '));
+      assert.match(r.stderr, /usage: selfwind board --demo <folder>/, args.join(' '));
+    }
+    assert.equal(existsSync(folder), false);
   } finally {
     drop(dir);
   }
