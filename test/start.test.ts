@@ -1121,7 +1121,7 @@ test('ship fix protected: a fix that changes a protected path is not taken', asy
   });
 });
 
-test('ship fix plan file: a fix that changes the plan\'s own file is not taken', async () => {
+test("ship fix plan file: a fix that changes the plan's own file is not taken", async () => {
   const s = settings({ suite: redWhile(`!fs.readdirSync('plans').some((f) => f.endsWith('.md') && fs.readFileSync('plans/' + f, 'utf8').includes('patched'))`) });
   await withRepo(s.files, async (root) => {
     const id = planIdFor(root, GOAL);
@@ -1142,7 +1142,7 @@ test('ship fix plan file: a fix that changes the plan\'s own file is not taken',
   });
 });
 
-test('ship fix note: the next level\'s brief holds why the level before failed', async () => {
+test("ship fix note: the next level's brief holds why the level before failed", async () => {
   const s = settings({ suite: RED_UNTIL_FIX });
   await withRepo(s.files, async (root) => {
     const h = harness([planOne()], fixing(() => reply('')));
@@ -1155,7 +1155,7 @@ test('ship fix note: the next level\'s brief holds why the level before failed',
   });
 });
 
-test('ship fix not ok: a fix session that ends with an error is reset and the next level\'s brief names that outcome', async () => {
+test("ship fix not ok: a fix session that ends with an error is reset and the next level's brief names that outcome", async () => {
   const s = settings({ suite: RED_UNTIL_FIX });
   await withRepo(s.files, async (root) => {
     let n = 0;
@@ -1235,7 +1235,7 @@ test('ship fix wait: while no seat is free the fix sleeps until a seat frees and
   });
 });
 
-test('ship fix red note: after a red fix the next level\'s brief says the suite is still red and names the failing tests', async () => {
+test("ship fix red note: after a red fix the next level's brief says the suite is still red and names the failing tests", async () => {
   const s = settings({ suite: RED_UNTIL_FIX });
   await withRepo(s.files, async (root) => {
     let n = 0;
