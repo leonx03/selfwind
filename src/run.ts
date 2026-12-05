@@ -18,6 +18,7 @@ import { appendPrinciples, principlesIndex } from './principles.ts';
 import { safePath } from './paths.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import type { Checkpoint, Plan } from './plan.ts';
+import { currentRoute } from './route.ts';
 import { filesSection, readFiles } from './planreview.ts';
 import { promote } from './promote.ts';
 import { run as runProcess } from './proof.ts';
@@ -499,8 +500,11 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const cp = plan.checkpoints.find((c) => c.status === 'open');
     if (!cp) return { state: 'done' };
     currentCp = cp.id;
+    let short = currentRoute(read(ledger), planId) === 'short';
+    const first = short ? Math.min(1, builders.length - 1) : 0;
+    if (short) log(`short route ${cp.id}: builders start on level ${first}`);
     const tasks = plan.tasks.filter((t) => t.checkpoint === cp.id);
-    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0);
+    const st = initialState(tasks.map((t) => ({ id: t.id, waits: t.waits })), replansBy.get(cp.id) ?? 0, first);
     // The replies unread at the start of this checkpoint. Only the first `all.length` replies are marked read after the lead saw them.
     const all = readReplies(root, planId);
     const waiting = unusedReplies(all);
@@ -528,6 +532,11 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     let step: Step = 'continue';
     while (step === 'continue') {
       const move = nextMove(st, now(), { builder: builders, reviewer: reviewers, deadlines: config.deadlines });
+      if (short && (move.kind === 'step-up' || move.kind === 're-plan' || move.kind === 'park')) {
+        append(ledger, { kind: 'route', at: now(), plan: planId, route: 'short to normal', tasks: plan.tasks.length });
+        log(`route ${planId}: short to normal at ${cp.id}`);
+        short = false;
+      }
       log(`${cp.id} ${move.kind}${detailOf(move)}`);
       step = await carry(move, st, cp);
     }

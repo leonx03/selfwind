@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
-import { ledgerFile, read } from '../src/ledger.ts';
+import { append, ledgerFile, read } from '../src/ledger.ts';
 import type { ReviewFailed } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 import { pinsSection, runPlan, skillBody } from '../src/run.ts';
@@ -1482,4 +1482,82 @@ test('board image run read: with an attachments folder of the plan, the builder,
     assert.ok(seen.length > 0);
     assert.ok(seen.every((s) => s.read === undefined), 'no session gets a read folder');
   });
+});
+
+// The route tests: a ladder of three pairs, so a builder list of two pairs and a reviewer list of two pairs.
+const THREE_LEVELS: [string, string][] = [['m0', 'low'], ['m1', 'mid'], ['m2', 'high']];
+const seedRoute = (root: string, route: 'short' | 'normal', tasks: number): void => {
+  append(ledgerFile(root), { kind: 'route', at: 1, plan: 'p1', route, tasks });
+};
+const routeLines = (root: string): string[] => read(ledgerFile(root)).flatMap((e) => (e.kind === 'route' ? [e.route] : []));
+
+test('short route start: a short-route plan starts its builders on the second builder pair and its first review on the second reviewer pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m1/mid']);
+  assert.deepEqual(pairsOf(calls, 'reviewer'), ['m2/high']);
+  assert.ok(lines.includes('short route c1: builders start on level 1'));
+});
+
+test('short route one pair: with one builder pair a short-route plan starts its builders on that pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(ONE_LEVEL)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['haiku/low']);
+  assert.ok(lines.includes('short route c1: builders start on level 0'));
+});
+
+test('short route fail: a short-route checkpoint whose first review fails writes a route line short to normal with the number of tasks, logs it, and its builders climb to the third pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  let routes: string[] = [];
+  let last: unknown = null;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    seedRoute(root, 'short', 1);
+    const start = fakeStart(calls, (c) => (c.role === 'reviewer' && c.attempt === 0 ? reply(verdict(false, ['t1: wrong'])) : normal(c)));
+    const opts = { ...runOpts(root, start, ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+    routes = routeLines(root);
+    last = read(ledgerFile(root)).filter((e) => e.kind === 'route').at(-1);
+  });
+  assert.deepEqual(pairsOf(calls, 'builder'), ['m1/mid', 'm2/high']);
+  assert.deepEqual(routes, ['short', 'short to normal']);
+  assert.equal((last as { tasks: number }).tasks, 1);
+  assert.ok(lines.includes('route p1: short to normal at c1'));
+});
+
+test('short route later checkpoint: after short to normal the next checkpoint starts its builders on the first pair', async () => {
+  const calls: Call[] = [];
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor(TWO_CPS) }, async (root) => {
+    seedRoute(root, 'short', 2);
+    const start = fakeStart(calls, (c) => (c.role === 'reviewer' && c.attempt === 0 ? reply(verdict(false, ['t1: wrong'])) : normal(c)));
+    const opts = { ...runOpts(root, start, ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+    assert.deepEqual(await runPlan(opts), { state: 'done' });
+  });
+  assert.equal(calls.find((c) => c.role === 'builder' && c.task === 't2')?.model, 'm0');
+  assert.equal(lines.some((l) => l.startsWith('short route c2:')), false);
+});
+
+test('normal route start: a plan whose newest route line says normal, or with no route line, starts its builders on the first pair', async () => {
+  for (const withLine of [true, false]) {
+    const calls: Call[] = [];
+    const lines: string[] = [];
+    await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+      if (withLine) seedRoute(root, 'normal', 1);
+      const opts = { ...runOpts(root, fakeStart(calls, normal), ladderCfg(THREE_LEVELS)), log: (l: string) => lines.push(l) };
+      assert.deepEqual(await runPlan(opts), { state: 'done' });
+    });
+    assert.deepEqual(pairsOf(calls, 'builder'), ['m0/low']);
+    assert.equal(lines.some((l) => l.startsWith('short route ')), false);
+  }
 });
