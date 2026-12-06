@@ -43,14 +43,7 @@ export async function main(args: string[]): Promise<number> {
       const rel = relative(here, l.start.cwd);
       return !rel.startsWith('..') && !isAbsolute(rel);
     });
-    if (running.length > 0) {
-      lines.push('', 'running:');
-      for (const l of running) {
-        const rel = relative(here, l.start.cwd).split(sep).join('/');
-        const where = rel === '' ? '.' : rel;
-        lines.push(`  ${liveLine(l, Date.now(), where)}`);
-      }
-    }
+    if (running.length > 0) lines.push('', 'running:', ...running.map((l) => `  ${liveLine(l, Date.now(), whereOf(here, l.start.cwd))}`));
     const touches = touchLines(read(ledgerFile(process.cwd())), Date.now());
     if (touches.length > 0) lines.push('', ...touches);
     const tally = regradeTally(read(ledgerFile(process.cwd())));
@@ -64,6 +57,12 @@ export async function main(args: string[]): Promise<number> {
     process.stderr.write(`${(e as Error).message}\n`);
     return 1;
   }
+}
+
+// The folder of a running session as status shows it: relative to the repo, with forward slashes, or . for the repo itself.
+function whereOf(here: string, cwd: string): string {
+  const rel = relative(here, cwd).split(sep).join('/');
+  return rel === '' ? '.' : rel;
 }
 
 // The touch lines of one repo, or the reason its ledger does not read.
