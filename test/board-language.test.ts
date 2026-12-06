@@ -162,9 +162,9 @@ test('board language page: the page carries its language, its word list and the 
 
   for (const css of LANG_CSS) assert.equal(lines.filter((l) => l === css).length, 1, css);
 
-  // This plan adds no select: the picker is buttons, and the page keeps only its one select, the intake's repo list.
+  // The picker is buttons, and the page holds no select: plan 0054 removed the intake's repo list.
   assert.equal(PICKER_NL.includes('<select'), false);
-  assert.equal(nl.split('<select').length - 1, 1);
+  assert.equal(nl.split('<select').length - 1, 0);
 
   assert.equal(nl.split('<script').length - 1, 1);
   const start = nl.indexOf('<script>\n') + '<script>\n'.length;
