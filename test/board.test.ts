@@ -23,6 +23,8 @@ import type { Entry } from '../src/ledger.ts';
 import { seatFile } from '../src/seats.ts';
 import { removeDir } from './fixtures/rm.ts';
 
+// How long a test waits for a live builder's line. The reply is read as soon as it comes, so a long wait costs nothing on a green run.
+const BUILDER_WAIT_MS = 60000;
 const FENCE = '```';
 function git(cwd: string, args: string[]): string {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -663,7 +665,10 @@ test('board quiet', async () => {
     holds.push(await claim(endpointName(home, 'daemon'), { info: () => '', onKnock: () => { knocks += 1; } }) as Held);
     holds.push(await claim(endpointName(home, 'worker'), { info: () => 'x 0001-a pid 1' }) as Held);
 
-    const d = await boardData(home);
+    // The hold stands for a machine busy with the whole suite. It runs before the event loop can read the reply, so a 500 ms timer always fires first.
+    const pending = boardData(home, BUILDER_WAIT_MS);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 700);
+    const d = await pending;
     assert.equal(d.builder, 'x 0001-a pid 1');
     assert.equal(knocks, 0);
     assert.equal(d.listError, null);
@@ -679,7 +684,7 @@ test('board quiet', async () => {
     assert.deepEqual(broken.cards, []);
   } finally {
     for (const h of holds) await h.close();
-    for (const dir of [home, r1, r2, r3]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [home, r1, r2, r3]) removeDir(dir);
   }
 });
 
@@ -1820,7 +1825,7 @@ test('board busy builder', async () => {
   let held: Held | null = null;
   try {
     held = await claim(endpointName(home, 'worker'), { info: () => 'x 0001-a pid 1' }) as Held;
-    assert.equal((await boardData(home)).builder, 'x 0001-a pid 1');
+    assert.equal((await boardData(home, BUILDER_WAIT_MS)).builder, 'x 0001-a pid 1');
     await held.close();
     held = null;
 
@@ -1851,7 +1856,7 @@ test('board builder home', async () => {
   let held: Held | null = null;
   try {
     held = await claim(endpointName(a, 'worker'), { info: () => 'x 0001-a pid 1' }) as Held;
-    assert.equal((await boardData(a)).builder, 'x 0001-a pid 1');
+    assert.equal((await boardData(a, BUILDER_WAIT_MS)).builder, 'x 0001-a pid 1');
 
     closers.push(await silent(endpointName(b, 'worker')));
     assert.equal((await boardData(b)).builder, '');
