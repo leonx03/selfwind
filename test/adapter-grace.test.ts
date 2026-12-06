@@ -89,7 +89,7 @@ test('session grace default: without a grace time given, a harness that keeps ru
     const r = await startSession(opts(dir, 'result-hang', 'reviewer', { deadlineMs: 40000 }));
     assert.equal(r.ok, true);
     assert.equal(r.timedOut, false);
-    assert.ok(r.wallMs >= 14500 && r.wallMs < 25000, `wallMs was ${r.wallMs}`);
+    assert.ok(r.wallMs >= 14500 && r.wallMs < 18000, `wallMs was ${r.wallMs}`);
   });
 });
 
