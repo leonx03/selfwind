@@ -19,6 +19,9 @@ export interface Session {
   outcome: 'ok' | 'error' | 'timeout' | 'limited';
   turns?: number;
   api_ms?: number;
+  stream?: string;
+  tool_ms?: number;
+  longest_tool?: { name: string; input: string; ms: number };
 }
 
 export interface Limit {
@@ -153,10 +156,26 @@ const SCHEMA: Record<Entry['kind'], Record<string, Field>> = {
 
 const ROUTES: readonly string[] = ['short', 'normal', 'short to normal'];
 
-// The model time of a session line: `api_ms` when the harness reported a number of 0 or more, else no field.
-export function modelTime(r: { apiMs?: number | null }): { api_ms?: number } {
+// True when a value is a longest tool call: a non-empty string name, a string input and a duration of 0 or more.
+function longestToolHolds(v: unknown): v is { name: string; input: string; ms: number } {
+  if (typeof v !== 'object' || v === null) return false;
+  const lt = v as Record<string, unknown>;
+  return typeof lt.name === 'string' && lt.name !== '' && typeof lt.input === 'string' && typeof lt.ms === 'number' && Number.isFinite(lt.ms) && lt.ms >= 0;
+}
+
+// The time fields of a session line, and where its stream file is. Each field that does not hold its type is left out.
+export function modelTime(r: {
+  apiMs?: number | null; stream?: string | null; toolMs?: number | null;
+  longestTool?: { name: string; input: string; ms: number } | null;
+}): Pick<Session, 'api_ms' | 'stream' | 'tool_ms' | 'longest_tool'> {
+  const out: Pick<Session, 'api_ms' | 'stream' | 'tool_ms' | 'longest_tool'> = {};
   const n = r.apiMs;
-  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? { api_ms: n } : {};
+  if (typeof n === 'number' && Number.isFinite(n) && n >= 0) out.api_ms = n;
+  if (typeof r.stream === 'string' && r.stream !== '') out.stream = r.stream;
+  const t = r.toolMs;
+  if (typeof t === 'number' && Number.isFinite(t) && t >= 0) out.tool_ms = t;
+  if (longestToolHolds(r.longestTool)) out.longest_tool = { name: r.longestTool.name, input: r.longestTool.input, ms: r.longestTool.ms };
+  return out;
 }
 
 // The outcome of a step that ran a command: timeout when it timed out, ok for exit code 0, else failed.
@@ -209,6 +228,14 @@ export function valid(value: unknown): value is Entry {
   // A session line may hold the model time the harness reported. When it does, it is a number of 0 or more.
   const apiMs = rec.api_ms;
   if (kind === 'session' && apiMs !== undefined && (typeof apiMs !== 'number' || !Number.isFinite(apiMs) || apiMs < 0)) return false;
+  // A session line may name its stream file and hold its tool time and longest tool call. When it does, each holds its type.
+  if (kind === 'session') {
+    const stream = rec.stream;
+    if (stream !== undefined && (typeof stream !== 'string' || stream === '')) return false;
+    const toolMs = rec.tool_ms;
+    if (toolMs !== undefined && (typeof toolMs !== 'number' || !Number.isFinite(toolMs) || toolMs < 0)) return false;
+    if (rec.longest_tool !== undefined && !longestToolHolds(rec.longest_tool)) return false;
+  }
   // A limit line may name the model that hit its limit. When it does, the name is a non-empty string; without one the limit is the seat's.
   const model = rec.model;
   if (kind === 'limit' && model !== undefined && (typeof model !== 'string' || model === '')) return false;
