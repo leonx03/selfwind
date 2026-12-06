@@ -25,11 +25,7 @@ Pinned lines:
 
 ```json
 [
-  {"id":"t1","checkpoint":"c1","title":"brokenPins skips a criterion that is not passed","owns":["src/replaced.ts","test/replaced.test.ts"],"waits":[],"why":"","rules":[
-    {"rule":"brokenPins leaves out every criterion whose status is not passed, also when its find stands nowhere in its file.","test":"pins proved: only a passed criterion pins its line"},
-    {"rule":"A passed criterion whose find does not stand exactly once in its file is reported as before, also when its checkpoint is open.","test":"broken pins: a criterion whose text does not stand exactly once in its file is reported, unless its plan names it under Replaced"},
-    {"rule":"A passed criterion is still left out when its plan is named as own, its file is not asked for, its find is empty or its mutation holds no text for file or find.","test":"pins scope: the plan named as own, a file that is not asked for, an empty find and a file that is no plan are left out"}
-  ]}
+  {"id":"t1","checkpoint":"c1","title":"brokenPins skips a criterion that is not passed","owns":["src/replaced.ts","test/replaced.test.ts"],"waits":[],"why":"","rules":[{"rule":"brokenPins leaves out every criterion whose status is not passed, also when its find stands nowhere in its file.","test":"pins proved: only a passed criterion pins its line"},{"rule":"A passed criterion whose find does not stand exactly once in its file is reported as before, also when its checkpoint is open.","test":"broken pins: a criterion whose text does not stand exactly once in its file is reported, unless its plan names it under Replaced"},{"rule":"A passed criterion is still left out when its plan is named as own, its file is not asked for, its find is empty or its mutation holds no text for file or find.","test":"pins scope: the plan named as own, a file that is not asked for, an empty find and a file that is no plan are left out"}]}
 ]
 ```
 
@@ -90,7 +86,7 @@ This plan names no manual action.
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"Of two criteria whose find stands nowhere in their file, one failed and one passed, brokenPins gives back only the passed one.","test":["node","--test","--test-name-pattern","pins proved","test/replaced.test.ts"],"mutation":{"file":"src/replaced.ts","intent":"Remove the status check, so that a criterion that is not passed is checked too.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"Of two criteria whose find stands nowhere in their file, one failed and one passed, brokenPins gives back only the passed one.","test":["node","--test","--test-name-pattern","pins proved","test/replaced.test.ts"],"mutation":{"file":"src/replaced.ts","intent":"Remove the status check, so that a criterion that is not passed is checked too.","find":"if (c.status !== 'passed') continue;","replace":"if (false) continue;"},"status":"failed","evidence":null}
 ]
 ```
 
