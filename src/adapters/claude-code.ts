@@ -17,6 +17,7 @@ const LIMIT = /hit your .*limit/i;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_TIMER_MS = 2147483647;
 const TAIL = 2000;
+const GRACE_MS = 15000;
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const NO_USAGE = { in: 0, out: 0, cache_read: 0, cache_write: 0 };
 
@@ -258,11 +259,13 @@ function kill(child: ChildProcess): void {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; read?: string[]; parentEnv?: Record<string, string | undefined>; signal?: AbortSignal }): Promise<SessionResult> {
+export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; graceMs?: number; read?: string[]; parentEnv?: Record<string, string | undefined>; signal?: AbortSignal }): Promise<SessionResult> {
   const start = Date.now();
   return new Promise((resolve) => {
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    let line = '';
     let out = '';
     let err = '';
     let child: ChildProcess | undefined;
@@ -274,6 +277,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(grace);
       opts.signal?.removeEventListener('abort', onAbort);
       resolve({ ...o, wallMs: Date.now() - start });
     };
@@ -310,7 +314,28 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
 
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
-    child.stdout?.on('data', (d: string) => { out += d; });
+    // A result line that has come, with the process still running, ends the session after the grace time.
+    const startGrace = (): void => {
+      if (done || grace !== undefined) return;
+      grace = setTimeout(() => {
+        kill(child);
+        finish(interpret(0, out, err, Date.now()));
+      }, opts.graceMs ?? GRACE_MS);
+    };
+    child.stdout?.on('data', (d: string) => {
+      out += d;
+      const parts = (line + d).split('\n');
+      line = parts.pop() ?? '';
+      for (const p of parts) {
+        let o: unknown = null;
+        try {
+          o = JSON.parse(p);
+        } catch {
+          o = null;
+        }
+        if (isRecord(o) && o.type === 'result') startGrace();
+      }
+    });
     child.stderr?.on('data', (d: string) => { err += d; });
     child.stdin?.on('error', () => { /* a child that left before it read the prompt */ });
     child.stdin?.end(opts.prompt);

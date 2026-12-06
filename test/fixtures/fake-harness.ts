@@ -31,8 +31,9 @@ async function main(): Promise<void> {
   for await (const chunk of process.stdin) stdin += chunk;
 
   let child: number | null = null;
-  if (mode === 'hang') {
-    const kid = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], { stdio: 'ignore', windowsHide: true });
+  if (mode === 'hang' || mode === 'result-hang') {
+    const ms = mode === 'hang' ? 8000 : 30000;
+    const kid = spawn(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`], { stdio: 'ignore', windowsHide: true });
     child = kid.pid ?? null;
   }
   writeFileSync(out, JSON.stringify({ argv: args, env: process.env, stdin, pid: process.pid, child, cwd: process.cwd() }));
@@ -99,6 +100,21 @@ async function main(): Promise<void> {
     case 'hang':
       setTimeout(() => {}, 8000);
       break;
+    case 'result-hang':
+      lines([INIT, done], 0);
+      setTimeout(() => {}, 30000);
+      break;
+    case 'result-exit':
+      lines([INIT, done], 1);
+      break;
+    case 'result-split': {
+      const doneLine = JSON.stringify(done);
+      const half = Math.floor(doneLine.length / 2);
+      process.stdout.write(`${JSON.stringify(INIT)}\n${doneLine.slice(0, half)}`);
+      setTimeout(() => { process.stdout.write(`${doneLine.slice(half)}\n`); }, 200);
+      setTimeout(() => {}, 30000);
+      break;
+    }
     case 'stream-hang': {
       const usage = (i: number, o: number, r: number, c: number): unknown => ({
         input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: c,
