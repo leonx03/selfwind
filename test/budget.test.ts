@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { budgetBrief, budgetQuestion, failedText, fixedAdvice, runSpend, spentBudget } from '../src/budget.ts';
+import { fence } from '../src/brief.ts';
 import type { Spend } from '../src/budget.ts';
 import type { Entry } from '../src/ledger.ts';
 
@@ -77,13 +78,20 @@ test('budget brief: the brief holds the plan, the park question and the notes ea
   const text = budgetBrief('PLAN TEXT', 'THE QUESTION', 't1:\nTHE NOTE', 'c7');
   assert.ok(text.startsWith('# Budget brief\n\n'));
   assert.ok(text.endsWith('\n') && !text.endsWith('\n\n'));
-  // fence() draws a random marker per block, so each block is matched by its shape: the BEGIN and END DATA lines around the text.
-  const block = (body: string): string => '[\\s\\S]*?BEGIN DATA \\w+\\n' + body + '\\nEND DATA \\w+';
-  const pattern = new RegExp(
-    '## Plan\n\n' + block('PLAN TEXT') + '\n\n## The park question\n\n' + block('THE QUESTION')
-      + '\n\n## What failed\n\n' + block('t1:\nTHE NOTE'),
-  );
-  assert.match(text, pattern);
+  // fence() draws a random marker per block, so each expected block is built by fence() with the marker the brief used.
+  const markers = [...text.matchAll(/BEGIN DATA (\w+)\n/g)].map((m) => m[1]);
+  assert.equal(markers.length, 3);
+  const expected = [
+    '## Plan\n\n' + fence('PLAN TEXT', markers[0]),
+    '## The park question\n\n' + fence('THE QUESTION', markers[1]),
+    '## What failed\n\n' + fence('t1:\nTHE NOTE', markers[2]),
+  ];
+  let from = 0;
+  for (const part of expected) {
+    const i = text.indexOf(part, from);
+    assert.ok(i >= 0, part);
+    from = i + part.length;
+  }
   assert.match(text, /parks at checkpoint c7/);
   assert.match(text, /re-plans checkpoint c7/);
 });
