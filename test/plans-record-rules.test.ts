@@ -9,7 +9,6 @@ const TASK = { id: 't1', checkpoint: 'c1', title: 'Fixture', owns: ['a.txt'], wa
 const DONE_CHECKPOINT = {
   id: 'c1', title: 'Fixture', delivers: 'fixture', use: ['node', '--version'], status: 'done', commit: 'abc1234', evidence: 'proved',
 };
-const ENTRY = '- a, replaced by 0002-new: add sums again.';
 
 function block(records: object[]): string {
   if (records.length === 0) return '[]';
@@ -66,7 +65,7 @@ test('record check exact id', () => {
   const extra = {
     '0002-new-more.md': planText([crit('c', 'c.txt', 'x')], [{ ...TASK, owns: ['c.txt'] }]),
   };
-  assert.deepEqual(check([ENTRY], extra), []);
+  assert.deepEqual(check(['- a, replaced by 0002-new: add sums again.'], extra), []);
 });
 
 test('record check order', () => {
@@ -86,43 +85,48 @@ test('record check unknown criterion', () => {
   assert.ok(errors[0].includes('0001-old.md: z is not a criterion of this plan'), errors[0]);
 });
 
+test('record check short id matches none', () => {
+  const errors = check(['- a, replaced by 0009: nothing.']);
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
+});
+
+test('record check short id matches two', () => {
+  const extra = { '0002-other.md': planText([crit('o', 'a.txt', 'five')]) };
+  const errors = check(['- a, replaced by 0002: nothing.'], extra);
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
+});
+
+test('record check replacer unreadable', () => {
+  const errors = check(['- a, replaced by 0006-bad: nothing.'], { '0006-bad.md': '# not a plan' });
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
+});
+
+test('record check replacer owner', () => {
+  const extra = { '0004-other.md': planText([crit('p', 'b.txt', 'six')], [{ ...TASK, owns: ['b.txt'] }]) };
+  const errors = check(['- a, replaced by 0004-other: nothing.'], extra);
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
+});
+
 test('record check unreadable plan', () => {
   const extra = { '0005-broken.md': '# broken\n\n## Replaced\n\n- a, replaced by 0002-new: x' };
   let errors: string[] = [];
   assert.doesNotThrow(() => {
-    errors = check([ENTRY], extra);
+    errors = check(['- a, replaced by 0002-new: add sums again.'], extra);
   });
   assert.equal(errors.length, 1);
   assert.ok(errors[0].includes('0005-broken.md'), errors[0]);
 });
 
 test('record check not at end', () => {
-  const errors = check([ENTRY, '', '## Notes', '', 'One line.']);
+  const errors = check(['- a, replaced by 0002-new: add sums again.', '', '## Notes', '', 'One line.']);
   assert.equal(errors.length, 1);
   assert.ok(errors[0].includes('0001-old.md'), errors[0]);
 });
 
 test('record check no entries', () => {
   assert.deepEqual(check([], { '0007-loose.md': '# loose' }), []);
-});
-
-test('record check replacing plan owns no task for the file', () => {
-  const extra = { '0002-new.md': planText([crit('n', 'c.txt', 'x')], [{ ...TASK, owns: ['c.txt'] }]) };
-  const errors = check([ENTRY], extra);
-  assert.equal(errors.length, 1);
-  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
-});
-
-test('record check short id that matches no plan file or two plan files', () => {
-  for (const id of ['0009', '000']) {
-    const errors = check([`- a, replaced by ${id}: nothing.`]);
-    assert.equal(errors.length, 1, id);
-    assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
-  }
-});
-
-test('record check replacing plan does not read', () => {
-  const errors = check([ENTRY], { '0002-new.md': '# broken' });
-  assert.equal(errors.length, 1);
-  assert.ok(errors[0].includes('0001-old.md: a is '), errors[0]);
 });
