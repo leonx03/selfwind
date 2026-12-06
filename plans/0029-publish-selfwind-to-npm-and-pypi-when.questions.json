@@ -1,0 +1,244 @@
+[
+  {
+    "id": "action-first-publish",
+    "question": "Manual action first-publish: After plan 0029 has shipped: make an npm account and a PyPI account with two-factor login if they are not there yet, build Selfwind 0.0.1 from this clone and publish it to npm by hand. Only a human can do it: Only the owner can make the accounts and log in to npm, and npm sets up a trusted publisher only for a name that was published before. Script it or do it yourself?",
+    "recommendation": "script it",
+    "answer": "script it",
+    "asked_at": 1796170799389,
+    "answered_at": 1796203390012,
+    "action": {
+      "id": "first-publish",
+      "what": "After plan 0029 has shipped: make an npm account and a PyPI account with two-factor login if they are not there yet, build Selfwind 0.0.1 from this clone and publish it to npm by hand.",
+      "why": "Only the owner can make the accounts and log in to npm, and npm sets up a trusted publisher only for a name that was published before.",
+      "steps": [
+        {
+          "kind": "open",
+          "url": "https://www.npmjs.com/signup",
+          "fill": [
+            {
+              "field": "Account",
+              "value": "sign up, or log in if you have one"
+            },
+            {
+              "field": "Two-factor authentication",
+              "value": "turn it on in the account settings"
+            }
+          ]
+        },
+        {
+          "kind": "open",
+          "url": "https://pypi.org/account/register/",
+          "fill": [
+            {
+              "field": "Account",
+              "value": "register, or log in if you have one"
+            },
+            {
+              "field": "Two-factor authentication",
+              "value": "turn it on and save the recovery codes"
+            }
+          ]
+        },
+        {
+          "kind": "run",
+          "command": [
+            "node",
+            "scripts/build.ts",
+            ".selfwind/first-publish",
+            "0.0.1"
+          ]
+        },
+        {
+          "kind": "run",
+          "command": [
+            "npm",
+            "login"
+          ],
+          "login": true
+        },
+        {
+          "kind": "run",
+          "command": [
+            "npm",
+            "publish",
+            "./.selfwind/first-publish"
+          ],
+          "destructive": true
+        },
+        {
+          "kind": "run",
+          "command": [
+            "npm",
+            "logout"
+          ],
+          "logout": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "action-trusted-publishing",
+    "question": "Manual action trusted-publishing: After first-publish: let npm and PyPI trust the workflow publish.yml of leonx03/selfwind, let only tags v* use the environment release and only the owner make such a tag, run the workflow once by hand as a dry run, then tag main as v0.1.0 and push the tag, which publishes Selfwind 0.1.0. Only a human can do it: Only the owner can change the settings of the npm package, of the PyPI account and of the GitHub repo, and pushing the tag is the owner's decision to publish. Script it or do it yourself?",
+    "recommendation": "script it",
+    "answer": "script it",
+    "asked_at": 1796170799389,
+    "answered_at": 1796203390290,
+    "action": {
+      "id": "trusted-publishing",
+      "what": "After first-publish: let npm and PyPI trust the workflow publish.yml of leonx03/selfwind, let only tags v* use the environment release and only the owner make such a tag, run the workflow once by hand as a dry run, then tag main as v0.1.0 and push the tag, which publishes Selfwind 0.1.0.",
+      "why": "Only the owner can change the settings of the npm package, of the PyPI account and of the GitHub repo, and pushing the tag is the owner's decision to publish.",
+      "steps": [
+        {
+          "kind": "open",
+          "url": "https://www.npmjs.com/package/selfwind/access",
+          "fill": [
+            {
+              "field": "Trusted Publisher",
+              "value": "GitHub Actions"
+            },
+            {
+              "field": "Organization or user",
+              "value": "leonx03"
+            },
+            {
+              "field": "Repository",
+              "value": "selfwind"
+            },
+            {
+              "field": "Workflow filename",
+              "value": "publish.yml"
+            },
+            {
+              "field": "Environment name",
+              "value": "release"
+            }
+          ]
+        },
+        {
+          "kind": "open",
+          "url": "https://pypi.org/manage/account/publishing/",
+          "fill": [
+            {
+              "field": "Add a new pending publisher",
+              "value": "GitHub"
+            },
+            {
+              "field": "PyPI Project Name",
+              "value": "selfwind"
+            },
+            {
+              "field": "Owner",
+              "value": "leonx03"
+            },
+            {
+              "field": "Repository name",
+              "value": "selfwind"
+            },
+            {
+              "field": "Workflow name",
+              "value": "publish.yml"
+            },
+            {
+              "field": "Environment name",
+              "value": "release"
+            }
+          ]
+        },
+        {
+          "kind": "open",
+          "url": "https://github.com/leonx03/selfwind/settings/environments/new",
+          "fill": [
+            {
+              "field": "Name",
+              "value": "release"
+            },
+            {
+              "field": "Deployment branches and tags",
+              "value": "Selected branches and tags, with one rule of the type Tag and the pattern v*"
+            },
+            {
+              "field": "Required reviewers",
+              "value": "off"
+            }
+          ]
+        },
+        {
+          "kind": "open",
+          "url": "https://github.com/leonx03/selfwind/settings/rules",
+          "fill": [
+            {
+              "field": "New ruleset",
+              "value": "New tag ruleset"
+            },
+            {
+              "field": "Ruleset name",
+              "value": "release tags"
+            },
+            {
+              "field": "Enforcement status",
+              "value": "Active"
+            },
+            {
+              "field": "Bypass list",
+              "value": "Repository admin"
+            },
+            {
+              "field": "Target tags",
+              "value": "Include by pattern v*"
+            },
+            {
+              "field": "Rules",
+              "value": "Restrict creations, Restrict updates and Restrict deletions"
+            }
+          ]
+        },
+        {
+          "kind": "open",
+          "url": "https://github.com/leonx03/selfwind/actions/workflows/publish.yml",
+          "fill": [
+            {
+              "field": "Run workflow, Use workflow from",
+              "value": "main"
+            },
+            {
+              "field": "version",
+              "value": "0.1.0"
+            },
+            {
+              "field": "Go on only when",
+              "value": "the job build is green and the jobs pypi and npm are skipped"
+            }
+          ]
+        },
+        {
+          "kind": "run",
+          "command": [
+            "git",
+            "fetch",
+            "origin",
+            "main"
+          ]
+        },
+        {
+          "kind": "run",
+          "command": [
+            "git",
+            "tag",
+            "v0.1.0",
+            "origin/main"
+          ]
+        },
+        {
+          "kind": "run",
+          "command": [
+            "git",
+            "push",
+            "origin",
+            "v0.1.0"
+          ],
+          "destructive": true
+        }
+      ]
+    }
+  }
+]

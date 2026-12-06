@@ -1,0 +1,40 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0064-bug-when-main-is-red-heal-reverts-the stopped: 1 test failed: plans record: every criterion whose line is gone is named under Replaced at the end of its plan, with a plan that owns the file (assertion…",
+    "recommendation": "Fix the failing test on the plan's branch, then run the suite again.",
+    "answer": "Fix the failing test on the plan's branch, then run the suite again.",
+    "asked_at": 1796398874960,
+    "answered_at": 1796479007153,
+    "stop": {
+      "kind": "suite-red",
+      "summary": "1 test failed: plans record: every criterion whose line is gone is named under Replaced at the end of its plan, with a plan that owns the file (assertion…",
+      "tests": [
+        {
+          "name": "plans record: every criterion whose line is gone is named under Replaced at the end of its plan, with a plan that owns the file",
+          "error": "AssertionError [ERR_ASSERTION]: 0001-the-loop.md: heal-revert is replaced by 0064, whose file is not there",
+          "where": "test/plans-record.test.ts:34"
+        }
+      ]
+    }
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0064-bug-when-main-is-red-heal-reverts-the stopped: 1 test failed: plans record: every criterion whose line is gone is named under Replaced at the end of its plan, with a plan that owns the file (assertion…",
+    "recommendation": "Fix the failing test on the plan's branch, then run the suite again.",
+    "answer": null,
+    "asked_at": 1796494435730,
+    "answered_at": null,
+    "stop": {
+      "kind": "suite-red",
+      "summary": "1 test failed: plans record: every criterion whose line is gone is named under Replaced at the end of its plan, with a plan that owns the file (assertion…",
+      "tests": [
+        {
+          "name": "plans record: every criterion whose line is gone is named under Replaced at the end of its plan, with a plan that owns the file",
+          "error": "AssertionError [ERR_ASSERTION]: 0001-the-loop.md: heal-revert is replaced by 0064, whose file is not there",
+          "where": "test/plans-record.test.ts:34"
+        }
+      ]
+    }
+  }
+]

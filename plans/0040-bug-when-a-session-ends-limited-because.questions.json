@@ -1,0 +1,27 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0040-bug-when-a-session-ends-limited-because stopped: reverted 0040-bug-when-a-session-ends-limited-because 6144dd0 on main, pushed",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Suite is green at 6144dd0 on a rerun (1097 tests, 0 fail); the red after the merge was a flaky test (#82). Build it again.",
+    "asked_at": 1796299089586,
+    "answered_at": 1796301764488
+  },
+  {
+    "id": "ship-merge",
+    "question": "Plan 0040-bug-when-a-session-ends-limited-because was shipped before and its branch is not in main. Merge it again?",
+    "recommendation": "Yes, if the revert was understood and the suite is green on this branch.",
+    "answer": "Yes, if the revert was understood and the suite is green on this branch.",
+    "asked_at": 1796310547949,
+    "answered_at": 1796313788742,
+    "used_at": 1796317312161
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0040-bug-when-a-session-ends-limited-because stopped: s) ✔ starter runs: the starter runs Selfwind with its arguments and gives its exit code (509.2099ms) ✔ no node: with no node on the PATH the starter prints one line and exits 1 (76.7716ms) ✔ ctrl c: when Ctrl+C reaches the starter it goes on waiting for Selfwind and gives its exit code (80.1277ms) ✔",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "asked_at": 1796314513738,
+    "answered_at": 1796315002448
+  }
+]

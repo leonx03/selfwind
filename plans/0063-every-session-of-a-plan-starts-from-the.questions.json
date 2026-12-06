@@ -1,0 +1,36 @@
+[
+  {
+    "id": "park-c1",
+    "question": "Tasks t3 failed at the top of the ladder after a re-plan. Should the goal, the plan or the proof change?",
+    "recommendation": "Re-plan t3 with smaller slices, or correct the criterion if the proof is wrong.",
+    "answer": "Re-plan t3 with smaller slices, or correct the criterion if the proof is wrong.",
+    "asked_at": 1796396934191,
+    "answered_at": 1796479009215,
+    "used_at": 1796485891731
+  },
+  {
+    "id": "park-c1-2",
+    "question": "Tasks t1, t2, t3a, t3b failed at the top of the ladder after a re-plan. Should the goal, the plan or the proof change?",
+    "recommendation": "Re-plan t1, t2, t3a, t3b with smaller slices, or correct the criterion if the proof is wrong.",
+    "answer": "The code can stay: proof and review pass, only the use step fails. The use command of c1 and c2 is node bin/selfwind.ts with no command, which prints the usage and exits 2 on every run, so no rebuild can make it pass. Give each checkpoint a use command that runs one real selfwind command through bin/selfwind.ts, in a temp folder with a home of its own, and that exits 0 when the checkpoint works and non-zero when it does not; for c1, for example, a node -e script that makes a temp repo whose plan branch is behind main, runs the real entry point on it and checks that main was merged in. Run the command once on the plan branch before you hand in the plan. Change no task code.",
+    "asked_at": 1796485891732,
+    "answered_at": 1796485906665,
+    "used_at": 1796517897304
+  },
+  {
+    "id": "quarantine",
+    "question": "Quarantine: the owner took plan 0063 out of the line by hand on 2026-12-05 so the other plans can run. The re-plan of c1 filled in the find of the c2 criteria carry-main-park and carry-shipped-branch, but those lines are not in src/cmd/start.ts until t4 builds them in c2, so test/plans-record.test.ts fails and c1 cannot pass. Answer when the cause has been looked into.",
+    "recommendation": "Clear find and replace of carry-main-park and carry-shipped-branch until t4 builds them in c2. Change no task code.",
+    "answer": "Finished by hand outside the loop on 2026-12-05: main merged in, t4 built, 20 of 20 criteria proved, both checkpoints done, full suite green. Ship it.",
+    "asked_at": 1796492361351,
+    "answered_at": 1796514402209
+  },
+  {
+    "id": "quarantine-2",
+    "question": "Quarantine: the ship of plan 0063 failed the same way twice. The ship suite ran past its 600 s deadline at 01:44 and 01:54 (local time), both times still passing tests in test/run.test.ts when it was stopped, and the ship-fix builder then timed out at 1200 s twice. On main the suite took 396 to 590 s; plan 0063 merges main before every checkpoint, which makes each run test slower. Taken out of the line by hand on 2026-12-06 so the other plans can run. Answer when the suite fits its deadline.",
+    "recommendation": "Ship again: deadlines.suite is already 1200000 in selfwind.config.json in the main checkout (changed 2026-12-06 03:14, not committed), because test/run.test.ts alone takes 568 s on main and 602 s on this branch. Change no code.",
+    "answer": null,
+    "asked_at": 1796522041929,
+    "answered_at": null
+  }
+]

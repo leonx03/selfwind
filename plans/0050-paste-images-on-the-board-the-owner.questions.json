@@ -1,0 +1,10 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0050-paste-images-on-the-board-the-owner stopped: y point is the command selfwind (2.6557ms) ✔ wheel record: RECORD names every other file of the wheel with its sha256 and its size, and itself with neither (52.7852ms) ✔ wheel dates: Python reads every file of the wheel without a fault, each is deflated and each carries the date 1980-01-01 (95.0684m",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Fixed by hand: main merged into the branch, conflicts resolved, lead skill back to 80 lines, two image intake tests reply with a JSON direction. Full suite green. Ship it.",
+    "asked_at": 1796329771685,
+    "answered_at": 1796336368721
+  }
+]

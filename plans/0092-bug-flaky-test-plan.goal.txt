@@ -1,0 +1,8 @@
+Bug: flaky test plan time: the fake demo shipped leaves step lines for prove, use, suite and merge, and its session and step wall clocks add up to the wall clock of the plan within ten seconds. The ledger recorded it as flaky 2 times: red on one run of the suite and green on the next.
+Test: plan time: the fake demo shipped leaves step lines for prove, use, suite and merge, and its session and step wall clocks add up to the wall clock of the plan within ten seconds
+File: test/demo.test.ts
+Flaky lines:
+- 2026-12-05T19:35:52.516Z, ship, plan 0085-bug-selfwind-filed-flaky
+- 2026-12-05T22:48:00.020Z, ship, plan 0088-bug-plan-told-t1
+The fix: make the test wait on the event it needs instead of a fixed time or a race, or delete the test when it holds nothing the rest of the suite does not.
+Priority: high.

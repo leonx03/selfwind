@@ -7,5 +7,13 @@
     "asked_at": 1796403774364,
     "answered_at": 1796479009823,
     "used_at": 1796539824360
+  },
+  {
+    "id": "ship-merge",
+    "question": "Plan 0054-remove-repo-dropdown-new was shipped before and its branch is not in main. Merge it again?",
+    "recommendation": "Yes, if the revert was understood and the suite is green on this branch.",
+    "answer": null,
+    "asked_at": 1796547329437,
+    "answered_at": null
   }
 ]

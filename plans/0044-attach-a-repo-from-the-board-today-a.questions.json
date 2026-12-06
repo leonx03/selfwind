@@ -1,0 +1,18 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0044-attach-a-repo-from-the-board-today-a stopped: 5572ms) ✔ no node: with no node on the PATH the starter prints one line and exits 1 (80.4247ms) ✔ ctrl c: when Ctrl+C reaches the starter it goes on waiting for Selfwind and gives its exit code (91.7276ms) ✔ wheel command: without a folder, or with more than a folder and a version, it prints its usa",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "asked_at": 1796313831015,
+    "answered_at": 1796315006324
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0044-attach-a-repo-from-the-board-today-a stopped: failed 0044-attach-a-repo-from-the-board-today-a pull-request: GraphQL: Pull Request has merge conflicts (mergePullRequest)",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Fixed by hand: main (with 0047, 0048 and 0050) merged into the branch, conflicts resolved, the temp-dir cleanup of daemon-cmd tests retries longer on Windows. Full suite green: 1331 pass, 0 fail. Ship it.",
+    "asked_at": 1796317468320,
+    "answered_at": 1796340670203
+  }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "action-review-deadline-back",
+    "question": "Manual action review-deadline-back: After plan 0030 has shipped: set deadlines.review in selfwind.config.json of this clone back to 600000 and commit that on main. Only a human can do it: Runs cannot change selfwind.config.json, the config of the factory: it is a protected path, so only the owner edits it. Script it or do it yourself?",
+    "recommendation": "script it",
+    "answer": "script it",
+    "asked_at": 1796171456320,
+    "answered_at": 1796203390606,
+    "action": {
+      "id": "review-deadline-back",
+      "what": "After plan 0030 has shipped: set deadlines.review in selfwind.config.json of this clone back to 600000 and commit that on main.",
+      "why": "Runs cannot change selfwind.config.json, the config of the factory: it is a protected path, so only the owner edits it.",
+      "steps": [
+        {
+          "kind": "open",
+          "url": "https://github.com/leonx03/selfwind/blob/main/selfwind.config.json",
+          "fill": [
+            {
+              "field": "deadlines.review, in the file selfwind.config.json of your clone on main",
+              "value": "600000"
+            }
+          ]
+        },
+        {
+          "kind": "run",
+          "command": [
+            "git",
+            "commit",
+            "-m",
+            "config: deadlines.review back to 600000",
+            "--",
+            "selfwind.config.json"
+          ]
+        }
+      ]
+    }
+  }
+]

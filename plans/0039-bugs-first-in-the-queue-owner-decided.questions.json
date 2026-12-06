@@ -1,0 +1,18 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0039-bugs-first-in-the-queue-owner-decided stopped: ry the version of the repo (1009.5291ms) ✔ bad version: a version argument that is not three numbers with dots between them is refused before node is looked for, and no folder is made (841.8911ms) ℹ tests 1074 ℹ suites 0 ℹ pass 1070 ℹ fail 2 ℹ cancelled 0 ℹ skipped 2 ℹ todo 0 ℹ duration_ms 125668.54",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Two flaky tests, unrelated to the plan; the full suite is green on a rerun in the same work tree (1072 pass, 0 fail). Ship it.",
+    "asked_at": 1796293346295,
+    "answered_at": 1796294225966
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0039-bugs-first-in-the-queue-owner-decided stopped: d the repository of package.json, WHEEL says any Python 3, and the entry point is the command selfwind (2.252ms) ✔ wheel record: RECORD names every other file of the wheel with its sha256 and its size, and itself with neither (51.8652ms) ✔ wheel dates: Python reads every file of the wheel without a ",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Same flaky test (run abort, fixed 300 ms wait), unrelated to the plan. Ship it.",
+    "asked_at": 1796294354536,
+    "answered_at": 1796294607064
+  }
+]

@@ -1,0 +1,15 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0052-keep-line-breaks-idea stopped: Main is red after the merge: no ship to revert",
+    "recommendation": "Find why main went red and fix it, then carry the plan on.",
+    "answer": "Find why main went red and fix it, then carry the plan on.",
+    "asked_at": 1796376153035,
+    "answered_at": 1796376939245,
+    "stop": {
+      "kind": "revert",
+      "summary": "Main is red after the merge: no ship to revert",
+      "tests": []
+    }
+  }
+]

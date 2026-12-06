@@ -1,0 +1,27 @@
+[
+  {
+    "id": "park-c1",
+    "question": "Tasks t1 failed at the top of the ladder after a re-plan. Should the goal, the plan or the proof change?",
+    "recommendation": "Re-plan t1 with smaller slices, or correct the criterion if the proof is wrong.",
+    "answer": "Re-plan t1 with smaller slices, or correct the criterion if the proof is wrong.",
+    "asked_at": 1796446212478,
+    "answered_at": 1796479007474,
+    "used_at": 1796496886015
+  },
+  {
+    "id": "park-c1-2",
+    "question": "Tasks t1 failed at the top of the ladder after a re-plan. Should the goal, the plan or the proof change?",
+    "recommendation": "Re-plan t1 with smaller slices, or correct the criterion if the proof is wrong.",
+    "answer": "The review asks for three rules that t1's section describes but its rules list leaves out: a replacing plan that cannot be read, a replacing plan in which no task owns the criterion's mutation file, and a short id that matches no plan file or two. Give each a rule of its own and a test that fails when that check is removed. Run the checkpoint's use command once on the plan branch before you hand in the plan.",
+    "asked_at": 1796496886016,
+    "answered_at": 1796514402402
+  },
+  {
+    "id": "quarantine",
+    "question": "Quarantine: plan 0078 failed the same way three times on 2026-12-06 (03:05, 03:15 and 03:16 local time), and twice on 2026-12-05 at 19:33: the use step of c1 fails in 0 seconds whatever the build does. Its use command is npm test, and Selfwind starts a use command without a shell, so on Windows npm cannot start at all (spawn npm: ENOENT). Proof and review pass. c1 owns only test files, so src/usecheck.ts allows only the full suite as its use, and the suite needs 8 to 10 minutes against the 5 minute use deadline. Taken out of the line by hand so the other plans can run.",
+    "recommendation": "Merge c1 into c2, with t1 and t2 as one task because both own test/plans-record-check.ts, so the one checkpoint uses the demo script of c2, which starts; change no task code.",
+    "answer": null,
+    "asked_at": 1796523403719,
+    "answered_at": null
+  }
+]

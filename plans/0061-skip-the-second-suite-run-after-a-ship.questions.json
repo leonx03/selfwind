@@ -1,0 +1,21 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0061-skip-the-second-suite-run-after-a-ship stopped: 1 test failed: board attach entry: through the real daemon, a plain folder is refused, a fresh repo is checked and attached in one commit, its tab appears and…",
+    "recommendation": "Probably a file lock, not a fault in the plan: run the suite again.",
+    "answer": "Probably a file lock, not a fault in the plan: run the suite again.",
+    "asked_at": 1796381926992,
+    "answered_at": 1796383018158,
+    "stop": {
+      "kind": "suite-red",
+      "summary": "1 test failed: board attach entry: through the real daemon, a plain folder is refused, a fresh repo is checked and attached in one commit, its tab appears and…",
+      "tests": [
+        {
+          "name": "board attach entry: through the real daemon, a plain folder is refused, a fresh repo is checked and attached in one commit, its tab appears and the wake makes the daemon ship a plan in it",
+          "error": "Error: EPERM, Permission denied: \\\\?\\C:\\Users\\Admin\\AppData\\Local\\Temp\\selfwind-daemon-repo-cbwvBP…",
+          "where": "test/daemon-cmd.test.ts:129"
+        }
+      ]
+    }
+  }
+]

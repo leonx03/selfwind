@@ -1,0 +1,45 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0055-add-one-global-language stopped: 1 test failed: readme repos line: the repo list and its branch (assertion failed)",
+    "recommendation": "Fix the failing test on the plan's branch, then run the suite again.",
+    "answer": "Fix the failing test on the plan's branch, then run the suite again.",
+    "asked_at": 1796406366678,
+    "answered_at": 1796479008614,
+    "stop": {
+      "kind": "suite-red",
+      "summary": "1 test failed: readme repos line: the repo list and its branch (assertion failed)",
+      "tests": [
+        {
+          "name": "readme repos line: the repo list and its branch",
+          "error": "AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
+          "where": "test/readme.test.ts:82"
+        }
+      ]
+    }
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0055-add-one-global-language stopped: 2 tests failed: board quiet (assertion failed) and 1 more",
+    "recommendation": "Fix the failing test on the plan's branch, then run the suite again.",
+    "answer": null,
+    "asked_at": 1796550362100,
+    "answered_at": null,
+    "stop": {
+      "kind": "suite-red",
+      "summary": "2 tests failed: board quiet (assertion failed) and 1 more",
+      "tests": [
+        {
+          "name": "board quiet",
+          "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+          "where": "test/board.test.ts:667"
+        },
+        {
+          "name": "readme repos line: the repo list and its branch",
+          "error": "AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
+          "where": "test/readme.test.ts:82"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0047-question-cards-and-the-selected-plan stopped: &quot;checkpoint&quot;: &quot;c1&quot;, &quot;title&quot;: &quot;Task t1&quot;, &quot;owns&quot;: [ &quot;src/t1.js&quot;, &quot;test/t1.test.js&quot; ], &quot;waits&quot;: [], &quot;why&quot;: &quot;test&quot; } ]</code></pre><h4>Checkpoints</h4><pre><code>[ { &quot;id&quot;: &quot;c1&quot;, &quot;",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Fixed by hand: main (with 0048 and 0050) merged into the branch, conflicts resolved, stale title and card expectations updated. Full suite green: 1299 pass, 0 fail. Ship it.",
+    "asked_at": 1796322008577,
+    "answered_at": 1796339223636
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0047-question-cards-and-the-selected-plan stopped: 5482ms) ✔ starter runs: the starter runs Selfwind with its arguments and gives its exit code (566.8645ms) ✔ no node: with no node on the PATH the starter prints one line and exits 1 (66.0715ms) ✔ ctrl c: when Ctrl+C reaches the starter it goes on waiting for Selfwind and gives its exit code (85.0067",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "The suite on this branch is green, also in the clean environment (1299 pass, 0 fail, run twice by hand). Try the ship again.",
+    "asked_at": 1796339598861,
+    "answered_at": 1796339790934
+  }
+]

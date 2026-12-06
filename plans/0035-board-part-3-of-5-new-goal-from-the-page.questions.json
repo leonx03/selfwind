@@ -14,5 +14,14 @@
     "answer": "The revert took the goal file away; it is back in plans/ from the draft. Plan and build it again.",
     "asked_at": 1796286626601,
     "answered_at": 1796286655284
+  },
+  {
+    "id": "ship-merge",
+    "question": "Plan 0035-board-part-3-of-5-new-goal-from-the-page was shipped before and its branch is not in main. Merge it again?",
+    "recommendation": "Yes, if the revert was understood and the suite is green on this branch.",
+    "answer": "Yes, if the revert was understood and the suite is green on this branch.",
+    "asked_at": 1796289847447,
+    "answered_at": 1796290223436,
+    "used_at": 1796291885563
   }
 ]

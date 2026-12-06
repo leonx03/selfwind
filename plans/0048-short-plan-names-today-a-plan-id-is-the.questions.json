@@ -1,0 +1,18 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0048-short-plan-names-today-a-plan-id-is-the stopped: plan-names-today-a-plan-id-is-the/test/act-report.test.ts:145:3) at Test.runInAsyncScope (node:async_hooks:227:14) at Test.run (node:internal/test_runner/test:1382:25) at Test.processPendingSubtests (node:internal/test_runner/test:960:18) at Test.postRun (node:internal/test_runner/test:1522:19) at T",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "Fixed by hand: main and plan 0050 merged into the branch, conflicts resolved, act-report and start tests use the short plan names. Full suite green. Ship it.",
+    "asked_at": 1796323705171,
+    "answered_at": 1796337007235
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0048-short-plan-names-today-a-plan-id-is-the stopped: t, and without one they carry the version of the repo (1751.9149ms) ✔ bad version: a version argument that is not three numbers with dots between them is refused before node is looked for, and no folder is made (2236.3258ms) ℹ tests 1270 ℹ suites 0 ℹ pass 1266 ℹ fail 2 ℹ cancelled 0 ℹ skipped 2 ℹ to",
+    "recommendation": "Read the output of the run, fix the cause, and answer this question to carry the plan on.",
+    "answer": "The two red tests came from machine load (two other full suites ran at the same time). The suite on this branch is green when run alone: 1268 pass, 0 fail. Ship it again.",
+    "asked_at": 1796338032987,
+    "answered_at": 1796338275125
+  }
+]

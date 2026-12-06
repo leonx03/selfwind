@@ -1,0 +1,10 @@
+[
+  {
+    "id": "q1",
+    "question": "I can't write a test that fails on main because of this bug, so I can't produce a valid bug plan. 'plan time' fails when the work that no session or step line records (git calls, worktrees, review prep, commits, the health run) takes more than ten seconds. On a quiet machine it takes less; under the suite's load it took about 13 s (the 0091 ship runs logged summed 4431 ms against a plan of 17800 ms, then 4512 against 16343). That limit depends on machine load, so no test can make it red when we want. The fix is only in test/demo.test.ts, and the bug-plan check rejects a reproduce mutation in the test's own file. May I make this an ordinary plan (refile the goal without 'Bug: ') that drops the ten-second limit and keeps a check that holds under any load?",
+    "recommendation": "Yes. Keep the four step-line checks (prove and use for c1, suite and merge for the ship). Replace the ten-second check with this one: every step line starts at or after the plan's started_at and ends at or before the shipped line's at, so the step wall clocks never add up to more than the plan's wall clock. It still catches over-counting (the old mutation, wallMs 20000) and never depends on load. Ship 0091 again after this one lands.",
+    "answer": null,
+    "asked_at": 1796534346171,
+    "answered_at": null
+  }
+]

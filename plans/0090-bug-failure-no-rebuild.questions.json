@@ -1,0 +1,15 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0090-bug-failure-no-rebuild stopped: Preparing worktree (detached HEAD 93d1379) fatal: 'C:/src/selfwind/.selfwind/scratch/0090-bug-failure-no-rebuild-t3' already exists",
+    "recommendation": "Read the full log, fix the cause, then carry the plan on.",
+    "answer": null,
+    "asked_at": 1796527856100,
+    "answered_at": null,
+    "stop": {
+      "kind": "stopped",
+      "summary": "Preparing worktree (detached HEAD 93d1379) fatal: 'C:/src/selfwind/.selfwind/scratch/0090-bug-failure-no-rebuild-t3' already exists",
+      "tests": []
+    }
+  }
+]

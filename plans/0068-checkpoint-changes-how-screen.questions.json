@@ -1,0 +1,40 @@
+[
+  {
+    "id": "stopped",
+    "question": "Plan 0068-checkpoint-changes-how-screen stopped: 1 test failed: commands all: every command that selfwind lists is named in the file (assertion failed)",
+    "recommendation": "Fix the failing test on the plan's branch, then run the suite again.",
+    "answer": "Fix the failing test on the plan's branch, then run the suite again.",
+    "asked_at": 1796433973650,
+    "answered_at": 1796479008857,
+    "stop": {
+      "kind": "suite-red",
+      "summary": "1 test failed: commands all: every command that selfwind lists is named in the file (assertion failed)",
+      "tests": [
+        {
+          "name": "commands all: every command that selfwind lists is named in the file",
+          "error": "AssertionError [ERR_ASSERTION]: board",
+          "where": "test/commands-doc.test.ts:74"
+        }
+      ]
+    }
+  },
+  {
+    "id": "stopped-2",
+    "question": "Plan 0068-checkpoint-changes-how-screen stopped: 1 test failed: board quiet (assertion failed)",
+    "recommendation": "Fix the failing test on the plan's branch, then run the suite again.",
+    "answer": null,
+    "asked_at": 1796560355168,
+    "answered_at": null,
+    "stop": {
+      "kind": "suite-red",
+      "summary": "1 test failed: board quiet (assertion failed)",
+      "tests": [
+        {
+          "name": "board quiet",
+          "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+          "where": "test/board.test.ts:667"
+        }
+      ]
+    }
+  }
+]

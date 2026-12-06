@@ -1,0 +1,10 @@
+[
+  {
+    "id": "quarantine",
+    "question": "Quarantine: the ship of plan 0091 failed the same way again and again on 2026-12-06. Both ship suites (05:00 and 05:13 local time) failed on 'plan time' in test/demo.test.ts (summed 4431 ms against a plan of 17800 ms, then 4512 against 16343), the first also on 'board quiet'; four ship-fix rungs followed (haiku low ok, haiku high timeout, sonnet medium ok, sonnet high ok, then red again), and the line had been held since 05:00. 'plan time' is the flaky test that goal 0092-bug-flaky-test-plan is about. Taken out of the line by hand so the other plans can run.",
+    "recommendation": "Ship again once 0092-bug-flaky-test-plan has shipped; if plan time then still fails on this branch only, find what 0091 adds to the wall clock of the fake demo.",
+    "answer": null,
+    "asked_at": 1796534215383,
+    "answered_at": null
+  }
+]
