@@ -1,4 +1,6 @@
 import os from 'node:os';
+import { isAbsolute, relative, sep } from 'node:path';
+import { liveLine, liveSessions, streamDir } from '../stream.ts';
 import { statusOf } from '../status.ts';
 import { gather, overviewLines } from '../overview.ts';
 import { markOf, markText } from '../priority.ts';
@@ -34,6 +36,19 @@ export async function main(args: string[]): Promise<number> {
       for (const q of p.questions) {
         lines.push(`  ${q.id}: ${q.question}`);
         lines.push(`    recommendation: ${q.recommendation}`);
+      }
+    }
+    const here = process.cwd();
+    const running = liveSessions(streamDir()).filter((l) => {
+      const rel = relative(here, l.start.cwd);
+      return !rel.startsWith('..') && !isAbsolute(rel);
+    });
+    if (running.length > 0) {
+      lines.push('', 'running:');
+      for (const l of running) {
+        const rel = relative(here, l.start.cwd).split(sep).join('/');
+        const where = rel === '' ? '.' : rel;
+        lines.push(`  ${liveLine(l, Date.now(), where)}`);
       }
     }
     const touches = touchLines(read(ledgerFile(process.cwd())), Date.now());
