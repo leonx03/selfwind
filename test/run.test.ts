@@ -2155,6 +2155,14 @@ test('use before build: the use command runs once before the build of a checkpoi
   }
 });
 
+test('use before build: a failing run before the build logs its fingerprint', async () => {
+  const lines: string[] = [];
+  await withRepo({ [PLAN]: planFor({ cps: [{ id: 'c1', use: USE_FAILS }], tasks: [{ id: 't1', cp: 'c1' }] }) }, async (root) => {
+    await runPlan({ ...runOpts(root, fakeStart([], (c) => (c.role === 'lead' ? reply('no plan here') : normal(c))), ladderCfg(ONE_LEVEL)), log: (line: string) => { lines.push(line); } });
+  });
+  assert.ok(lines.some((l) => /^use before build c1: exit 1 [0-9a-f]{12}$/.test(l)), lines.join('\n'));
+});
+
 test('print lines: a failed use step line, both failed lines of a suite use run, and a failed prove step line carry their fingerprint, and an ok step line carries none', async () => {
   const print = /^exit 1 [0-9a-f]{12}$/;
   // A failed use step line of a use command that prints the same usage every run.
