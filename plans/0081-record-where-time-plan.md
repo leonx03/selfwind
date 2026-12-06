@@ -202,3 +202,7 @@ The reviewer checks these points:
 - The docs section matches the text in t1 word for word.
 
 The evidence of `c1` names the levels that ran. After the next small plans, the ledger shows how a plan's minutes split between model time, tool time and each step outside the sessions.
+
+## Replaced
+
+- run-step-lines, replaced by 0090-bug-failure-no-rebuild: The use step still writes one step line with its plan, checkpoint, start time, wall clock and outcome, and a failed one also carries its fingerprint, as use-print holds.

@@ -11,6 +11,7 @@ import { modelsOf, readConfig } from './config.ts';
 import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
+import { provePrint, usePrint } from './fingerprint.ts';
 import { flakyGoals } from './flakygoal.ts';
 import { budgetBrief, budgetQuestion, fixedAdvice, runSpend, spentBudget } from './budget.ts';
 import type { Spend } from './budget.ts';
@@ -192,6 +193,9 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   let reviewLevel = 0;
   // The output of the last use command that failed, which the lead of a re-plan reads.
   let lastUse = '';
+  // The use print of each checkpoint's run before its build, and the print of the last failure of each step of a checkpoint.
+  const useBefore = new Map<string, string>();
+  const lastFail = new Map<string, string>();
   let answerUsed = false;
   let currentCp = '';
 
@@ -318,15 +322,23 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   // The prove step: its wall clock covers the prove run and the rule check, and it writes its step line on every exit.
   const proveStep = async (deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     const at = now();
-    const last: { r: Run } = { r: { code: null, timedOut: false, ms: 0, output: '' } };
+    const last: { r: Run; print: string } = { r: { code: null, timedOut: false, ms: 0, output: '' }, print: '' };
     try {
       await proveChecks(deadlineMs, st, cp, last);
     } finally {
-      append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'prove', wall_ms: now() - at, outcome: proveOutcome(st.proof === 'passed', last.r) });
+      append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'prove', wall_ms: now() - at, outcome: proveOutcome(st.proof === 'passed', last.r), ...(st.proof === 'passed' || last.print === '' ? {} : { fingerprint: last.print }) });
     }
   };
 
-  const proveChecks = async (deadlineMs: number, st: State, cp: Checkpoint, last: { r: Run }): Promise<void> => {
+  const proveChecks = async (deadlineMs: number, st: State, cp: Checkpoint, last: { r: Run; print: string }): Promise<void> => {
+    // Keeps the print of a failed proof and sets the repeat evidence when the last failed proof of the checkpoint has the same print.
+    const failedPrint = (print: string): void => {
+      last.print = print;
+      const key = `${cp.id} prove`;
+      const prev = lastFail.get(key);
+      lastFail.set(key, print);
+      if (prev === print) st.repeat = `The proof of checkpoint ${cp.id} failed with the fingerprint of its last failure, ${print}.`;
+    };
     const plan = loadCurrent();
     const ids = new Set(plan.tasks.filter((t) => t.checkpoint === cp.id).map((t) => t.id));
     const count = plan.criteria.filter((c) => ids.has(c.task)).length;
@@ -345,6 +357,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         if (names !== '') addNote(task, `not proved: ${names}\n${r.output}`);
       }
       for (const m of misses) addNote(m.task, `rule not held: ${m.rule} (test "${m.test}"): ${m.reason}`);
+      failedPrint(provePrint(failed.map((c) => c.id), misses.map((m) => m.test), r.code, r.output));
       return;
     }
     if (failed.length === 0 && r.code === 0) { st.proof = 'passed'; return; }
@@ -353,6 +366,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       st.proof = 'failed';
       st.blamed = [];
       for (const task of ids) addNote(task, `the proof failed\n${r.output}`);
+      failedPrint(provePrint([], [], r.code, r.output));
       return;
     }
     st.proof = 'failed';
@@ -361,6 +375,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       const names = failed.filter((c) => c.task === task).map((c) => c.id).join(', ');
       addNote(task, `not proved: ${names}\n${r.output}`);
     }
+    failedPrint(provePrint(failed.map((c) => c.id), [], r.code, r.output));
   };
 
   // The commit a checkpoint's changes start from: the commit of the checkpoint before it, or else the fork point from the root's HEAD.
@@ -421,18 +436,22 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     for (const id of blamed) addNote(id, reasons.join('\n'));
   };
 
+  const suiteUse = (use: string[]): boolean => config.suite !== null && config.suite.length === use.length && config.suite.every((s, i) => s === use[i]);
+  // The fingerprint field of a failed step line; an ok step line carries none.
+  const printField = (r: Run): { fingerprint?: string } => (r.code === 0 ? {} : { fingerprint: usePrint(r) });
+
   const useStep = async (deadlineMs: number, st: State, cp: Checkpoint): Promise<void> => {
     const at = now();
     const r = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
-    append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - at, outcome: stepOutcome(r) });
+    append(ledger, { kind: 'step', at, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - at, outcome: stepOutcome(r), ...printField(r) });
     if (r.code === 0) { st.use = 'passed'; return; }
-    const isSuite = config.suite !== null && config.suite.length === cp.use.length && config.suite.every((s, i) => s === cp.use[i]);
+    const isSuite = suiteUse(cp.use);
     let output = r.output;
     if (isSuite) {
       // A red run is proof only when the same suite on the same work tree is red again.
       const againAt = now();
       const again = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: deadlineMs });
-      append(ledger, { kind: 'step', at: againAt, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - againAt, outcome: stepOutcome(again) });
+      append(ledger, { kind: 'step', at: againAt, plan: planId, checkpoint: cp.id, step: 'use', wall_ms: now() - againAt, outcome: stepOutcome(again), ...printField(again) });
       if (again.code === 0) {
         const names = failingTests(r.output).join('; ');
         log(`${cp.id} use flaky: ${names}`);
@@ -444,6 +463,15 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       output = `${r.output}\n${again.output}`;
     }
     st.use = 'failed';
+    const print = usePrint(r);
+    const key = `${cp.id} use`;
+    const last = lastFail.get(key);
+    lastFail.set(key, print);
+    if (useBefore.get(cp.id) === print) {
+      st.repeat = `The use command of checkpoint ${cp.id} failed after the build with the fingerprint of its run before the build, ${print}: the build did not change what it does.`;
+    } else if (last === print) {
+      st.repeat = `The use step of checkpoint ${cp.id} failed with the fingerprint of its last failure, ${print}.`;
+    }
     lastUse = output;
     st.blamed = [];
     for (const t of loadCurrent().tasks.filter((x) => x.checkpoint === cp.id)) {
@@ -495,6 +523,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     st.review = 'todo';
     st.use = 'todo';
     st.blamed = [];
+    st.repeat = undefined;
   };
 
   // Returns 'restart' when the plan was replaced, or nothing when no level gave an accepted plan.
@@ -517,7 +546,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
         const [model, effort] = leads[picked.level];
         const at = now();
         const r = await start({
-          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use, advice)}`,
+          prompt: `${skillBody('lead')}\n\n${replanBrief(text, cp.id, noteText, answered, replies, use, advice, st.repeat)}`,
           cwd: work, model, effort, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
           deadlineMs: config.deadlines.review,
           read: attachmentsRead(root, planId),
@@ -600,6 +629,13 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       markWaiting();
       if (outcome === 'restart') continue;
       addReplyNotes(waiting);
+    }
+    // The use command runs once before the build, so that a failure the build does not change is known (a suite runs its own check).
+    if (!suiteUse(cp.use)) {
+      const before = await runProcess(cp.use, { cwd: work, env: cleanEnv(process.env), timeoutMs: config.deadlines.use });
+      const print = before.code === 0 ? '' : usePrint(before);
+      useBefore.set(cp.id, print);
+      log(`use before build ${cp.id}: ${print === '' ? 'ok' : print}`);
     }
     let step: Step = 'continue';
     while (step === 'continue') {

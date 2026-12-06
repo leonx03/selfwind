@@ -8,7 +8,7 @@ const CHECKPOINT_ID = /^[a-z0-9][a-z0-9.-]*$/;
 export function replanBrief(
   planText: string, checkpointId: string, notes: string,
   answered?: { question: string; answer: string }, replies: { text: string; at: number }[] = [],
-  use?: string, advice?: string,
+  use?: string, advice?: string, repeat?: string,
 ): string {
   if (!CHECKPOINT_ID.test(checkpointId)) throw new Error(`invalid checkpoint id ${checkpointId}`);
   const parts = [
@@ -17,6 +17,7 @@ export function replanBrief(
     `## What failed\n\n${fence(notes)}`,
   ];
   if (use !== undefined) parts.push(`## The use command's output\n\n${fence(use)}`);
+  if (repeat !== undefined) parts.push(`## What repeated\n\n${fence(repeat)}`);
   const said = answered === undefined ? '' : `Question: ${answered.question}\nAnswer: ${answered.answer}`;
   if (answered !== undefined) parts.push(`## The owner's answer\n\n${fence(said)}`);
   if (replies.length > 0) {
@@ -27,6 +28,8 @@ export function replanBrief(
     parts.push(`The owner answered the question that parked checkpoint ${checkpointId}. Reply with the whole corrected plan file.`);
   } else if (replies.length > 0) {
     parts.push(`The owner added replies to this plan before checkpoint ${checkpointId} starts. Change what they ask for in the open checkpoints, and reply with the whole corrected plan file.`);
+  } else if (repeat !== undefined) {
+    parts.push(`Checkpoint ${checkpointId} failed in a way that a rebuild does not change; what repeated stands above. Change the plan, not only the code: correct the use command, a criterion, or which task owns the file that must change, and reply with the whole corrected plan file.`);
   } else if (advice !== undefined) {
     parts.push(`Checkpoint ${checkpointId} failed at the top of the ladder again after a re-plan. This is the last re-plan before the owner is asked. ${advice} Reply with the whole corrected plan file.`);
   } else if (use !== undefined) {

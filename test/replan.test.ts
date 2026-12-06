@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fence } from '../src/brief.ts';
 import { acceptReplan, replanBrief } from '../src/replan.ts';
 
 const baseTasks = [
@@ -240,4 +241,15 @@ test('advice brief: with advice the last line says the checkpoint failed at the 
   const withUse = replanBrief(plan, 'c2', 'Notes.', undefined, [], 'use-out', advice);
   assert.ok(withUse.includes("\n\n## The use command's output\n\n"));
   assert.ok(withUse.endsWith(`\n\n${last}\n`));
+});
+
+test('re-plan brief repeat: the brief holds what repeated in a fence under its heading and ends with the line for a failure that a rebuild does not change', () => {
+  const plan = '# Plan';
+  const line = 'Checkpoint c1 failed in a way that a rebuild does not change; what repeated stands above. Change the plan, not only the code: correct the use command, a criterion, or which task owns the file that must change, and reply with the whole corrected plan file.';
+  const brief = replanBrief(plan, 'c1', 'notes', undefined, [], undefined, undefined, 'IT REPEATED');
+  // The fence marker is random, so the section is matched by its heading, its fence and the text inside.
+  assert.match(brief, /## What repeated\n\n[\s\S]*BEGIN DATA [0-9a-f]+\nIT REPEATED\nEND DATA [0-9a-f]+/);
+  assert.ok(brief.endsWith(`\n\n${line}\n`));
+  const withAdvice = replanBrief(plan, 'c1', 'notes', undefined, [], undefined, 'ADVICE', 'IT REPEATED');
+  assert.ok(withAdvice.endsWith(`\n\n${line}\n`));
 });

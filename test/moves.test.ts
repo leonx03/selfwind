@@ -341,3 +341,21 @@ test('builder list: the last level of the builder list is the top, whatever the 
   // One builder level and two reviewer levels: level 0 is the top.
   assert.deepEqual(nextMove(failed(0), 0, { ...cfg, builder: ['only'] }), { kind: 're-plan', tasks: ['a'] });
 });
+
+test('repeat re-plan: a failure that repeated re-plans at the first level with no or one re-plan before it, where the same failure without it steps up', () => {
+  const two = { ...cfg, builder: ['cheap', 'top'] };
+  const failed = (over: Partial<State>): State => withTasks([{ id: 't1', waits: [], level: 0, phase: 'promoted' }], { proof: 'failed', ...over });
+  assert.deepEqual(nextMove(failed({ repeat: 'X', replans: 0 }), 0, two), { kind: 're-plan', tasks: ['t1'] });
+  assert.deepEqual(nextMove(failed({ repeat: 'X', replans: 1 }), 0, two), { kind: 're-plan', tasks: ['t1'] });
+  assert.deepEqual(nextMove(failed({ replans: 0 }), 0, two), { kind: 'step-up', tasks: [{ id: 't1', level: 1 }] });
+});
+
+test('repeat park: a failure that repeated after two re-plans parks with a question that holds what repeated', () => {
+  const two = { ...cfg, builder: ['cheap', 'top'] };
+  const s = withTasks([{ id: 't1', waits: [], level: 0, phase: 'promoted' }], { proof: 'failed', replans: 2, repeat: 'X' });
+  const move = nextMove(s, 0, two);
+  assert.equal(move.kind, 'park');
+  if (move.kind !== 'park') return;
+  assert.ok(move.question.includes('X'));
+  assert.ok(move.question.includes('after 2 re-plans'));
+});

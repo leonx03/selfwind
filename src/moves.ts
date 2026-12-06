@@ -1,7 +1,7 @@
 export type Phase = 'todo' | 'built' | 'promoted' | 'failed';
 export type Step = 'todo' | 'passed' | 'failed';
 export interface TaskState { id: string; waits: string[]; level: number; phase: Phase }
-export interface State { tasks: TaskState[]; proof: Step; review: Step; use: Step; blamed: string[]; replans: number; seatsFreeAt: number | null }
+export interface State { tasks: TaskState[]; proof: Step; review: Step; use: Step; blamed: string[]; replans: number; seatsFreeAt: number | null; repeat?: string }
 export interface MoveCfg { builder: readonly unknown[]; reviewer: readonly unknown[]; deadlines: { build: number; test: number; review: number; use: number } }
 export type Move =
   | { kind: 'start-tasks'; tasks: { id: string; level: number }[]; deadlineMs: number }
@@ -37,6 +37,15 @@ export function nextMove(state: State, now: number, cfg: MoveCfg): Move {
 
   if (failing.length > 0) {
     const ids = failing.map((t) => t.id);
+    if (state.repeat !== undefined) {
+      if (state.replans < 2) return { kind: 're-plan', tasks: ids };
+      return {
+        kind: 'park',
+        tasks: ids,
+        question: `Tasks ${ids.join(', ')} failed the same way again after ${state.replans} re-plans: ${state.repeat} Should the goal, the plan or the proof change?`,
+        recommendation: `Change what failed the same way (the use command, a criterion, or which task owns the file that must change) so that a rebuild can fix it, and answer with that change.`,
+      };
+    }
     if (state.use === 'failed' && state.replans === 0) return { kind: 're-plan', tasks: ids };
     if (failing.some((t) => t.level >= top)) {
       if (state.replans === 0) return { kind: 're-plan', tasks: ids };
