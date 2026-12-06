@@ -355,3 +355,20 @@ test('turns refused: a session line whose turns are no number of 0 or more is no
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('fingerprint ledger: a step line and a review line keep a fingerprint string, and a line whose fingerprint is not a string is refused', () => {
+  const root = fixture();
+  try {
+    const file = join(root, '.selfwind', 'ledger.jsonl');
+    const step: Step = { kind: 'step', at: 1, plan: '0001', checkpoint: 'c1', step: 'use', wall_ms: 5, outcome: 'failed', fingerprint: 'exit 1 abc' };
+    const review: Entry = { kind: 'review', at: 2, plan: '0001', checkpoint: 'c1', reasons: 'x', fingerprint: 'exit 1 abc' };
+    append(file, step);
+    append(file, review);
+    assert.deepEqual(read(file), [step, review]);
+    assert.equal(valid({ ...step, fingerprint: 3 }), false);
+    assert.equal(valid({ ...review, fingerprint: 3 }), false);
+    assert.equal(valid({ kind: 'step', at: 1, plan: '0001', checkpoint: 'c1', step: 'use', wall_ms: 5, outcome: 'failed' }), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

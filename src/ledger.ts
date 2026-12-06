@@ -49,6 +49,7 @@ export interface ReviewFailed {
   plan: string;
   checkpoint: string;
   reasons: string;
+  fingerprint?: string;
 }
 
 export interface Released {
@@ -100,7 +101,7 @@ export interface Unused { kind: 'unused'; at: number; name: string; goal: string
 export interface RouteLine { kind: 'route'; at: number; plan: string; route: 'short' | 'normal' | 'short to normal'; tasks: number }
 
 // One step outside the sessions: its plan, its checkpoint (empty for the suite and the merge of a ship), its start time and wall clock, and its outcome.
-export interface Step { kind: 'step'; at: number; plan: string; checkpoint: string; step: 'prove' | 'use' | 'suite' | 'merge' | 'heal'; wall_ms: number; outcome: 'ok' | 'failed' | 'timeout' }
+export interface Step { kind: 'step'; at: number; plan: string; checkpoint: string; step: 'prove' | 'use' | 'suite' | 'merge' | 'heal'; wall_ms: number; outcome: 'ok' | 'failed' | 'timeout'; fingerprint?: string }
 
 // One regrade of a checkpoint passed on the short route: the pair that passed it, the pair that graded it again, the verdict and the reasons.
 export interface Regrade { kind: 'regrade'; at: number; plan: string; checkpoint: string; passed_by: string; graded_by: string; verdict: 'pass' | 'fail'; reasons: string }
@@ -197,6 +198,8 @@ export function valid(value: unknown): value is Entry {
   const kind = rec.kind;
   if (kind === 'learn') return fieldsHold(rec, SCHEMA.learn) && typeof rec.verdict === 'string' && LEARN_VERDICTS.includes(rec.verdict);
   if (kind === 'route') return fieldsHold(rec, SCHEMA.route) && typeof rec.route === 'string' && ROUTES.includes(rec.route);
+  // A step or review line may hold the fingerprint of its failure. When it does, the fingerprint is a string.
+  if ((kind === 'step' || kind === 'review') && rec.fingerprint !== undefined && typeof rec.fingerprint !== 'string') return false;
   if (kind === 'step') return fieldsHold(rec, SCHEMA.step) && STEPS.includes(rec.step as string) && STEP_OUTCOMES.includes(rec.outcome as string);
   if (kind === 'regrade') return fieldsHold(rec, SCHEMA.regrade) && (rec.verdict === 'pass' || rec.verdict === 'fail');
   if (kind === 'short-stop') return fieldsHold(rec, SCHEMA['short-stop']);
