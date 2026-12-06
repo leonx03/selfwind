@@ -9,6 +9,7 @@ import type { Role, SessionResult } from '../src/adapters/claude-code.ts';
 import { defaults } from '../src/config.ts';
 import type { Config } from '../src/config.ts';
 import { append, ledgerFile, read } from '../src/ledger.ts';
+import type { Entry } from '../src/ledger.ts';
 import type { ReviewFailed } from '../src/ledger.ts';
 import { loadPlan } from '../src/plan.ts';
 import { pinsSection, runPlan, skillBody } from '../src/run.ts';
@@ -1962,5 +1963,66 @@ test('budget before commit: a budget spent before the commit move parks the chec
     assert.equal(r.checkpoint, 'c1');
     assert.match(r.question, /time budget/);
     assert.equal(lines.some((l) => l.startsWith('c1 commit')), false);
+  });
+});
+
+// A builder that always fails, and a lead whose reply the test sets.
+function failingWithLead(lead: (c: Call) => SessionResult): (c: Call) => SessionResult {
+  return (c) => (c.role === 'lead' ? lead(c) : reply('boom', { ok: false }));
+}
+
+test('budget lead: at a budget park one lead writes the recommendation from the question and the failed steps', async () => {
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const leadText = 'Split t1\ninto   two\ttasks.\n\n' + FENCE + 'principles\n[{"name":"prove-it-works","change":"x"}]\n' + FENCE;
+    const r = await runPlan(runOpts(root, fakeStart(calls, failingWithLead(() => reply(leadText))), { ...ladderCfg(TWO_LEVELS), budget_tokens: 36 }));
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.equal(r.recommendation, 'Split t1 into two tasks.');
+    const leads = calls.filter((c) => c.role === 'lead');
+    assert.equal(leads.length, 1);
+    assert.match(leads[0].prompt, /# Budget brief/);
+    assert.match(leads[0].prompt, /c1 build t1 2 times/);
+    assert.equal(leads[0].prompt.startsWith(skillBody('lead')), false);
+  });
+});
+
+test('budget lead fails: a lead that fails, is limited or replies empty leaves the fixed recommendation and is not started again', async () => {
+  const leads: SessionResult[] = [reply('', { ok: false }), reply('', { limited: true }), reply('   ')];
+  for (const lead of leads) {
+    await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+      const calls: Call[] = [];
+      const r = await runPlan(runOpts(root, fakeStart(calls, failingWithLead(() => lead)), { ...ladderCfg(TWO_LEVELS), budget_tokens: 36 }));
+      assert.equal(r.state, 'parked');
+      if (r.state !== 'parked') return;
+      assert.equal(calls.filter((c) => c.role === 'lead').length, 1);
+      assert.equal(
+        r.recommendation,
+        'Re-plan checkpoint c1 so that these steps pass: c1 build t1 2 times. Or split the goal into smaller plans.',
+      );
+    });
+  }
+});
+
+test('budget lead no seat: with no free seat the park starts no lead and does not wait', async () => {
+  let sleeps = 0;
+  await withRepo({ [PLAN]: planFor(ONE_CP) }, async (root) => {
+    const calls: Call[] = [];
+    const start = fakeStart(calls, (c) => {
+      if (c.role === 'builder') {
+        append(ledgerFile(root), { kind: 'limit', at: Date.now(), seat: 'a', until: Date.now() + 3600000 } as Entry);
+        return reply('boom', { ok: false });
+      }
+      return reply('should not run');
+    });
+    const r = await runPlan({
+      ...runOpts(root, start, { ...ladderCfg(ONE_LEVEL), budget_tokens: 18 }),
+      sleep: async () => { sleeps += 1; },
+    });
+    assert.equal(r.state, 'parked');
+    if (r.state !== 'parked') return;
+    assert.equal(calls.filter((c) => c.role === 'lead').length, 0);
+    assert.equal(sleeps, 0);
+    assert.match(r.recommendation, /^Re-plan checkpoint c1 so that these steps pass:/);
   });
 });

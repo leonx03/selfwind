@@ -1,3 +1,4 @@
+import { fence } from './brief.ts';
 import type { Entry } from './ledger.ts';
 
 // What one run of a plan has spent since its start: the time less the seat waits, the tokens of its sessions,
@@ -78,4 +79,26 @@ export function fixedAdvice(checkpoint: string, spend: Spend): string {
     return `Re-plan checkpoint ${checkpoint} so that these steps pass: ${failedText(spend)}. Or split the goal into smaller plans.`;
   }
   return 'No step failed, so the work is larger than the budget: split the goal into smaller plans, or raise budget_ms or budget_tokens in selfwind.config.json.';
+}
+
+// The brief of the lead session that writes the recommendation of a budget park: the plan, the park question and the notes, each fenced as data.
+export function budgetBrief(planText: string, question: string, notes: string, checkpoint: string): string {
+  return [
+    '# Budget brief',
+    '',
+    '## Plan',
+    '',
+    fence(planText),
+    '',
+    '## The park question',
+    '',
+    fence(question),
+    '',
+    '## What failed',
+    '',
+    fence(notes),
+    '',
+    `The run of this plan used its budget and parks at checkpoint ${checkpoint}. The owner reads the question above with your recommendation and can follow it with one click: their answer is then your recommendation, and a lead re-plans checkpoint ${checkpoint} with it. Write that recommendation from the failed steps and what failed: what to change so that the plan ships, in at most three sentences. Reply with the recommendation only: no plan, no code, no questions.`,
+    '',
+  ].join('\n');
 }

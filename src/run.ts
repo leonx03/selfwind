@@ -12,13 +12,13 @@ import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
 import { flakyGoals } from './flakygoal.ts';
-import { budgetQuestion, fixedAdvice, runSpend, spentBudget } from './budget.ts';
+import { budgetBrief, budgetQuestion, fixedAdvice, runSpend, spentBudget } from './budget.ts';
 import type { Spend } from './budget.ts';
 import { append, ledgerFile, modelTime, proveOutcome, read, regradeTally, stepOutcome, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
-import { appendPrinciples, principlesIndex } from './principles.ts';
+import { appendPrinciples, principlesIndex, withoutPrinciples } from './principles.ts';
 import { safePath } from './paths.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import type { Checkpoint, Plan } from './plan.ts';
@@ -195,6 +195,9 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   let answerUsed = false;
   let currentCp = '';
 
+  // The notes of every task as the text a lead reads.
+  const notesText = (): string => [...notes.entries()].map(([id, note]) => `${id}:\n${note}`).join('\n\n');
+
   // Drops the scratch of every task still in flight, when a plan is accepted or the run parks.
   const dropAllScratch = (): void => {
     for (const sc of scratch.values()) dropScratch(root, sc.dir);
@@ -202,12 +205,28 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     replies.clear();
   };
 
-  // The park of a run past its budget: the question names the budget and the fixed recommendation names the failed steps.
-  const budgetPark = async (cp: Checkpoint, taskIds: string[], spend: Spend, which: 'time' | 'token'): Promise<RunResult> => ({
-    state: 'parked', checkpoint: cp.id, tasks: taskIds,
-    question: budgetQuestion(planId, cp.id, spend, config, which),
-    recommendation: fixedAdvice(cp.id, spend),
-  });
+  // One lead session writes the recommendation from the evidence; when it does not, or no seat is free, the fixed text stands.
+  const budgetPark = async (cp: Checkpoint, taskIds: string[], spend: Spend, which: 'time' | 'token'): Promise<RunResult> => {
+    const question = budgetQuestion(planId, cp.id, spend, config, which);
+    const fixed = fixedAdvice(cp.id, spend);
+    const park = (recommendation: string): RunResult => ({ state: 'parked', checkpoint: cp.id, tasks: taskIds, question, recommendation });
+    const picked = pick(leads, 0);
+    if (!('seat' in picked)) return park(fixed);
+    const [lm, le] = leads[picked.level];
+    const at = now();
+    const r = await start({
+      prompt: budgetBrief(planText(), question, notesText(), cp.id),
+      cwd: work, model: lm, effort: le, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
+      deadlineMs: config.deadlines.review, read: attachmentsRead(root, planId),
+    });
+    pending = [];
+    record(cp.id, '', 'lead', picked.seat, lm, le, at, r);
+    if (outcomeOf(r) === 'ok') {
+      const text = withoutPrinciples(r.text).replace(/\s+/g, ' ').trim();
+      if (text !== '') return park(text);
+    }
+    return park(fixed);
+  };
 
   const startTasks = async (move: Extract<Move, { kind: 'start-tasks' }>, st: State): Promise<void> => {
     st.seatsFreeAt = null;
@@ -486,7 +505,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
     const text = planText();
-    const noteText = [...notes.entries()].map(([id, note]) => `${id}:\n${note}`).join('\n\n');
+    const noteText = notesText();
     const top = leads.length - 1;
     for (let level = 0; level <= top; level++) {
       for (;;) {

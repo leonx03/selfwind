@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { budgetQuestion, failedText, fixedAdvice, runSpend, spentBudget } from '../src/budget.ts';
+import { budgetBrief, budgetQuestion, failedText, fixedAdvice, runSpend, spentBudget } from '../src/budget.ts';
 import type { Spend } from '../src/budget.ts';
 import type { Entry } from '../src/ledger.ts';
 
@@ -71,4 +71,19 @@ test('budget order: spentBudget names time when both budgets are spent, token wh
   assert.equal(spentBudget({ ...EMPTY, ms: 100, tokens: 10 }, LIMITS), 'time');
   assert.equal(spentBudget({ ...EMPTY, ms: 99, tokens: 10 }, LIMITS), 'token');
   assert.equal(spentBudget({ ...EMPTY, ms: 99, tokens: 9 }, LIMITS), null);
+});
+
+test('budget brief: the brief holds the plan, the park question and the notes each fenced as data and names the checkpoint', () => {
+  const text = budgetBrief('PLAN TEXT', 'THE QUESTION', 't1:\nTHE NOTE', 'c7');
+  assert.ok(text.startsWith('# Budget brief\n\n'));
+  assert.ok(text.endsWith('\n') && !text.endsWith('\n\n'));
+  // fence() draws a random marker per block, so each block is matched by its shape: the BEGIN and END DATA lines around the text.
+  const block = (body: string): string => '[\\s\\S]*?BEGIN DATA \\w+\\n' + body + '\\nEND DATA \\w+';
+  const pattern = new RegExp(
+    '## Plan\n\n' + block('PLAN TEXT') + '\n\n## The park question\n\n' + block('THE QUESTION')
+      + '\n\n## What failed\n\n' + block('t1:\nTHE NOTE'),
+  );
+  assert.match(text, pattern);
+  assert.match(text, /parks at checkpoint c7/);
+  assert.match(text, /re-plans checkpoint c7/);
 });
