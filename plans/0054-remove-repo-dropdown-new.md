@@ -53,7 +53,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 
 ```json
 [
-  {"id":"c1","title":"The New goal form has no repo dropdown and sends each goal to the open tab's repo","delivers":"The New goal form shows only the hint, the idea field and the buttons. A goal sent from a repo tab lands as an intake for that repo, and a goal sent from All repos lands as an intake for the first listed repo.","use":["node","bin/selfwind.ts","version"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The New goal form has no repo dropdown and sends each goal to the open tab's repo","delivers":"The New goal form shows only the hint, the idea field and the buttons. A goal sent from a repo tab lands as an intake for that repo, and a goal sent from All repos lands as an intake for the first listed repo.","use":["node","bin/selfwind.ts","version"],"status":"done","commit":"604dc4c8594188f4f604217a12158e1e8de28582","evidence":"2026-12-06T06:50:23.305Z: 5 of 5 criteria proved. Tokens 5597754, wall clock 139340 s, human touches 1. Levels: t1 haiku/high, reviewer sonnet/medium."}
 ]
 ```
 
