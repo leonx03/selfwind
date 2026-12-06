@@ -64,7 +64,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 
 ```json
 [
-  {"id":"c1","title":"The New goal form has no repo dropdown and sends each goal to the open tab's repo","delivers":"The New goal form shows only the hint, the idea field and the buttons. A goal sent from a repo tab lands as an intake for that repo, and a goal sent from All repos lands as an intake for the first listed repo. npm test passes.","use":["node","--test","--test-name-pattern","board goal repo","test/board.test.ts"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The New goal form has no repo dropdown and sends each goal to the open tab's repo","delivers":"The New goal form shows only the hint, the idea field and the buttons. A goal sent from a repo tab lands as an intake for that repo, and a goal sent from All repos lands as an intake for the first listed repo. npm test passes.","use":["node","--test","--test-name-pattern","board goal repo","test/board.test.ts"],"status":"open","commit":null,"evidence":"2026-12-06T07:39:43.076Z: reverted 1ffed30: the suite is red twice on main, output in .selfwind/heal-1ffed30.log: d it refuses a version of package.json that pip does not take and a PC without node (2186.4569ms) ✔ given version: with a version as its last argument the wheel, its METADATA and the JavaScript in it carry that version and the sta"}
 ]
 ```
 
