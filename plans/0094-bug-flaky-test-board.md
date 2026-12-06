@@ -86,7 +86,7 @@ Decisions:
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"boardData gives the worker's line after a 700 ms stall of the process when its caller waits longer than the board's own 500 ms bound.","test":["node","--test","--test-name-pattern","board quiet","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make the worker knock use BOARD_KNOCK_MS again instead of the caller's knockMs.","find":"","replace":""},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"boardData gives the worker's line after a 700 ms stall of the process when its caller waits longer than the board's own 500 ms bound.","test":["node","--test","--test-name-pattern","board quiet","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make the worker knock use BOARD_KNOCK_MS again instead of the caller's knockMs.","find":"knock(endpointName(home, 'worker'), knockMs)","replace":"knock(endpointName(home, 'worker'), BOARD_KNOCK_MS)"},"status":"failed","evidence":null}
 ]
 ```
 
