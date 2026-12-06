@@ -17,7 +17,13 @@ Pinned lines: none. Plan 0035's `board-new-goal` was already replaced by 0042 (i
 
 ```json
 [
-  {"id":"t1","checkpoint":"c1","title":"Drop the repo dropdown and post the open tab's repo, or the first listed repo on All repos","owns":["src/board.ts","test/board.test.ts","design/project/Board.dc.html"],"waits":[],"why":"The form markup, the script that posts the goal, and the rig and tests that drive that script change together, so one task holds them."}
+  {"id":"t1","checkpoint":"c1","title":"Drop the repo dropdown and post the open tab's repo, or the first listed repo on All repos","owns":["src/board.ts","test/board.test.ts","design/project/Board.dc.html"],"waits":[],"why":"The form markup, the script that posts the goal, and the rig and tests that drive that script change together, so one task holds them.","rules":[
+    {"rule":"The New goal form holds no repo dropdown, and the hint label is followed directly by the idea field.","test":"board new goal"},
+    {"rule":"A goal sent while a repo tab is open is posted with that tab's repo from the URL, not the first listed repo.","test":"board goal repo tab"},
+    {"rule":"A goal sent with an empty repo parameter is posted with an empty repo.","test":"board goal repo empty"},
+    {"rule":"A goal sent with a repo parameter that does not decode is posted with the raw value.","test":"board goal repo raw"},
+    {"rule":"A goal sent from the All repos tab is posted with the first listed repo, or an empty repo when the list is empty.","test":"board goal repo all"}
+  ]}
 ]
 ```
 
@@ -39,20 +45,13 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 `test/board.test.ts`:
 
 - In `boardRig`, remove `intakeSelect`, its `select` entry in `intakeForm.querySelector`, and its key in the returned object. A test sets the tab through `r.run.location.search`.
-- `board new goal`: drop the `<select …>` part from the list. Assert that the page holds no `<select` at all, and that the page contains the exact string `</label>\n<textarea id="intake-idea"`, so the hint label is followed by the idea field with only the join's line break between them.
+- `board new goal`: drop the `<select …>` part from the list. Assert that the page holds no `<select` at all, and that the page contains the exact string `</label>\n<textarea id="intake-idea"`.
 - `board intake script`: drop the opening part that checks the picker (`r.intakeSelect.kids …`). Before the first submit, set `r.run.location.search = '?repo=' + encodeURIComponent('C:\\r')`. Keep the `deepEqual` on `{ repo: 'C:\\r', idea: 'a thing' }`.
 - `board image new goal`: replace `r.intakeSelect.value = 'C:\r'` with `r.run.location.search = '?repo=' + encodeURIComponent('C:\r')`. Keep the expected bodies.
-- New test `board goal repo tab`:
-  - Set `/intake/list` to repos `[{ path: 'C:\\first', name: 'first' }, { path: 'C:\\r', name: 'r' }]` and call `listIntakes`.
-  - With `location.search = '?repo=' + encodeURIComponent('C:\\r')`, a submit posts `repo: 'C:\\r'`. This shows the open tab wins over the first repo in the list.
-  - Then with `location.search = '?repo=%2Fr%2Fbeta'`, the next submit posts `repo: '/r/beta'`.
-- New test `board goal repo empty`:
-  - With the list `[{ path: 'C:\\first', name: 'first' }]` loaded through `listIntakes` and `location.search = '?repo='`, a submit posts `repo: ''`, not `'C:\\first'`.
-- New test `board goal repo raw`:
-  - With the list `[{ path: 'C:\\first', name: 'first' }]` loaded through `listIntakes` and `location.search = '?repo=100%'` (a value `decodeURIComponent` throws on), a submit posts `repo: '100%'`, and the submit does not throw.
-- New test `board goal repo all`:
-  - With `location.search = ''` and the list `[{ path: 'C:\\a', name: 'a' }, { path: 'C:\\b', name: 'b' }]` loaded through `listIntakes`, a submit posts `repo: 'C:\\a'`.
-  - With an empty repo list loaded, a submit posts `repo: ''`. When the reply is `{ ok: false, reason: 'not a listed repo: ' }`, the form shows that reason.
+- New test `board goal repo tab`: set `/intake/list` to repos `[{ path: 'C:\\first', name: 'first' }, { path: 'C:\\r', name: 'r' }]` and call `listIntakes`. With `location.search = '?repo=' + encodeURIComponent('C:\\r')`, a submit posts `repo: 'C:\\r'`. Then with `location.search = '?repo=%2Fr%2Fbeta'`, the next submit posts `repo: '/r/beta'`.
+- New test `board goal repo empty`: with the list `[{ path: 'C:\\first', name: 'first' }]` loaded through `listIntakes` and `location.search = '?repo='`, a submit posts `repo: ''`, not `'C:\\first'`.
+- New test `board goal repo raw`: with the same one-repo list and `location.search = '?repo=100%'`, a submit posts `repo: '100%'` and does not throw.
+- New test `board goal repo all`: with `location.search = ''` and the list `[{ path: 'C:\\a', name: 'a' }, { path: 'C:\\b', name: 'b' }]` loaded through `listIntakes`, a submit posts `repo: 'C:\\a'`. With an empty repo list loaded, a submit posts `repo: ''`. When the reply is `{ ok: false, reason: 'not a listed repo: ' }`, the form shows that reason.
 
 `design/project/Board.dc.html`: the task opens this file and checks its New goal form and `addIntake`. The form already has no dropdown, and `addIntake` already sends to the open tab's repo, or to the first repo on All repos. Leave the file unchanged unless it shows a repo picker, and say in the hand-over which of the two it was.
 
@@ -60,7 +59,7 @@ Read first: `DESIGN.md`, `design/project/Board.dc.html`
 
 ```json
 [
-  {"id":"c1","title":"The New goal form has no repo dropdown and sends each goal to the open tab's repo","delivers":"The New goal form shows only the hint, the idea field and the buttons. A goal sent from a repo tab lands as an intake for that repo, and a goal sent from All repos lands as an intake for the first listed repo. npm test passes.","use":["npm","test"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The New goal form has no repo dropdown and sends each goal to the open tab's repo","delivers":"The New goal form shows only the hint, the idea field and the buttons. A goal sent from a repo tab lands as an intake for that repo, and a goal sent from All repos lands as an intake for the first listed repo.","use":["node","bin/selfwind.ts","version"],"status":"open","commit":null,"evidence":null}
 ]
 ```
 
@@ -70,7 +69,7 @@ There is one checkpoint with one task. The form markup, the submit script, the t
 
 Nothing changes on the server: `/intake/new` already takes a repo path and refuses an unlisted or empty one with a reason, and the form already shows that reason. The repo tabs already set `?repo=<path>` in the URL, and All repos links to `/`. So the page only has to read the URL when the form is sent.
 
-The task runs all of `test/board.test.ts` in full, not only the tests whose names match `board`, because the rig it edits is shared by other tests in that file. The checkpoint's `use` runs the whole suite with `npm test`, which includes `test/plans-record.test.ts`. This plan names no manual action.
+The task runs all of `test/board.test.ts` in full, not only the tests whose names match `board`, because the rig it edits is shared by other tests in that file. It also runs `npm test` before it hands over, so `test/plans-record.test.ts` is covered. The checkpoint's `use` starts the real entry point, `bin/selfwind.ts`, to show the program still starts after the change. This plan names no manual action.
 
 ## The proof
 
@@ -84,7 +83,7 @@ The task runs all of `test/board.test.ts` in full, not only the tests whose name
 ]
 ```
 
-`find` and `replace` start empty. The builder picks the one line that does each intent, tries its pins with the pins command, and hands them in with its reply.
+`find` and `replace` hold the lines of the earlier run. The builder keeps them if they still match one line, and otherwise picks the one line that does each intent.
 
 ## Review and hand over
 
