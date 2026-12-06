@@ -12,11 +12,13 @@ import type { Config } from './config.ts';
 import { cleanEnv } from './env.ts';
 import { failingTests } from './failing.ts';
 import { flakyGoals } from './flakygoal.ts';
+import { budgetBrief, budgetQuestion, fixedAdvice, runSpend, spentBudget } from './budget.ts';
+import type { Spend } from './budget.ts';
 import { append, ledgerFile, modelTime, proveOutcome, read, regradeTally, stepOutcome, summary as ledgerSummary } from './ledger.ts';
 import type { Session } from './ledger.ts';
 import { initialState, nextMove } from './moves.ts';
 import type { Move, State } from './moves.ts';
-import { appendPrinciples, principlesIndex } from './principles.ts';
+import { appendPrinciples, principlesIndex, withoutPrinciples } from './principles.ts';
 import { safePath } from './paths.ts';
 import { loadPlan, writePlan } from './plan.ts';
 import type { Checkpoint, Plan } from './plan.ts';
@@ -50,6 +52,7 @@ export interface RunOpts {
   root: string; planFile: string; start?: Start; seats?: Seat[]; config?: Config;
   now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void;
   answered?: { question: string; answer: string };
+  since?: number; waited?: number;
 }
 
 export type RunResult =
@@ -131,6 +134,10 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   const now = opts.now ?? (() => Date.now());
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const log = opts.log ?? (() => {});
+  const since = opts.since ?? now();
+  let waited = opts.waited ?? 0;
+  // A wait for a free seat or a limit is not spent time, so it is left out of the budget.
+  const wait = async (ms: number): Promise<void> => { const t = now(); await sleep(ms); waited += now() - t; };
 
   const ledger = ledgerFile(root);
   const work = ensureWork(root, planId);
@@ -188,11 +195,37 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
   let answerUsed = false;
   let currentCp = '';
 
+  // The notes of every task as the text a lead reads.
+  const notesText = (): string => [...notes.entries()].map(([id, note]) => `${id}:\n${note}`).join('\n\n');
+
   // Drops the scratch of every task still in flight, when a plan is accepted or the run parks.
   const dropAllScratch = (): void => {
     for (const sc of scratch.values()) dropScratch(root, sc.dir);
     scratch.clear();
     replies.clear();
+  };
+
+  // One lead session writes the recommendation from the evidence; when it does not, or no seat is free, the fixed text stands.
+  const budgetPark = async (cp: Checkpoint, taskIds: string[], spend: Spend, which: 'time' | 'token'): Promise<RunResult> => {
+    const question = budgetQuestion(planId, cp.id, spend, config, which);
+    const fixed = fixedAdvice(cp.id, spend);
+    const park = (recommendation: string): RunResult => ({ state: 'parked', checkpoint: cp.id, tasks: taskIds, question, recommendation });
+    const picked = pick(leads, 0);
+    if (!('seat' in picked)) return park(fixed);
+    const [lm, le] = leads[picked.level];
+    const at = now();
+    const r = await start({
+      prompt: budgetBrief(planText(), question, notesText(), cp.id),
+      cwd: work, model: lm, effort: le, role: 'lead', seat: { name: picked.seat.name, dir: picked.seat.dir },
+      deadlineMs: config.deadlines.review, read: attachmentsRead(root, planId),
+    });
+    pending = [];
+    record(cp.id, '', 'lead', picked.seat, lm, le, at, r);
+    if (outcomeOf(r) === 'ok') {
+      const text = withoutPrinciples(r.text).replace(/\s+/g, ' ').trim();
+      if (text !== '') return park(text);
+    }
+    return park(fixed);
   };
 
   const startTasks = async (move: Extract<Move, { kind: 'start-tasks' }>, st: State): Promise<void> => {
@@ -472,13 +505,13 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     const count = (replansBy.get(cp.id) ?? 0) + 1;
     replansBy.set(cp.id, count);
     const text = planText();
-    const noteText = [...notes.entries()].map(([id, note]) => `${id}:\n${note}`).join('\n\n');
+    const noteText = notesText();
     const top = leads.length - 1;
     for (let level = 0; level <= top; level++) {
       for (;;) {
         const picked = pick(leads, level);
         if (!('seat' in picked)) {
-          await sleep(Math.max(0, picked.waitUntil - now()));
+          await wait(Math.max(0, picked.waitUntil - now()));
           continue;
         }
         const [model, effort] = leads[picked.level];
@@ -529,7 +562,7 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
       case 'park':
         dropAllScratch();
         return { state: 'parked', checkpoint: cp.id, tasks: move.tasks, question: move.question, recommendation: move.recommendation };
-      case 'wait-until': await sleep(Math.max(0, move.at - now())); return 'continue';
+      case 'wait-until': await wait(Math.max(0, move.at - now())); return 'continue';
     }
   };
 
@@ -570,6 +603,14 @@ export async function runPlan(opts: RunOpts): Promise<RunResult> {
     }
     let step: Step = 'continue';
     while (step === 'continue') {
+      const spend = runSpend(read(ledger), planId, since, now(), waited);
+      const over = spentBudget(spend, config);
+      if (over !== null) {
+        log(`${cp.id} park budget ${over}`);
+        dropAllScratch();
+        step = await budgetPark(cp, tasks.map((t) => t.id), spend, over);
+        break;
+      }
       const move = nextMove(st, now(), { builder: builders, reviewer: reviewers, deadlines: config.deadlines });
       if (short && (move.kind === 'step-up' || move.kind === 're-plan' || move.kind === 'park')) {
         append(ledger, { kind: 'route', at: now(), plan: planId, route: 'short to normal', tasks: plan.tasks.length });

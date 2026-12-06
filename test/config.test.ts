@@ -319,3 +319,29 @@ test('intake refused: models.intake that is no list of pairs is refused with a l
     assert.deepEqual(errors, ['models.intake must be a non-empty list of [model, effort] pairs'], v);
   }
 });
+
+test('budget defaults: without the two keys the config gives 9000000 ms and 16000000 tokens', () => {
+  for (const text of [null, '{}']) {
+    const { config, errors } = loadConfig(text);
+    assert.deepEqual(errors, []);
+    assert.equal(config?.budget_ms, 9000000);
+    assert.equal(config?.budget_tokens, 16000000);
+  }
+});
+
+test('budget keys: the two budget keys read from the file, and a value that is not a whole number from 1 up to its bound is refused', () => {
+  const ok = loadConfig('{"budget_ms": 60000, "budget_tokens": 5}');
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.config?.budget_ms, 60000);
+  assert.equal(ok.config?.budget_tokens, 5);
+  for (const v of ['0', '1.5', '"x"', '2147483648']) {
+    const a = loadConfig(`{"budget_ms":${v}}`);
+    assert.equal(a.config, null, v);
+    assert.ok(a.errors[0].startsWith('budget_ms'), v);
+  }
+  for (const v of ['0', '1.5', '"x"', '9007199254740992']) {
+    const b = loadConfig(`{"budget_tokens":${v}}`);
+    assert.equal(b.config, null, v);
+    assert.ok(b.errors[0].startsWith('budget_tokens'), v);
+  }
+});

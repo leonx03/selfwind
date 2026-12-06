@@ -7,6 +7,8 @@ export interface Config {
   models: { planner?: [string, string][]; intake?: [string, string][]; lead?: [string, string][]; builder?: [string, string][]; reviewer?: [string, string][] };
   deadlines: { build: number; test: number; review: number; use: number; suite: number; plan: number };
   window_ms: number;
+  budget_ms: number;
+  budget_tokens: number;
   gates: string[];
   protected: string[];
   release: string[] | null;
@@ -20,7 +22,7 @@ export type ModelRole = 'planner' | 'intake' | 'lead' | 'builder' | 'reviewer';
 export const CONFIG_FILE = 'selfwind.config.json';
 export const GATES: readonly string[] = ['merge', 'release'];
 
-const KEYS = ['ladder', 'plan', 'models', 'deadlines', 'window_ms', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
+const KEYS = ['ladder', 'plan', 'models', 'deadlines', 'window_ms', 'budget_ms', 'budget_tokens', 'gates', 'protected', 'release', 'health', 'rollback', 'suite'];
 const DEADLINE_KEYS = ['build', 'test', 'review', 'use', 'suite', 'plan'];
 const ROLE_KEYS = ['planner', 'intake', 'lead', 'builder', 'reviewer'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -34,6 +36,8 @@ export function defaults(): Config {
     models: {},
     deadlines: { build: 1200000, test: 120000, review: 600000, use: 300000, suite: 600000, plan: 1800000 },
     window_ms: 18000000,
+    budget_ms: 9000000,
+    budget_tokens: 16000000,
     gates: [],
     protected: ['.git/', '.selfwind/', '.claude/', 'selfwind.config.json'],
     release: null,
@@ -145,6 +149,15 @@ export function loadConfig(text: string | null): { config: Config | null; errors
   if ('window_ms' in raw) {
     if (isMs(value('window_ms'))) config.window_ms = value('window_ms') as number;
     else errors.push(`window_ms must be a whole number from 1 to ${MAX_MS}`);
+  }
+  if ('budget_ms' in raw) {
+    if (isMs(value('budget_ms'))) config.budget_ms = value('budget_ms') as number;
+    else errors.push(`budget_ms must be a whole number from 1 to ${MAX_MS}`);
+  }
+  if ('budget_tokens' in raw) {
+    const v = value('budget_tokens');
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= Number.MAX_SAFE_INTEGER) config.budget_tokens = v;
+    else errors.push('budget_tokens must be a whole number from 1 to 9007199254740991');
   }
   if ('gates' in raw) {
     if (isGates(value('gates'))) config.gates = value('gates') as string[];
