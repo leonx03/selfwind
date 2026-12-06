@@ -498,6 +498,7 @@ test('killed session: a session that printed usage and is killed at its deadline
       role: 'lead',
       seat: { name: 'default', dir: null },
       deadlineMs: 5000,
+      streamDir: join(direct.root, 'streams'),
     });
     assert.equal(r.ok, false);
     assert.equal(r.timedOut, true);

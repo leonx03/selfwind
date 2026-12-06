@@ -4,11 +4,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { cleanEnv } from '../env.ts';
 import { PRINCIPLES_DIR } from '../principles.ts';
+import { openStream, pruneStreams, streamDir } from '../stream.ts';
+import type { Stream, ToolCall } from '../stream.ts';
 
 export type Role = 'lead' | 'builder' | 'reviewer';
 export interface Window { used: number; resetsAt: number }
 export interface Limits { five_hour: Window | null; seven_day: Window | null }
-export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; limitModel?: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; turns?: number | null; apiMs?: number | null; wallMs: number }
+export interface SessionResult { ok: boolean; text: string; timedOut: boolean; limited: boolean; limitModel?: boolean; resetAt: number | null; usage: { in: number; out: number; cache_read: number; cache_write: number }; limits?: Limits | null; turns?: number | null; apiMs?: number | null; stream?: string | null; toolMs?: number | null; longestTool?: ToolCall | null; wallMs: number }
 
 type Outcome = Omit<SessionResult, 'wallMs'>;
 
@@ -259,17 +261,20 @@ function kill(child: ChildProcess): void {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; graceMs?: number; read?: string[]; parentEnv?: Record<string, string | undefined>; signal?: AbortSignal }): Promise<SessionResult> {
+export function startSession(opts: { bin?: string[]; prompt: string; cwd: string; model: string; effort: string; role: Role; seat: { name: string; dir: string | null }; deadlineMs: number; graceMs?: number; read?: string[]; parentEnv?: Record<string, string | undefined>; signal?: AbortSignal; streamDir?: string }): Promise<SessionResult> {
   const start = Date.now();
   return new Promise((resolve) => {
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let line = '';
+    let how = 'exit';
+    let stream: Stream | null = null;
     let out = '';
     let err = '';
     let child: ChildProcess | undefined;
     const onAbort = (): void => {
+      how = 'aborted';
       if (child !== undefined) kill(child);
       finish({ ...failed('aborted'), usage: usageSoFar(out) });
     };
@@ -279,7 +284,8 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       clearTimeout(timer);
       clearTimeout(grace);
       opts.signal?.removeEventListener('abort', onAbort);
-      resolve({ ...o, wallMs: Date.now() - start });
+      stream?.end(o.timedOut ? 'timeout' : how, Date.now());
+      resolve({ ...o, stream: stream?.file ?? null, toolMs: stream ? stream.toolMs() : null, longestTool: stream?.longest() ?? null, wallMs: Date.now() - start });
     };
     const failed = (text: string): Outcome => ({ ok: false, text, timedOut: false, limited: false, limitModel: false, resetAt: null, usage: { ...NO_USAGE }, limits: null, turns: null, apiMs: null });
 
@@ -288,6 +294,8 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       finish(failed('no command to run'));
       return;
     }
+    const folder = opts.streamDir ?? streamDir();
+    pruneStreams(folder, Date.now());
     const args = [
       ...pre,
       '-p', '--output-format', 'stream-json', '--verbose', '--model', opts.model, '--effort', opts.effort,
@@ -307,6 +315,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
         detached: !WIN,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
+      stream = openStream(folder, { role: opts.role, seat: opts.seat.name, model: opts.model, effort: opts.effort, cwd: opts.cwd, pid: child.pid ?? 0 }, Date.now());
     } catch (e) {
       finish(failed(message(e)));
       return;
@@ -318,6 +327,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
     const startGrace = (): void => {
       if (done || grace !== undefined) return;
       grace = setTimeout(() => {
+        how = 'grace';
         kill(child);
         finish(interpret(0, out, err, Date.now()));
       }, opts.graceMs ?? GRACE_MS);
@@ -327,6 +337,7 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
       const parts = (line + d).split('\n');
       line = parts.pop() ?? '';
       for (const p of parts) {
+        stream?.line(p, Date.now());
         let o: unknown = null;
         try {
           o = JSON.parse(p);
@@ -339,8 +350,14 @@ export function startSession(opts: { bin?: string[]; prompt: string; cwd: string
     child.stderr?.on('data', (d: string) => { err += d; });
     child.stdin?.on('error', () => { /* a child that left before it read the prompt */ });
     child.stdin?.end(opts.prompt);
-    child.on('error', (e) => finish(failed(message(e))));
-    child.on('close', (code) => finish(interpret(code, out, err, Date.now())));
+    child.on('error', (e) => {
+      how = 'error';
+      finish(failed(message(e)));
+    });
+    child.on('close', (code) => {
+      if (line !== '') stream?.line(line, Date.now());
+      finish(interpret(code, out, err, Date.now()));
+    });
     timer = setTimeout(() => {
       kill(child);
       finish({ ...failed((out + err).slice(-TAIL) || 'timed out'), timedOut: true, usage: usageSoFar(out) });

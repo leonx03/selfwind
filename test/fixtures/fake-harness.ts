@@ -133,6 +133,23 @@ async function main(): Promise<void> {
       setTimeout(() => {}, 20000);
       break;
     }
+    case 'tools': {
+      const call = (id: string, name: string, input: unknown): string => JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      const closed = (id: string): string => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
+      process.stdout.write(`${JSON.stringify(INIT)}\n${call('u1', 'Bash', { command: 'npm test' })}\n`);
+      setTimeout(() => {
+        process.stdout.write(`${closed('u1')}\n${call('u2', 'Read', { file_path: 'src/a.ts' })}\n`);
+        setTimeout(() => {
+          process.stdout.write(`${closed('u2')}\n${JSON.stringify(done)}\n`);
+          process.exitCode = 0;
+        }, 100);
+      }, 1000);
+      break;
+    }
+    case 'tool-hang':
+      process.stdout.write(`${JSON.stringify(INIT)}\n${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'u1', name: 'Bash', input: { command: 'sleep 60' } }] } })}\n`);
+      setTimeout(() => {}, 30000);
+      break;
     default:
       process.stderr.write(`fake-harness: unknown mode ${mode}`);
       process.exitCode = 2;

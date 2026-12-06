@@ -36,6 +36,7 @@ function opts(dir: string, mode: Mode, role: Role = 'reviewer', extra: Partial<O
     role,
     seat: { name: 'seat-a', dir: null },
     deadlineMs: 20000,
+    streamDir: join(dir, 'streams'),
     ...extra,
   };
 }
@@ -109,7 +110,7 @@ test('session grace cleared: a process whose session ended by its close exits be
     const out = join(dir, 'out.json');
     writeFileSync(script, [
       `import { startSession } from ${JSON.stringify(pathToFileURL(ADAPTER).href)};`,
-      `const r = await startSession({ bin: [process.execPath, ${JSON.stringify(FAKE)}, '--out', ${JSON.stringify(out)}, '--mode', 'result-exit'], prompt: ${JSON.stringify(PROMPT)}, cwd: ${JSON.stringify(dir)}, model: 'haiku', effort: 'low', role: 'reviewer', seat: { name: 'seat-a', dir: null }, deadlineMs: 60000, graceMs: 20000 });`,
+      `const r = await startSession({ bin: [process.execPath, ${JSON.stringify(FAKE)}, '--out', ${JSON.stringify(out)}, '--mode', 'result-exit'], prompt: ${JSON.stringify(PROMPT)}, cwd: ${JSON.stringify(dir)}, model: 'haiku', effort: 'low', role: 'reviewer', seat: { name: 'seat-a', dir: null }, deadlineMs: 60000, graceMs: 20000, streamDir: ${JSON.stringify(join(dir, 'streams'))} });`,
       'console.log(r.ok);',
     ].join('\n'));
     const started = Date.now();

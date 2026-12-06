@@ -150,7 +150,7 @@ test('limit interpret: a session that hit its model limit ends with limitModel, 
   const dir = mkdtempSync(join(tmpdir(), 'selfwind-limit-interpret-'));
   const run = (mode: string) => startSession({
     bin: [process.execPath, FAKE, '--out', join(dir, 'out.json'), '--mode', mode],
-    prompt: 'PROMPT', cwd: dir, model: 'm', effort: 'low', role: 'lead', seat: { name: 'a', dir: null }, deadlineMs: 20000,
+    prompt: 'PROMPT', cwd: dir, model: 'm', effort: 'low', role: 'lead', seat: { name: 'a', dir: null }, deadlineMs: 20000, streamDir: join(dir, 'streams'),
   });
   try {
     const model = await run('limit-model');
@@ -171,7 +171,7 @@ test('limit interpret: a session that hit its model limit ends with limitModel, 
     assert.ok(!ok.limitModel);
 
     const missing = await startSession({
-      bin: ['selfwind-no-such-command'], prompt: 'PROMPT', cwd: dir, model: 'm', effort: 'low', role: 'lead', seat: { name: 'a', dir: null }, deadlineMs: 20000,
+      bin: ['selfwind-no-such-command'], prompt: 'PROMPT', cwd: dir, model: 'm', effort: 'low', role: 'lead', seat: { name: 'a', dir: null }, deadlineMs: 20000, streamDir: join(dir, 'streams'),
     });
     assert.equal(missing.limitModel, false);
   } finally {

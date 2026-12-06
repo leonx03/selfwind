@@ -39,6 +39,7 @@ function opts(dir: string, mode: Mode, role: Role = 'reviewer', extra: Partial<O
     role,
     seat: { name: 'seat-a', dir: null },
     deadlineMs: 20000,
+    streamDir: join(dir, 'streams'),
     ...extra,
   };
 }
