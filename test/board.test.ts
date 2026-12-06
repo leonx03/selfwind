@@ -2344,7 +2344,7 @@ test('board image paste: selecting another card or closing the panel clears the 
   assert.equal(rig.replyThumbs.hidden, true);
 });
 
-test('board goal repo tab: a goal goes to the open repo tab, not the first listed repo', async () => {
+test('board goal repo tab', async () => {
   const r = boardRig();
   const sent = () => r.intakePosts.filter((p: any) => p.url === '/intake/new');
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\first', name: 'first' }, { path: 'C:\\r', name: 'r' }], intakes: [] };
@@ -2365,7 +2365,7 @@ test('board goal repo tab: a goal goes to the open repo tab, not the first liste
   assert.equal(JSON.parse(sent()[1].init.body).repo, '/r/beta');
 });
 
-test('board goal repo empty: an empty repo parameter posts an empty repo, not the first listed repo', async () => {
+test('board goal repo empty', async () => {
   const r = boardRig();
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\first', name: 'first' }], intakes: [] };
   r.run.listIntakes();
@@ -2379,7 +2379,7 @@ test('board goal repo empty: an empty repo parameter posts an empty repo, not th
   assert.equal(JSON.parse(sent[0].init.body).repo, '');
 });
 
-test('board goal repo raw: a repo parameter that does not decode is posted raw and does not throw', async () => {
+test('board goal repo raw', async () => {
   const r = boardRig();
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\first', name: 'first' }], intakes: [] };
   r.run.listIntakes();
@@ -2393,7 +2393,7 @@ test('board goal repo raw: a repo parameter that does not decode is posted raw a
   assert.equal(JSON.parse(sent[0].init.body).repo, '100%');
 });
 
-test('board goal repo all: on All repos a goal goes to the first listed repo, or an empty repo when none is listed', async () => {
+test('board goal repo all', async () => {
   const r = boardRig();
   r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\a', name: 'a' }, { path: 'C:\\b', name: 'b' }], intakes: [] };
   r.run.listIntakes();
