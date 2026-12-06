@@ -17,13 +17,7 @@ Pinned lines: none. Plan 0035's `board-new-goal` was already replaced by 0042 (i
 
 ```json
 [
-  {"id":"t1","checkpoint":"c1","title":"Drop the repo dropdown and post the open tab's repo, or the first listed repo on All repos","owns":["src/board.ts","test/board.test.ts","design/project/Board.dc.html"],"waits":[],"why":"The form markup, the script that posts the goal, and the rig and tests that drive that script change together, so one task holds them.","rules":[
-    {"rule":"The New goal form holds no repo dropdown, and the hint label is followed directly by the idea field.","test":"board new goal"},
-    {"rule":"A goal sent while a repo tab is open is posted with that tab's repo from the URL, not the first listed repo.","test":"board goal repo tab"},
-    {"rule":"A goal sent with an empty repo parameter is posted with an empty repo.","test":"board goal repo empty"},
-    {"rule":"A goal sent with a repo parameter that does not decode is posted with the raw value.","test":"board goal repo raw"},
-    {"rule":"A goal sent from the All repos tab is posted with the first listed repo, or an empty repo when the list is empty.","test":"board goal repo all"}
-  ]}
+  {"id":"t1","checkpoint":"c1","title":"Drop the repo dropdown and post the open tab's repo, or the first listed repo on All repos","owns":["src/board.ts","test/board.test.ts","design/project/Board.dc.html"],"waits":[],"why":"The form markup, the script that posts the goal, and the rig and tests that drive that script change together, so one task holds them.","rules":[{"rule":"The New goal form holds no repo dropdown, and the hint label is followed directly by the idea field.","test":"board new goal"},{"rule":"A goal sent while a repo tab is open is posted with that tab's repo from the URL, not the first listed repo.","test":"board goal repo tab"},{"rule":"A goal sent with an empty repo parameter is posted with an empty repo.","test":"board goal repo empty"},{"rule":"A goal sent with a repo parameter that does not decode is posted with the raw value.","test":"board goal repo raw"},{"rule":"A goal sent from the All repos tab is posted with the first listed repo, or an empty repo when the list is empty.","test":"board goal repo all"}]}
 ]
 ```
 
