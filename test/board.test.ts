@@ -663,7 +663,8 @@ test('board quiet', async () => {
     holds.push(await claim(endpointName(home, 'daemon'), { info: () => '', onKnock: () => { knocks += 1; } }) as Held);
     holds.push(await claim(endpointName(home, 'worker'), { info: () => 'x 0001-a pid 1' }) as Held);
 
-    const d = await boardData(home);
+    // The test's own process holds the worker endpoint and answers it, so the board waits for the reply itself, with a far deadline.
+    const d = await boardData(home, 10000);
     assert.equal(d.builder, 'x 0001-a pid 1');
     assert.equal(knocks, 0);
     assert.equal(d.listError, null);

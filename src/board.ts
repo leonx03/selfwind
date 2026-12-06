@@ -139,9 +139,9 @@ function keepLine(home: string, line: string | null): string | null {
 }
 
 // What the board shows, read from the home: the list, each repo, and the builder. It never knocks the daemon.
-export async function boardData(home: string = os.homedir()): Promise<BoardData> {
+export async function boardData(home: string = os.homedir(), knockMs: number = BOARD_KNOCK_MS): Promise<BoardData> {
   const now = Date.now();
-  const knocking = knock(endpointName(home, 'worker'), BOARD_KNOCK_MS);
+  const knocking = knock(endpointName(home, 'worker'), knockMs);
   let repos: Repo[];
   try {
     repos = readRepos(home);
