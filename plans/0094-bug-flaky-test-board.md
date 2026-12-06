@@ -63,7 +63,7 @@ A builder reads Goal, Read first, How it runs and its own task. Nothing else.
 
 ```json
 [
-  {"id":"c1","title":"The board waits as long as its caller says for the builder's line","delivers":"boardData takes a wait for the builder's line with the old 500 ms as default, and board quiet gets the builder's line even when its process stalls past 500 ms; the real CLI still starts and reports an empty repo.","use":["node","-e","const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const bin=path.resolve('bin/selfwind.ts');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'selfwind-quiet-'));const env={...process.env,HOME:dir,USERPROFILE:dir};cp.spawnSync('git',['init','-q'],{cwd:dir,env:env,timeout:20000});const r=cp.spawnSync(process.execPath,[bin,'status'],{cwd:dir,env:env,encoding:'utf8',timeout:30000});fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200});const out=String(r.stdout).trim();console.log(out);if(r.status!==0||out!=='no plans'){console.error(r.status,r.error?String(r.error):'',r.stderr);process.exit(1);}"],"status":"open","commit":null,"evidence":null}
+  {"id":"c1","title":"The board waits as long as its caller says for the builder's line","delivers":"boardData takes a wait for the builder's line with the old 500 ms as default, and board quiet gets the builder's line even when its process stalls past 500 ms; the real CLI still starts and reports an empty repo.","use":["node","-e","const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');const bin=path.resolve('bin/selfwind.ts');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'selfwind-quiet-'));const env={...process.env,HOME:dir,USERPROFILE:dir};cp.spawnSync('git',['init','-q'],{cwd:dir,env:env,timeout:20000});const r=cp.spawnSync(process.execPath,[bin,'status'],{cwd:dir,env:env,encoding:'utf8',timeout:30000});fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200});const out=String(r.stdout).trim();console.log(out);if(r.status!==0||out!=='no plans'){console.error(r.status,r.error?String(r.error):'',r.stderr);process.exit(1);}"],"status":"done","commit":"6205587e304de81008254aa44e20800b5130eb6e","evidence":"2026-12-06T07:43:55.257Z: 1 of 1 criteria proved. Tokens 397808, wall clock 85 s, human touches 0. Levels: t1 haiku/high, reviewer sonnet/medium."}
 ]
 ```
 
@@ -86,7 +86,7 @@ Decisions:
 
 ```json
 [
-  {"id":"reproduce","task":"t1","claim":"boardData gives the worker's line after a 700 ms stall of the process when its caller waits longer than the board's own 500 ms bound.","test":["node","--test","--test-name-pattern","board quiet","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make the worker knock use BOARD_KNOCK_MS again instead of the caller's knockMs.","find":"knock(endpointName(home, 'worker'), knockMs)","replace":"knock(endpointName(home, 'worker'), BOARD_KNOCK_MS)"},"status":"failed","evidence":null}
+  {"id":"reproduce","task":"t1","claim":"boardData gives the worker's line after a 700 ms stall of the process when its caller waits longer than the board's own 500 ms bound.","test":["node","--test","--test-name-pattern","board quiet","test/board.test.ts"],"mutation":{"file":"src/board.ts","intent":"Make the worker knock use BOARD_KNOCK_MS again instead of the caller's knockMs.","find":"knock(endpointName(home, 'worker'), knockMs)","replace":"knock(endpointName(home, 'worker'), BOARD_KNOCK_MS)"},"status":"passed","evidence":"2026-12-06T07:43:44.460Z test 3066 ms, changed run exit 1"}
 ]
 ```
 
