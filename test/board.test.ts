@@ -386,7 +386,7 @@ function within(found: Record<string, unknown>): any {
 }
 
 // The page's script run in a new context with fakes of the DOM, the EventSource and fetch.
-function boardRig(): any {
+function boardRig(search = ''): any {
   const card = fakeNode({ 'data-repo': 'C:\\r', 'data-id': '0001-a' });
   const form = fakeNode();
   form.hidden = true;
@@ -531,7 +531,8 @@ function boardRig(): any {
       createElement: (tag: string) => { const n = domNode(); n.tag = tag; return n; },
     },
     EventSource: function (this: any, url: string) { this.url = url; sources.push(this); },
-    location: { search: '' },
+    location: { search },
+    URLSearchParams,
     FileReader: function (this: any) {
       this.readAsDataURL = (f: any) => { this.result = `data:${f.type};base64,${f.b64}`; this.onload(); };
     },
@@ -2353,8 +2354,54 @@ test('board image paste: selecting another card or closing the panel clears the 
   assert.equal(rig.replyThumbs.hidden, true);
 });
 
+test('board intake tab repo: from a repo tab the New goal form posts the repo named by the repo query parameter', async () => {
+  const r = boardRig('?repo=' + encodeURIComponent('C:\\b'));
+  r.state.intake['/intake/list'] = { ok: true, repos: [{ path: 'C:\\a', name: 'a' }, { path: 'C:\\b', name: 'b' }], intakes: [] };
+  r.run.listIntakes();
+  await settle();
+  r.newGoal.listeners.click({});
+  r.intakeSelect.value = 'C:\\a';
+  r.intakeIdea.value = 'a thing';
+  r.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  const posts = r.intakePosts.filter((p: any) => p.url === '/intake/new');
+  assert.equal(posts.length, 1);
+  assert.deepEqual(JSON.parse(posts[0].init.body), { repo: 'C:\\b', idea: 'a thing' });
+});
+
+test('board intake all repos: from the All repos tab the New goal form posts the first listed repo', async () => {
+  const twoRepos = { ok: true, repos: [{ path: 'C:\\a', name: 'a' }, { path: 'C:\\b', name: 'b' }], intakes: [] };
+  const submitted = async (search: string, list: unknown) => {
+    const r = boardRig(search);
+    r.state.intake['/intake/list'] = list;
+    r.run.listIntakes();
+    await settle();
+    r.newGoal.listeners.click({});
+    r.intakeIdea.value = 'a thing';
+    r.intakeForm.listeners.submit(fakeEvent({}));
+    await settle();
+    return r;
+  };
+
+  const none = await submitted('', twoRepos);
+  assert.deepEqual(JSON.parse(none.intakePosts.filter((p: any) => p.url === '/intake/new')[0].init.body), { repo: 'C:\\a', idea: 'a thing' });
+
+  const empty = await submitted('?repo=', twoRepos);
+  assert.deepEqual(JSON.parse(empty.intakePosts.filter((p: any) => p.url === '/intake/new')[0].init.body), { repo: 'C:\\a', idea: 'a thing' });
+
+  const unlisted = await submitted('', { ok: true, repos: [], intakes: [] });
+  assert.deepEqual(JSON.parse(unlisted.intakePosts.filter((p: any) => p.url === '/intake/new')[0].init.body), { repo: '', idea: 'a thing' });
+  unlisted.state.intake['/intake/new'] = { ok: false, reason: 'not a listed repo: ' };
+  unlisted.newGoal.listeners.click({});
+  unlisted.intakeIdea.value = 'again';
+  unlisted.intakeForm.listeners.submit(fakeEvent({}));
+  await settle();
+  assert.equal(unlisted.intakeRefused.hidden, false);
+  assert.equal(unlisted.intakeRefused.textContent, 'not a listed repo: ');
+});
+
 test('board image new goal: a pasted png in the New goal text shows a thumbnail and is posted to /intake/new as type and data, an ok reply clears it so the next post has no images, and Cancel clears it', async () => {
-  const r = boardRig();
+  const r = boardRig('?repo=' + encodeURIComponent('C:\\r'));
   r.newGoal.listeners.click({});
   r.intakeSelect.value = 'C:\r';
   r.intakeIdea.value = 'a thing';
@@ -2374,7 +2421,7 @@ test('board image new goal: a pasted png in the New goal text shows a thumbnail 
   r.intakeForm.listeners.submit(fakeEvent({}));
   await settle();
   const first = r.intakePosts.filter((p: any) => p.url === '/intake/new')[0];
-  assert.deepEqual(JSON.parse(first.init.body), { repo: 'C:\r', idea: 'a thing', images: [{ type: 'image/png', data: png.b64 }] });
+  assert.deepEqual(JSON.parse(first.init.body), { repo: 'C:\\r', idea: 'a thing', images: [{ type: 'image/png', data: png.b64 }] });
   assert.equal(r.intakeThumbs.kids.length, 0);
   assert.equal(r.intakeThumbs.hidden, true);
 
@@ -2384,7 +2431,7 @@ test('board image new goal: a pasted png in the New goal text shows a thumbnail 
   r.intakeForm.listeners.submit(fakeEvent({}));
   await settle();
   const second = r.intakePosts.filter((p: any) => p.url === '/intake/new')[1];
-  assert.deepEqual(JSON.parse(second.init.body), { repo: 'C:\r', idea: 'another' });
+  assert.deepEqual(JSON.parse(second.init.body), { repo: 'C:\\r', idea: 'another' });
 
   // Cancel clears a pasted image.
   r.newGoal.listeners.click({});
