@@ -41,7 +41,7 @@ export function replacedOf(text: string): Replaced[] {
   return out;
 }
 
-// The criteria of the other plans whose find does not stand exactly once in their file and that are not named under Replaced.
+// The passed criteria of the other plans whose find does not stand exactly once in their file and that are not named under Replaced.
 export function brokenPins(root: string, own: string, files: string[] | null): Broken[] {
   const dir = join(root, 'plans');
   let names: string[];
@@ -59,6 +59,7 @@ export function brokenPins(root: string, own: string, files: string[] | null): B
     if (plan === null) continue;
     const replaced = replacedOf(text);
     for (const c of plan.criteria as unknown as Record<string, unknown>[]) {
+      if (c.status !== 'passed') continue;
       const mutation = c.mutation;
       if (typeof mutation !== 'object' || mutation === null || Array.isArray(mutation)) continue;
       const m = mutation as Record<string, unknown>;

@@ -64,7 +64,7 @@ function fixture(): { dir: string; repo: string } {
     ['- marked, replaced by 0002-b: four is gone.'],
   ));
   writeFileSync(join(repo, 'plans', '0002-b.md'), planText(
-    [crit('b-none', 'a.txt', 'five', 'failed')],
+    [crit('b-none', 'a.txt', 'five')],
     [TASK],
     [OPEN_CHECKPOINT],
   ));
@@ -146,15 +146,15 @@ test('broken pins: a criterion whose text does not stand exactly once in its fil
 test('pins scope: the plan named as own, a file that is not asked for, an empty find and a file that is no plan are left out', () => {
   const { dir, repo } = fixture();
   try {
-    writeFileSync(join(repo, 'plans', '0003-c.md'), planText([crit('c-empty', 'a.txt', '', 'failed')], [TASK], [OPEN_CHECKPOINT]));
+    writeFileSync(join(repo, 'plans', '0003-c.md'), planText([crit('c-empty', 'a.txt', '')], [TASK], [OPEN_CHECKPOINT]));
     writeFileSync(join(repo, 'plans', 'notes.md'), 'hello');
     writeFileSync(join(repo, 'plans', 'list.txt'), readFileSync(join(repo, 'plans', '0002-b.md'), 'utf8'));
     writeFileSync(join(repo, 'plans', '0004-d.md'), planText([
-      { id: 'd-bare', task: 't1', claim: 'x.', test: ['node'], status: 'failed', evidence: null },
-      { ...crit('d-file', 'a.txt', 'nine', 'failed'), mutation: { file: 7, intent: 'i.', find: 'nine', replace: 'ten' } },
-      { ...crit('d-find', 'a.txt', 'seven', 'failed'), mutation: { file: 'a.txt', intent: 'i.', find: 7, replace: 'ten' } },
+      { id: 'd-bare', task: 't1', claim: 'x.', test: ['node'], status: 'passed', evidence: 'ok' },
+      { ...crit('d-file', 'a.txt', 'nine'), mutation: { file: 7, intent: 'i.', find: 'nine', replace: 'ten' } },
+      { ...crit('d-find', 'a.txt', 'seven'), mutation: { file: 'a.txt', intent: 'i.', find: 7, replace: 'ten' } },
     ], [TASK], [OPEN_CHECKPOINT]));
-    const e = planText([crit('e-none', 'a.txt', 'six', 'failed', 'no-such')], [TASK], [OPEN_CHECKPOINT]);
+    const e = planText([crit('e-none', 'a.txt', 'six', 'passed', 'no-such')], [TASK], [OPEN_CHECKPOINT]);
     writeFileSync(join(repo, 'plans', '0005-e.md'), e);
     const parsed = loadPlan(e);
     assert.notEqual(parsed.plan, null);
@@ -181,6 +181,25 @@ test('pins scope: the plan named as own, a file that is not asked for, an empty 
       (fs as any).readdirSync = realReaddir;
       syncBuiltinESMExports();
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pins proved: only a passed criterion pins its line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'replaced-'));
+  const repo = join(dir, 'repo');
+  try {
+    mkdirSync(join(repo, 'plans'), { recursive: true });
+    writeFileSync(join(repo, 'a.txt'), 'one\n');
+    writeFileSync(join(repo, 'plans', '0001-a.md'), planText(
+      [crit('unproved', 'a.txt', 'three', 'failed'), crit('proved', 'a.txt', 'four')],
+      [TASK],
+      [OPEN_CHECKPOINT],
+    ));
+    const broken = [{ plan: '0001-a', criterion: 'proved', file: 'a.txt' }];
+    assert.deepEqual(brokenPins(repo, '', null), broken);
+    assert.deepEqual(brokenPins(repo, '', ['a.txt']), broken);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
