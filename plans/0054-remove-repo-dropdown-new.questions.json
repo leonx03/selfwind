@@ -1,0 +1,11 @@
+[
+  {
+    "id": "park-c1",
+    "question": "Tasks t1 failed at the top of the ladder after a re-plan. Should the goal, the plan or the proof change?",
+    "recommendation": "Re-plan t1 with smaller slices, or correct the criterion if the proof is wrong.",
+    "answer": "Re-plan t1 with smaller slices, or correct the criterion if the proof is wrong.",
+    "asked_at": 1796403774364,
+    "answered_at": 1796479009823,
+    "used_at": 1796539824360
+  }
+]
