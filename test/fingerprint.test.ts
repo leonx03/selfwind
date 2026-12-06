@@ -33,5 +33,9 @@ test('fingerprint use: the same exit code and output give one print whatever the
 test('fingerprint prove: failing criteria and missed rule tests in any order give one print, and with neither the print is the exit code and the output hash', () => {
   assert.equal(provePrint(['b', 'a', 'a'], ['x y'], 1, ''), 'criterion a; criterion b; rule x y');
   assert.equal(provePrint(['b', 'a', 'a'], ['x y'], 1, ''), provePrint(['a', 'b'], ['x y'], 1, 'other'));
+  assert.equal(provePrint(['b', 'a', 'a'], ['y z', 'x y', 'x y'], 1, ''), 'criterion a; criterion b; rule x y; rule y z');
+  assert.equal(provePrint(['b', 'a', 'a'], ['y z', 'x y', 'x y'], 1, ''), provePrint(['a', 'b'], ['x y', 'y z'], 1, 'other'));
+  assert.notEqual(provePrint(['a'], ['x y'], 1, ''), provePrint(['a'], ['y z', 'x y'], 1, ''));
   assert.match(provePrint([], [], 1, 'PINNED p0 t1-run'), /^exit 1 [0-9a-f]{12}$/);
+  assert.notEqual(provePrint([], [], 1, 'first output'), provePrint([], [], 1, 'second output'));
 });
