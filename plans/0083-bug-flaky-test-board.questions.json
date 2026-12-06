@@ -1,0 +1,18 @@
+[
+  {
+    "id": "q1",
+    "question": "This flaky test can't be reproduced on current main. Every one of its 9 flaky runs happened between 2026-12-03 16:54 and 2026-12-04 09:55. That was before plan 0062 shipped at about 11:13 on 2026-12-04. The heal logs show each failure was the same EPERM from rmSync while the test cleaned up the temp repo: Windows still held the folder after the daemon was killed. Plan 0062 fixed exactly that cause. test/daemon-cmd.test.ts now uses removeDir from test/fixtures/rm.ts, which retries EPERM, EBUSY and ENOTEMPTY for up to 30 s. Since then the ledger shows no flaky run of this test across the ships that followed, up to 0070. A failing reproduce test can't be written without undoing 0062's fix. Should I close this goal as already fixed by 0062, or plan an extra hardening step anyway?",
+    "recommendation": "Close it as fixed by 0062 and plan nothing. The cause in the logs is gone and the test has stayed green since. The extra step would make the test wait for the daemon's child processes to exit before it removes the repo, but it would guard against a failure nobody has seen. If this test turns up in the ledger as flaky again, a new bug goal will bring the new failure output, and that output can be planned against.",
+    "answer": "Close it as fixed by 0062 and plan nothing. The cause in the logs is gone and the test has stayed green since. The extra step would make the test wait for the daemon's child processes to exit before it removes the repo, but it would guard against a failure nobody has seen. If this test turns up in the ledger as flaky again, a new bug goal will bring the new failure output, and that output can be planned against.",
+    "asked_at": 1796456717770,
+    "answered_at": 1796479006289
+  },
+  {
+    "id": "no-plan",
+    "question": "No lead wrote a plan that passes the check for this goal. What should change about the goal?",
+    "recommendation": "State the goal more narrowly: one change, and how to tell that it works.",
+    "answer": "This fault is already fixed on main by plan 0062 (commit 394b231): its flaky runs all came before that fix. Close this goal with that commit.",
+    "asked_at": 1796497081558,
+    "answered_at": 1796514402498
+  }
+]
