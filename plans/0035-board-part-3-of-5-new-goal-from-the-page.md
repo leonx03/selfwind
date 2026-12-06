@@ -514,6 +514,6 @@ The driver runs the proof and the whole suite, and ships. After the ship, the ow
 
 ## Replaced
 
-- board-new-goal, replaced by 0042-bug-the-board-page-does-not-follow-the: The + New goal button sits in the header row after the daemon pill, as <button type="button" id="new-goal" class="new-goal">+ New goal</button>, yellow with a coral shadow.
 - intake-yes, replaced by 0060-board-intake-list-keeps: After the last goal of a yes is written, the record leaves intake.json instead of turning started, with one wake.
 - intake-log, replaced by 0060-board-intake-list-keeps: The started line is logged by goals when it removes the record, with the same text, and settle no longer logs a started state.
+- board-new-goal, replaced by 0042-bug-the-board-page-does-not-follow-the: The + New goal button sits in the header row after the daemon pill, as <button type="button" id="new-goal" class="new-goal">+ New goal</button>, yellow with a coral shadow.
