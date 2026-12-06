@@ -210,10 +210,25 @@ test('live sessions: a stream file without an end record whose pid is alive is l
     const dead = openStream(dir, { ...START, pid: 999999 }, 300);
     dead.line('x', 310);
 
+    // Two calls open at once: the tool is the one opened last, Bash u1 is still open.
+    const two = openStream(dir, { ...START, pid: 3 }, 150);
+    two.line(assistant('u1', 'Bash', { command: 'npm test' }), 160);
+    two.line(assistant('u2', 'Read', { file_path: 'a.ts' }), 170);
+    two.line(result('u2'), 180);
+
+    // No call open: the tool is null.
+    const idle = openStream(dir, { ...START, pid: 4 }, 180);
+    idle.line(assistant('u3', 'Bash', { command: 'npm test' }), 185);
+    idle.line(result('u3'), 190);
+
+    // A file without a start record is not a session, even with a live pid.
+    writeFileSync(join(dir, 'nostart-1.jsonl'), JSON.stringify({ at: 50, line: 'x' }) + '\n');
+
     const live = liveSessions(dir, (pid) => pid !== 999999);
-    assert.equal(live.length, 1);
-    assert.equal(live[0].since, 100);
+    assert.deepEqual(live.map((l) => l.since), [100, 150, 180]);
     assert.deepEqual(live[0].tool, { name: 'Read', input: 'a.ts', since: 130 });
+    assert.deepEqual(live[1].tool, { name: 'Bash', input: 'npm test', since: 160 });
+    assert.equal(live[2].tool, null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
